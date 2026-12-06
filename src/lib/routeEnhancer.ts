@@ -270,59 +270,77 @@ async function fetchNearbyFeatures(
       signal,
     });
     if (res.ok) {
-      const json = (await res.json()) as { candidates?: DiscoverCandidate[] };
-      return json.candidates ?? [];
-    }
-    if (res.status !== 404 && res.status !== 405) {
+      const json = (await res.json()) as {
+        candidates?: DiscoverCandidate[];
+        fallback?: boolean;
+      };
+      // If serverless Overpass succeeded (even with 0 matches), trust it;
+      // only fall through to direct browser Overpass when serverless hit upstream throttling
+      if (!json.fallback) {
+        return json.candidates ?? [];
+      }
+    } else if (res.status !== 404 && res.status !== 405 && res.status < 500) {
       return [];
     }
   } catch (err) {
     if (signal?.aborted) throw err;
   }
 
-  // Fallback for local Vite dev without Vercel Functions: call Overpass directly
+  // Fallback for local Vite dev OR when Vercel egress IP is throttled by Overpass:
+  // query Overpass directly from the user's browser (CORS-enabled, residential IP)
   const [s, w, n, e] = bbox.map((v) => v.toFixed(5));
   const box = `${s},${w},${n},${e}`;
   const query =
     kind === 'laneways'
-      ? `[out:json][timeout:7];(way["highway"="service"]["service"="alley"]["access"!="private"]["access"!="no"](${box});way["highway"="footway"]["footway"!="sidewalk"]["footway"!="crossing"]["access"!="private"]["access"!="no"](${box});way["highway"="steps"]["access"!="private"]["access"!="no"](${box});way["highway"="path"]["access"!="private"]["access"!="no"](${box}););out center 140;`
-      : `[out:json][timeout:7];(way["highway"="path"]["access"!="private"]["access"!="no"](${box});way["highway"="track"]["access"!="private"]["access"!="no"](${box});way["highway"="bridleway"]["access"!="private"]["access"!="no"](${box}););out center 140;`;
+      ? `[out:json][timeout:8];(way["highway"="service"]["service"="alley"](${box});way["highway"="footway"]["footway"!~"^(sidewalk|crossing|traffic_island)$"](${box});way["highway"~"^(steps|pedestrian)$"](${box}););out center 160;`
+      : `[out:json][timeout:8];(way["highway"~"^(path|track|bridleway)$"](${box});way["highway"="footway"]["surface"~"^(unpaved|dirt|gravel|fine_gravel|compacted|earth|ground|sand|grass|woodchips)$"](${box}););out center 160;`;
 
-  try {
-    const res = await fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-      body: `data=${encodeURIComponent(query)}`,
-      signal,
-    });
-    if (!res.ok) return [];
-    const json = (await res.json()) as {
-      elements?: Array<{
-        lat?: number;
-        lon?: number;
-        center?: { lat: number; lon: number };
-        tags?: Record<string, string>;
-      }>;
-    };
-    const out: DiscoverCandidate[] = [];
-    for (const el of json.elements ?? []) {
-      const lat = el.center?.lat ?? el.lat;
-      const lng = el.center?.lon ?? el.lon;
-      if (typeof lat !== 'number' || typeof lng !== 'number') continue;
-      const tags = el.tags ?? {};
-      const isAlley = tags.service === 'alley';
-      out.push({
-        lng,
-        lat,
-        kind: isAlley ? 'laneway' : tags.highway || kind,
-        name: tags.name,
-        score: isAlley ? 10 : tags.highway === 'steps' ? 9 : 8,
+  const directMirrors = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
+  ];
+
+  for (const endpoint of directMirrors) {
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: `data=${encodeURIComponent(query)}`,
+        signal,
       });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        elements?: Array<{
+          lat?: number;
+          lon?: number;
+          center?: { lat: number; lon: number };
+          tags?: Record<string, string>;
+        }>;
+      };
+      const out: DiscoverCandidate[] = [];
+      for (const el of json.elements ?? []) {
+        const lat = el.center?.lat ?? el.lat;
+        const lng = el.center?.lon ?? el.lon;
+        if (typeof lat !== 'number' || typeof lng !== 'number') continue;
+        const tags = el.tags ?? {};
+        if (tags.access === 'private' || tags.access === 'no' || tags.foot === 'private' || tags.foot === 'no') {
+          continue;
+        }
+        const isAlley = tags.service === 'alley';
+        out.push({
+          lng,
+          lat,
+          kind: isAlley ? 'laneway' : tags.highway || kind,
+          name: tags.name,
+          score: isAlley ? 10 : tags.highway === 'steps' ? 9 : 8,
+        });
+      }
+      return out;
+    } catch (err) {
+      if (signal?.aborted) throw err;
     }
-    return out;
-  } catch {
-    return [];
   }
+  return [];
 }
 
 function samplePointAtDistance(

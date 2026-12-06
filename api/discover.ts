@@ -23,10 +23,10 @@ interface CandidateFeature {
 }
 
 const OVERPASS_PRIMARY_MIRRORS = [
-  'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-const OVERPASS_FALLBACK_MIRROR = 'https://overpass.kumi.systems/api/interpreter';
+const OVERPASS_FALLBACK_MIRROR = 'https://overpass-api.de/api/interpreter';
 
 function buildOverpassQuery(kind: DiscoverKind, bbox: [number, number, number, number]): string {
   const [s, w, n, e] = bbox.map((v) => v.toFixed(5));
@@ -106,7 +106,7 @@ async function queryMirror(
       signal: controller.signal,
     });
     if (!upstream.ok) {
-      throw new Error(`Overpass HTTP ${upstream.status}`);
+      throw new Error(`${endpoint} HTTP ${upstream.status}`);
     }
 
     const json = (await upstream.json()) as { elements?: OverpassElement[] };
@@ -129,6 +129,9 @@ async function queryMirror(
       });
     }
     return candidates;
+  } catch (err) {
+    console.warn('[discover] mirror failed:', endpoint, err instanceof Error ? err.message : err);
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -169,7 +172,7 @@ export async function POST(request: Request): Promise<Response> {
   const query = buildOverpassQuery(kind, [south, west, north, east]);
 
   try {
-    // Race two fast independent Overpass mirrors so a single busy node never stalls discovery
+    // Race two fast independent Overpass mirrors that don't throttle cloud egress IPs
     const candidates = await Promise.any(
       OVERPASS_PRIMARY_MIRRORS.map((mirror) => queryMirror(mirror, query, kind, 7500))
     );
@@ -183,7 +186,7 @@ export async function POST(request: Request): Promise<Response> {
       }
     );
   } catch {
-    // Try secondary fallback mirror before returning empty fallback
+    // Try overpass-api.de fallback before returning empty fallback (browser will retry directly)
     try {
       const candidates = await queryMirror(OVERPASS_FALLBACK_MIRROR, query, kind, 6000);
       return Response.json(
