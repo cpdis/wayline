@@ -270,9 +270,24 @@ function RouteStudioWorkspace({
 
   // Hydrate routed segments for Main + all alternate variants (reusing shared cache!)
   useEffect(() => {
-    const routeEntries: Array<{ id: string; waypoints: typeof mainWaypoints }> = [
-      { id: MAIN_VARIANT_ID, waypoints: mainWaypoints },
-      ...variants.map((v) => ({ id: v.id, waypoints: v.waypoints })),
+    const routeEntries: Array<{
+      id: string;
+      waypoints: typeof mainWaypoints;
+      prefs: { preferLaneways?: boolean; preferHills?: boolean };
+    }> = [
+      {
+        id: MAIN_VARIANT_ID,
+        waypoints: mainWaypoints,
+        prefs: { preferLaneways: meta.preferLaneways },
+      },
+      ...variants.map((v) => ({
+        id: v.id,
+        waypoints: v.waypoints,
+        prefs: {
+          preferLaneways: v.preferLaneways ?? meta.preferLaneways,
+          preferHills: v.preferHills,
+        },
+      })),
     ];
 
     const cachedMap: Record<string, RouteSegment[]> = {};
@@ -286,7 +301,7 @@ function RouteStudioWorkspace({
         optimisticMap[entry.id] = [];
         continue;
       }
-      const imm = getImmediateSegments(entry.waypoints, meta.sport, sharedSegments);
+      const imm = getImmediateSegments(entry.waypoints, meta.sport, sharedSegments, entry.prefs);
       allExpectedKeys.push(...imm.expectedKeys);
       if (imm.allCached) {
         cachedMap[entry.id] = imm.segments as RouteSegment[];
@@ -324,6 +339,7 @@ function RouteStudioWorkspace({
         const res = await routeWaypoints(entry.waypoints, meta.sport, apiKeys, {
           sharedCache: sharedSegments,
           signal: controller.signal,
+          prefs: entry.prefs,
         });
         return { id: entry.id, segments: res.segments, newlyComputed: res.newlyComputed };
       })
@@ -349,7 +365,7 @@ function RouteStudioWorkspace({
       });
 
     return () => controller.abort();
-  }, [mainWaypoints, variants, meta.sport, apiKeys, sharedSegments, cacheSegments]);
+  }, [mainWaypoints, variants, meta.sport, meta.preferLaneways, apiKeys, sharedSegments, cacheSegments]);
 
   const activeSegments = segmentsByVariantId[activeVariantId] ?? [];
   const activeColor = activeVariant ? activeVariant.color : MAIN_ROUTE_COLOR;
@@ -515,6 +531,7 @@ function RouteStudioWorkspace({
       <VariantBar
         segmentsByVariantId={segmentsByVariantId}
         unit={unit}
+        apiKeys={apiKeys}
         onNotify={showToast}
       />
 

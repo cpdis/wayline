@@ -33,6 +33,7 @@ declare global {
       sport: Sport;
       defaultMode: RoutingMode;
       chaosMode: boolean;
+      preferLaneways?: boolean;
       waypointOrder: LiveList<Lson>;
       waypointsById: LiveMap<string, Waypoint>;
       variants: LiveMap<string, RouteVariant>;

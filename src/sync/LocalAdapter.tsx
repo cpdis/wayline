@@ -6,6 +6,7 @@ import type {
   RouteSegment,
   RouteVariant,
   RoutingMode,
+  RoutingPreferences,
   Sport,
   UserPresence,
   UserProfile,
@@ -39,6 +40,7 @@ const DEFAULT_DOC: LocalDocState = {
     sport: 'run',
     defaultMode: 'trail',
     chaosMode: false,
+    preferLaneways: false,
   },
   waypoints: [],
   variants: [],
@@ -57,6 +59,7 @@ function loadRoomDoc(roomId: string): LocalDocState {
           sport: parsed.meta?.sport ?? DEFAULT_DOC.meta.sport,
           defaultMode: parsed.meta?.defaultMode ?? DEFAULT_DOC.meta.defaultMode,
           chaosMode: Boolean(parsed.meta?.chaosMode),
+          preferLaneways: Boolean(parsed.meta?.preferLaneways),
         },
         waypoints: Array.isArray(parsed.waypoints) ? parsed.waypoints : [],
         variants: Array.isArray(parsed.variants) ? parsed.variants : [],
@@ -357,6 +360,13 @@ export function LocalRoomShell({
     [commitDoc]
   );
 
+  const setPreferLaneways = useCallback(
+    (preferLaneways: boolean) => {
+      commitDoc((d) => ({ ...d, meta: { ...d.meta, preferLaneways }, updatedAt: Date.now() }));
+    },
+    [commitDoc]
+  );
+
   const setChaosMode = useCallback(
     (chaosMode: boolean) => {
       commitDoc((d) => ({ ...d, meta: { ...d.meta, chaosMode }, updatedAt: Date.now() }));
@@ -369,7 +379,7 @@ export function LocalRoomShell({
   );
 
   const createVariant = useCallback(
-    (fromWaypoints?: Waypoint[], customName?: string): string => {
+    (fromWaypoints?: Waypoint[], customName?: string, prefs?: RoutingPreferences): string => {
       const id = createId('var');
       const currentList = activeVariant ? activeVariant.waypoints : docRef.current.waypoints;
       const source = fromWaypoints ?? currentList;
@@ -388,6 +398,8 @@ export function LocalRoomShell({
         authorName: profile.name,
         createdAt: Date.now(),
         waypoints: cloned,
+        ...(prefs?.preferLaneways !== undefined ? { preferLaneways: prefs.preferLaneways } : {}),
+        ...(prefs?.preferHills !== undefined ? { preferHills: prefs.preferHills } : {}),
       };
       commitDoc((d) => ({
         ...d,
@@ -437,6 +449,7 @@ export function LocalRoomShell({
         if (!target) return d;
         return {
           ...d,
+          meta: target.preferLaneways ? { ...d.meta, preferLaneways: true } : d.meta,
           waypoints: target.waypoints.map((wp) => ({ ...wp, id: createId('wp') })),
           variants: d.variants.filter((v) => v.id !== id),
           updatedAt: Date.now(),
@@ -736,6 +749,7 @@ export function LocalRoomShell({
       setTitle,
       setSport,
       setDefaultMode,
+      setPreferLaneways,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -775,6 +789,7 @@ export function LocalRoomShell({
       setTitle,
       setSport,
       setDefaultMode,
+      setPreferLaneways,
       setChaosMode,
       setActiveVariantId,
       createVariant,

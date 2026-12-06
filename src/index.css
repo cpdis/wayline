@@ -1419,6 +1419,239 @@ a,
   filter: brightness(1.05);
 }
 
+/* ---------- Serendipity & Route Spicers Popover ---------- */
+
+.spice-btn {
+  position: relative;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-600);
+}
+
+.spice-btn.open {
+  background: var(--surface-elevated);
+  color: var(--ink-950);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+.spice-btn.has-active {
+  color: var(--accent);
+}
+
+.spice-active-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.spice-popover {
+  pointer-events: auto;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 35;
+  width: 286px;
+  max-width: calc(100vw - 24px);
+  padding: 8px;
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  animation: popIn 130ms var(--ease);
+}
+
+.spice-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-950);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease);
+}
+
+.spice-toggle-row:hover {
+  background: var(--surface-hover);
+}
+
+.spice-toggle-row.on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.spice-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.spice-toggle-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-950);
+  line-height: 1.25;
+}
+
+.spice-toggle-sub {
+  font-size: 11px;
+  color: var(--ink-500);
+  line-height: 1.3;
+}
+
+.spice-switch {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--ink-200);
+  flex-shrink: 0;
+  transition: background 150ms var(--ease);
+}
+
+.spice-switch.on {
+  background: var(--accent);
+}
+
+.spice-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  transition: transform 150ms var(--ease);
+}
+
+.spice-switch.on .spice-switch-thumb {
+  transform: translateX(14px);
+}
+
+.spice-divider {
+  height: 1px;
+  margin: 7px 4px;
+  background: var(--border-hairline);
+}
+
+.spice-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 9px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+
+.spice-section-hint {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-400);
+}
+
+.spice-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spice-option-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-950);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 120ms var(--ease), opacity 120ms var(--ease);
+}
+
+.spice-option-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.spice-option-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.spice-option-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.spice-option-icon.laneways {
+  background: rgba(99, 102, 241, 0.14);
+  color: #6366f1;
+}
+
+.spice-option-icon.trails {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.spice-option-icon.hills {
+  background: rgba(245, 158, 11, 0.15);
+  color: #d97706;
+}
+
+.spice-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.spice-option-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-950);
+  line-height: 1.25;
+}
+
+.spice-option-sub {
+  font-size: 11px;
+  color: var(--ink-500);
+  line-height: 1.3;
+}
+
+@media (max-width: 600px) {
+  .spice-popover {
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(300px, calc(100vw - 24px));
+  }
+}
+
 .variant-drawer-tag {
   padding-right: 4px;
 }
@@ -1953,7 +2186,9 @@ a,
   /* Prevent sticky :hover states after releasing a tap on touch devices */
   .hud-btn:hover:not(:disabled):not(.active):not(.active-accent):not(.primary),
   .variant-chip:hover:not(.active),
-  .checkbox-row:hover {
+  .checkbox-row:hover,
+  .spice-toggle-row:hover:not(.on),
+  .spice-option-btn:hover {
     background: transparent;
   }
   .saved-route-row:hover:not(.current) {

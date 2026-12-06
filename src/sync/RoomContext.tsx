@@ -6,6 +6,7 @@ import type {
   RouteSegment,
   RouteVariant,
   RoutingMode,
+  RoutingPreferences,
   Sport,
   UserPresence,
   Waypoint,
@@ -43,9 +44,14 @@ export interface RoomSyncContextValue {
   setSport: (sport: Sport) => void;
   setDefaultMode: (mode: RoutingMode) => void;
   setChaosMode: (enabled: boolean) => void;
+  setPreferLaneways: (enabled: boolean) => void;
 
   setActiveVariantId: (id: string) => void;
-  createVariant: (fromWaypoints?: Waypoint[], name?: string) => string;
+  createVariant: (
+    fromWaypoints?: Waypoint[],
+    name?: string,
+    prefs?: RoutingPreferences
+  ) => string;
   renameVariant: (id: string, name: string) => void;
   deleteVariant: (id: string) => void;
   adoptVariantAsMain: (id: string) => void;

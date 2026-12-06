@@ -1,12 +1,25 @@
-import { useEffect, useState } from 'react';
-import { Check, GitBranch, Plus, Trash2, Zap } from 'lucide-react';
-import type { DistanceUnit, RouteSegment } from '../types/route';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Compass,
+  GitBranch,
+  Loader2,
+  Mountain,
+  Plus,
+  Trash2,
+  Trees,
+  Wand2,
+  Zap,
+} from 'lucide-react';
+import type { ApiKeysConfig, DistanceUnit, RouteSegment } from '../types/route';
 import { formatDistance, formatElevation } from '../lib/geo';
+import { enhanceRouteWaypoints, type SpiceMode } from '../lib/routeEnhancer';
 import { MAIN_ROUTE_COLOR, MAIN_VARIANT_ID, useRoomSync } from '../sync/RoomContext';
 
 interface VariantBarProps {
   segmentsByVariantId: Record<string, RouteSegment[]>;
   unit: DistanceUnit;
+  apiKeys: ApiKeysConfig;
   onNotify: (message: string) => void;
 }
 
@@ -29,9 +42,10 @@ function formatDeltaDistance(deltaMeters: number, unit: DistanceUnit): string {
   return `${sign}${formatDistance(Math.abs(deltaMeters), unit)}`;
 }
 
-export function VariantBar({ segmentsByVariantId, unit, onNotify }: VariantBarProps) {
+export function VariantBar({ segmentsByVariantId, unit, apiKeys, onNotify }: VariantBarProps) {
   const {
     meta,
+    waypoints,
     mainWaypoints,
     variants,
     activeVariantId,
@@ -43,10 +57,15 @@ export function VariantBar({ segmentsByVariantId, unit, onNotify }: VariantBarPr
     deleteVariant,
     adoptVariantAsMain,
     setChaosMode,
+    setPreferLaneways,
   } = useRoomSync();
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
+  const [spiceOpen, setSpiceOpen] = useState(false);
+  const [spicingMode, setSpicingMode] = useState<SpiceMode | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const spiceAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (editingId && editingId !== activeVariantId) {
@@ -54,7 +73,33 @@ export function VariantBar({ segmentsByVariantId, unit, onNotify }: VariantBarPr
     }
   }, [activeVariantId, editingId]);
 
+  useEffect(() => {
+    if (!spiceOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setSpiceOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSpiceOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [spiceOpen]);
+
+  useEffect(() => {
+    return () => {
+      spiceAbortRef.current?.abort();
+    };
+  }, []);
+
   const mainStats = summarizeSegments(segmentsByVariantId[MAIN_VARIANT_ID]);
+  const activeSegments = segmentsByVariantId[activeVariantId] ?? [];
+  const canSpiceRoute = waypoints.length >= 2;
 
   const startRename = (id: string, currentName: string) => {
     setEditingId(id);
@@ -88,6 +133,48 @@ export function VariantBar({ segmentsByVariantId, unit, onNotify }: VariantBarPr
     );
   };
 
+  const handleTogglePreferLaneways = () => {
+    const next = !meta.preferLaneways;
+    setPreferLaneways(next);
+    onNotify(
+      next
+        ? 'Prefer Laneways ON — routing now favors alleys & cut-throughs'
+        : 'Prefer Laneways OFF — standard street & trail routing'
+    );
+  };
+
+  const handleSpice = async (mode: SpiceMode) => {
+    if (!canSpiceRoute || spicingMode) return;
+    spiceAbortRef.current?.abort();
+    const controller = new AbortController();
+    spiceAbortRef.current = controller;
+    setSpicingMode(mode);
+
+    try {
+      const result = await enhanceRouteWaypoints(
+        mode,
+        waypoints,
+        activeSegments,
+        apiKeys,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+      createVariant(result.waypoints, result.name, result.prefs);
+      setSpiceOpen(false);
+      onNotify(result.summary);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const message =
+        err instanceof Error ? err.message : 'Could not generate spiced route right now.';
+      onNotify(message);
+    } finally {
+      if (spiceAbortRef.current === controller) {
+        spiceAbortRef.current = null;
+        setSpicingMode(null);
+      }
+    }
+  };
+
   const handleAdopt = () => {
     if (!activeVariant) return;
     const name = activeVariant.name;
@@ -106,7 +193,7 @@ export function VariantBar({ segmentsByVariantId, unit, onNotify }: VariantBarPr
     collaborators.filter((c) => !c.isSelf && c.presence.activeVariantId === variantId);
 
   return (
-    <div className="variant-bar-wrap">
+    <div className="variant-bar-wrap" ref={wrapRef}>
       <div className="hud-pill variant-bar" role="tablist" aria-label="Route variants">
         {/* Main route pill */}
         <button
@@ -253,6 +340,25 @@ export function VariantBar({ segmentsByVariantId, unit, onNotify }: VariantBarPr
           <span>Branch</span>
         </button>
 
+        {/* Serendipity & Route Spicers popover trigger */}
+        <button
+          id="spice-menu-btn"
+          type="button"
+          className={`hud-btn spice-btn ${spiceOpen ? 'open' : ''} ${meta.preferLaneways ? 'has-active' : ''}`}
+          aria-expanded={spiceOpen}
+          aria-haspopup="menu"
+          onClick={() => setSpiceOpen((v) => !v)}
+          title="Prefer laneways & cut-throughs, or auto-branch + Trails / + Hills"
+        >
+          {spicingMode ? (
+            <Loader2 size={13.5} className="spin-icon" />
+          ) : (
+            <Wand2 size={13.5} />
+          )}
+          <span>Spice</span>
+          {meta.preferLaneways && <span className="spice-active-dot" aria-hidden="true" />}
+        </button>
+
         {/* Chaos Mode toggle */}
         <button
           id="chaos-mode-btn"
@@ -269,6 +375,101 @@ export function VariantBar({ segmentsByVariantId, unit, onNotify }: VariantBarPr
           <span>Chaos</span>
         </button>
       </div>
+
+      {spiceOpen && (
+        <div className="spice-popover" role="menu" aria-label="Route serendipity and spicers">
+          <button
+            id="prefer-laneways-toggle"
+            type="button"
+            role="switch"
+            aria-checked={meta.preferLaneways}
+            className={`spice-toggle-row ${meta.preferLaneways ? 'on' : ''}`}
+            onClick={handleTogglePreferLaneways}
+          >
+            <div className="spice-toggle-copy">
+              <div className="spice-toggle-title">Prefer Laneways &amp; Cut-Throughs</div>
+              <div className="spice-toggle-sub">
+                Favor alleys, PAWs &amp; footpaths between streets
+              </div>
+            </div>
+            <span className={`spice-switch ${meta.preferLaneways ? 'on' : ''}`} aria-hidden="true">
+              <span className="spice-switch-thumb" />
+            </span>
+          </button>
+
+          <div className="spice-divider" />
+
+          <div className="spice-section-head">
+            <span>Spice Current Route</span>
+            <span className="spice-section-hint">
+              {canSpiceRoute ? 'Creates alternate' : 'Plot 2+ pts first'}
+            </span>
+          </div>
+
+          <div className="spice-actions">
+            <button
+              id="spice-laneways-btn"
+              type="button"
+              className="spice-option-btn"
+              disabled={!canSpiceRoute || spicingMode !== null}
+              onClick={() => handleSpice('laneways')}
+            >
+              <span className="spice-option-icon laneways">
+                {spicingMode === 'laneways' ? (
+                  <Loader2 size={14} className="spin-icon" />
+                ) : (
+                  <Compass size={14} />
+                )}
+              </span>
+              <span className="spice-option-copy">
+                <span className="spice-option-title">+ Laneways</span>
+                <span className="spice-option-sub">Weave through nearby alleys &amp; PAWs</span>
+              </span>
+            </button>
+
+            <button
+              id="spice-trails-btn"
+              type="button"
+              className="spice-option-btn"
+              disabled={!canSpiceRoute || spicingMode !== null}
+              onClick={() => handleSpice('trails')}
+            >
+              <span className="spice-option-icon trails">
+                {spicingMode === 'trails' ? (
+                  <Loader2 size={14} className="spin-icon" />
+                ) : (
+                  <Trees size={14} />
+                )}
+              </span>
+              <span className="spice-option-copy">
+                <span className="spice-option-title">+ Trails</span>
+                <span className="spice-option-sub">Pull in nearby dirt paths &amp; park trails</span>
+              </span>
+            </button>
+
+            <button
+              id="spice-hills-btn"
+              type="button"
+              className="spice-option-btn"
+              disabled={!canSpiceRoute || spicingMode !== null}
+              onClick={() => handleSpice('hills')}
+            >
+              <span className="spice-option-icon hills">
+                {spicingMode === 'hills' ? (
+                  <Loader2 size={14} className="spin-icon" />
+                ) : (
+                  <Mountain size={14} />
+                )}
+              </span>
+              <span className="spice-option-copy">
+                <span className="spice-option-title">+ Hills</span>
+                <span className="spice-option-sub">Detour over nearby climbs for extra gain</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+

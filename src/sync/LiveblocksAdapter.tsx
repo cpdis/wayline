@@ -22,6 +22,7 @@ import type {
   RouteSegment,
   RouteVariant,
   RoutingMode,
+  RoutingPreferences,
   Sport,
   SyncedRouteSegment,
   UserPresence,
@@ -134,10 +135,11 @@ function LiveblocksBridge({
   const sport = useStorage((root) => root.sport);
   const defaultMode = useStorage((root) => root.defaultMode);
   const chaosMode = useStorage((root) => Boolean(root.chaosMode));
+  const preferLaneways = useStorage((root) => Boolean(root.preferLaneways));
 
   const meta: RouteMeta = useMemo(
-    () => ({ title, sport, defaultMode, chaosMode }),
-    [title, sport, defaultMode, chaosMode]
+    () => ({ title, sport, defaultMode, chaosMode, preferLaneways }),
+    [title, sport, defaultMode, chaosMode, preferLaneways]
   );
 
   const mainWaypoints = useStorage((root): Waypoint[] => {
@@ -176,6 +178,8 @@ function LiveblocksBridge({
         authorId: v.authorId,
         authorName: v.authorName,
         createdAt: v.createdAt,
+        preferLaneways: v.preferLaneways,
+        preferHills: v.preferHills,
         waypoints: (v.waypoints ?? []).map((wp) => ({
           id: wp.id,
           lng: wp.lng,
@@ -282,6 +286,10 @@ function LiveblocksBridge({
     storage.set('defaultMode', mode);
   }, []);
 
+  const setPreferLaneways = useMutation(({ storage }, enabled: boolean) => {
+    storage.set('preferLaneways', enabled);
+  }, []);
+
   const setChaosModeMut = useMutation(({ storage }, enabled: boolean) => {
     storage.set('chaosMode', enabled);
   }, []);
@@ -306,7 +314,7 @@ function LiveblocksBridge({
   }, []);
 
   const createVariant = useCallback(
-    (fromWaypoints?: Waypoint[], customName?: string): string => {
+    (fromWaypoints?: Waypoint[], customName?: string, prefs?: RoutingPreferences): string => {
       const id = createId('var');
       const source = fromWaypoints ?? waypoints;
       const cloned: Waypoint[] = source.map((wp) => ({
@@ -325,6 +333,8 @@ function LiveblocksBridge({
         authorName: profile.name,
         createdAt: Date.now(),
         waypoints: cloned,
+        ...(prefs?.preferLaneways !== undefined ? { preferLaneways: prefs.preferLaneways } : {}),
+        ...(prefs?.preferHills !== undefined ? { preferHills: prefs.preferHills } : {}),
       };
       createVariantMut(variant);
       setSelectedVariantId(id);
@@ -379,6 +389,10 @@ function LiveblocksBridge({
         modeFromPrev: wp.modeFromPrev,
       });
       order.push(newId);
+    }
+
+    if (target.preferLaneways) {
+      storage.set('preferLaneways', true);
     }
 
     varMap.delete(id);
@@ -861,6 +875,7 @@ function LiveblocksBridge({
       setTitle,
       setSport,
       setDefaultMode,
+      setPreferLaneways,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -904,6 +919,7 @@ function LiveblocksBridge({
       setTitle,
       setSport,
       setDefaultMode,
+      setPreferLaneways,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -968,6 +984,7 @@ export function LiveblocksRoomShell({
           sport: 'run' as Sport,
           defaultMode: 'trail' as RoutingMode,
           chaosMode: false,
+          preferLaneways: false,
           waypointOrder: new LiveList<Lson>([]),
           waypointsById: new LiveMap<string, Waypoint>(),
           variants: new LiveMap<string, RouteVariant>(),

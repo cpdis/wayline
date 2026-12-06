@@ -3,6 +3,7 @@ import type {
   RouteManeuver,
   RouteSegment,
   RoutingMode,
+  RoutingPreferences,
   Sport,
   SyncedRouteSegment,
   Waypoint,
@@ -72,13 +73,26 @@ function fmtCoord(wp: Waypoint): string {
   return `${wp.lng.toFixed(5)},${wp.lat.toFixed(5)}`;
 }
 
+function formatPrefsSuffix(prefs?: RoutingPreferences): string {
+  if (!prefs) return '';
+  let suffix = '';
+  if (prefs.preferLaneways) suffix += '|lane';
+  if (prefs.preferHills) suffix += '|hills';
+  return suffix;
+}
+
 /**
  * Provider-agnostic canonical key for a leg so all peers in a room share
  * the exact same cached segment regardless of individual API keys.
  * Includes adjacent continuity neighbors for non-manual legs so moving an
  * adjacent waypoint cleanly invalidates break_through heading transitions.
  */
-export function buildLegKey(waypoints: Waypoint[], legIndex: number, sport: Sport): string {
+export function buildLegKey(
+  waypoints: Waypoint[],
+  legIndex: number,
+  sport: Sport,
+  prefs?: RoutingPreferences
+): string {
   const from = waypoints[legIndex];
   const to = waypoints[legIndex + 1];
   const mode = to.modeFromPrev;
@@ -95,16 +109,17 @@ export function buildLegKey(waypoints: Waypoint[], legIndex: number, sport: Spor
       ? fmtCoord(waypoints[legIndex + 2])
       : '_';
 
-  return `v4|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}`;
+  return `v4|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}${formatPrefsSuffix(prefs)}`;
 }
 
 export function buildSegmentKey(
   from: Waypoint,
   to: Waypoint,
   mode: RoutingMode,
-  sport: Sport
+  sport: Sport,
+  prefs?: RoutingPreferences
 ): string {
-  return `v4|_|${fmtCoord(from)}->${fmtCoord(to)}|_|${mode}|${sport}`;
+  return `v4|_|${fmtCoord(from)}->${fmtCoord(to)}|_|${mode}|${sport}${mode === 'manual' ? '' : formatPrefsSuffix(prefs)}`;
 }
 
 const MAX_SNAP_DRIFT_METERS = 75;
@@ -168,7 +183,8 @@ function buildValhallaRunPayload(
   mode: RoutingMode,
   sport: Sport,
   initialHeading?: number,
-  allowLowReachability = false
+  allowLowReachability = false,
+  prefs?: RoutingPreferences
 ) {
   const locations: ValhallaLocation[] = runWaypoints.map((wp, idx) => {
     const isEnd = idx === 0 || idx === runWaypoints.length - 1;
@@ -189,6 +205,9 @@ function buildValhallaRunPayload(
     return loc;
   });
 
+  const preferLaneways = Boolean(prefs?.preferLaneways);
+  const preferHills = Boolean(prefs?.preferHills);
+
   if (sport === 'bike') {
     const isTrailPopular = mode === 'trail';
     return {
@@ -196,11 +215,12 @@ function buildValhallaRunPayload(
       costing: 'bicycle',
       costing_options: {
         bicycle: {
-          bicycle_type: isTrailPopular ? 'Mountain' : 'Road',
-          use_roads: isTrailPopular ? 0.14 : 0.78,
-          use_hills: isTrailPopular ? 0.45 : 0.6,
-          avoid_bad_surfaces: isTrailPopular ? 0.05 : 0.65,
-          shortest: mode === 'direct',
+          bicycle_type: isTrailPopular || preferLaneways ? 'Mountain' : 'Road',
+          use_roads: preferLaneways ? 0.08 : isTrailPopular ? 0.14 : 0.78,
+          use_tracks: preferLaneways ? 0.9 : isTrailPopular ? 0.7 : 0.15,
+          use_hills: preferHills ? 1.0 : isTrailPopular ? 0.45 : 0.6,
+          avoid_bad_surfaces: preferLaneways ? 0.1 : isTrailPopular ? 0.05 : 0.65,
+          shortest: mode === 'direct' && !preferLaneways,
         },
       },
       units: 'kilometers',
@@ -208,7 +228,9 @@ function buildValhallaRunPayload(
     };
   }
 
-  // Running / Pedestrian — enable full hiking/singletrack difficulty so mountain & park trails snap
+  // Running / Pedestrian — enable full hiking/singletrack difficulty so mountain & park trails snap.
+  // When preferLaneways is enabled, heavily reward alleys, PAWs, cut-through footpaths, and service lanes
+  // while mildly penalizing ordinary roadside sidewalks so Valhalla ducks through neighborhood passages.
   const isTrailPopular = mode === 'trail';
   return {
     locations,
@@ -216,16 +238,17 @@ function buildValhallaRunPayload(
     costing_options: {
       pedestrian: {
         walking_speed: 6.5,
-        walkway_factor: isTrailPopular ? 0.5 : 1.0,
-        sidewalk_factor: isTrailPopular ? 0.85 : 1.0,
-        use_tracks: isTrailPopular ? 1.0 : 0.4,
-        max_hiking_difficulty: isTrailPopular ? 6 : 3,
+        walkway_factor: preferLaneways ? 0.3 : isTrailPopular ? 0.5 : 1.0,
+        sidewalk_factor: preferLaneways ? 1.35 : isTrailPopular ? 0.85 : 1.0,
+        use_tracks: preferLaneways || isTrailPopular ? 1.0 : 0.4,
+        max_hiking_difficulty: preferLaneways || isTrailPopular ? 6 : 3,
         step_penalty: 0,
         service_penalty: 0,
-        driveway_factor: 1.0,
-        alley_factor: 1.0,
-        use_hills: 0.5,
-        shortest: mode === 'direct',
+        service_factor: preferLaneways ? 0.45 : 1.0,
+        driveway_factor: preferLaneways ? 0.8 : 1.0,
+        alley_factor: preferLaneways ? 0.2 : 1.0,
+        use_hills: preferHills ? 1.0 : 0.5,
+        shortest: mode === 'direct' && !preferLaneways,
       },
     },
     units: 'kilometers',
@@ -284,7 +307,7 @@ async function postValhallaJson(
   return { res, provider: useStadia ? 'stadia-valhalla' : 'public-valhalla' };
 }
 
-async function fetchElevations(
+export async function fetchElevations(
   coords: [number, number][],
   keys: ApiKeysConfig,
   signal?: AbortSignal
@@ -372,13 +395,14 @@ async function routeRunWithValhalla(
   useStadia: boolean,
   initialHeading?: number,
   signal?: AbortSignal,
-  allowLowReachability = false
+  allowLowReachability = false,
+  prefs?: RoutingPreferences
 ): Promise<{ legs: RawRoutedLeg[]; provider: 'stadia-valhalla' | 'public-valhalla' }> {
   const { res, provider } = await postValhallaJson(
     '/api/route',
     'https://api.stadiamaps.com/route/v1',
     'https://valhalla1.openstreetmap.de/route',
-    buildValhallaRunPayload(runWaypoints, mode, sport, initialHeading, allowLowReachability),
+    buildValhallaRunPayload(runWaypoints, mode, sport, initialHeading, allowLowReachability, prefs),
     keys,
     useStadia,
     signal
@@ -592,7 +616,8 @@ async function routeSingleLeg(
   key: string,
   keys: ApiKeysConfig,
   initialHeading?: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  prefs?: RoutingPreferences
 ): Promise<RouteSegment> {
   const cached = segmentCache.get(key);
   if (cached) return cached;
@@ -630,7 +655,8 @@ async function routeSingleLeg(
         useStadia,
         initialHeading,
         signal,
-        false
+        false,
+        prefs
       ).catch(() => null);
       if (first && acceptLegIfSnapped(first.legs[0], first.provider)) return true;
 
@@ -643,7 +669,8 @@ async function routeSingleLeg(
         useStadia,
         undefined,
         signal,
-        true
+        true,
+        prefs
       ).catch(() => null);
       return Boolean(island && acceptLegIfSnapped(island.legs[0], island.provider));
     };
@@ -717,7 +744,8 @@ async function routeContiguousRun(
   sport: Sport,
   keys: ApiKeysConfig,
   initialHeading?: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  prefs?: RoutingPreferences
 ): Promise<RouteSegment[]> {
   const legCount = runWaypoints.length - 1;
   if (legCount === 1 || mode === 'manual') {
@@ -732,7 +760,8 @@ async function routeContiguousRun(
           legKeys[i],
           keys,
           i === 0 ? initialHeading : undefined,
-          signal
+          signal,
+          prefs
         )
       );
     }
@@ -751,7 +780,8 @@ async function routeContiguousRun(
         useStadia,
         initialHeading,
         signal,
-        false
+        false,
+        prefs
       );
       // If any leg over-snapped (>75m off click), fall back to per-leg routing so only
       // the unmapped/off-trail leg bridges straight while connected legs stay snapped.
@@ -815,7 +845,8 @@ async function routeContiguousRun(
       legKeys[i],
       keys,
       prevHeading,
-      signal
+      signal,
+      prefs
     );
     fallbackSegments.push(seg);
     prevHeading = getExitBearing(seg);
@@ -836,7 +867,8 @@ export interface RouteWaypointsResult {
 export function getImmediateSegments(
   waypoints: Waypoint[],
   sport: Sport,
-  sharedCache?: Record<string, RouteSegment>
+  sharedCache?: Record<string, RouteSegment>,
+  prefs?: RoutingPreferences
 ): { segments: (RouteSegment | null)[]; allCached: boolean; expectedKeys: string[] } {
   const legCount = Math.max(0, waypoints.length - 1);
   const segments: (RouteSegment | null)[] = new Array(legCount);
@@ -844,7 +876,7 @@ export function getImmediateSegments(
   let allCached = true;
 
   for (let i = 0; i < legCount; i++) {
-    const key = buildLegKey(waypoints, i, sport);
+    const key = buildLegKey(waypoints, i, sport, prefs);
     expectedKeys[i] = key;
     const hit = sharedCache?.[key] ?? segmentCache.get(key) ?? null;
     if (hit) {
@@ -916,12 +948,14 @@ export async function routeWaypoints(
   options?: {
     sharedCache?: Record<string, RouteSegment>;
     signal?: AbortSignal;
+    prefs?: RoutingPreferences;
   }
 ): Promise<RouteWaypointsResult> {
   const { segments: resolved, allCached, expectedKeys } = getImmediateSegments(
     waypoints,
     sport,
-    options?.sharedCache
+    options?.sharedCache,
+    options?.prefs
   );
 
   if (allCached) {
@@ -975,7 +1009,8 @@ export async function routeWaypoints(
       sport,
       keys,
       initialHeading,
-      options?.signal
+      options?.signal,
+      options?.prefs
     );
 
     for (let k = 0; k < computed.length; k++) {
@@ -999,18 +1034,20 @@ export async function routeSegment(
   mode: RoutingMode,
   sport: Sport,
   keys: ApiKeysConfig,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  prefs?: RoutingPreferences
 ): Promise<RouteSegment> {
-  const key = buildSegmentKey(from, to, mode, sport);
-  return routeSingleLeg(from, to, mode, sport, key, keys, undefined, signal);
+  const key = buildSegmentKey(from, to, mode, sport, prefs);
+  return routeSingleLeg(from, to, mode, sport, key, keys, undefined, signal, prefs);
 }
 
 export function getCachedSegment(
   from: Waypoint,
   to: Waypoint,
   mode: RoutingMode,
-  sport: Sport
+  sport: Sport,
+  prefs?: RoutingPreferences
 ): RouteSegment | undefined {
-  const key = buildSegmentKey(from, to, mode, sport);
+  const key = buildSegmentKey(from, to, mode, sport, prefs);
   return segmentCache.get(key);
 }
