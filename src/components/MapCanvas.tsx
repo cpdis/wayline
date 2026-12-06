@@ -53,8 +53,38 @@ interface MapCanvasProps {
   onToolUsed?: () => void;
 }
 
-const DEFAULT_CENTER: [number, number] = [-122.491, 37.832]; // Marin Headlands / Golden Gate
-const DEFAULT_ZOOM = 12.6;
+const DEFAULT_CENTER: [number, number] = [115.842, -31.956]; // Perth, Australia (Kings Park / Swan River)
+const DEFAULT_ZOOM = 13.0;
+const LAST_LOCATION_STORAGE_KEY = 'wayline:last_location_v1';
+
+function loadSavedLocation(): [number, number] | null {
+  try {
+    const raw = localStorage.getItem(LAST_LOCATION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === 'number' &&
+      typeof parsed[1] === 'number' &&
+      Number.isFinite(parsed[0]) &&
+      Number.isFinite(parsed[1])
+    ) {
+      return [parsed[0], parsed[1]];
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+function saveLastLocation(lng: number, lat: number): void {
+  try {
+    localStorage.setItem(LAST_LOCATION_STORAGE_KEY, JSON.stringify([lng, lat]));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 type GeoFeature = {
   type: 'Feature';
@@ -542,6 +572,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       resetNorth: () => mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 300 }),
       flyToLocation: (lng: number, lat: number) => {
         userLocationRef.current = [lng, lat];
+        saveLastLocation(lng, lat);
         syncUserLocationToMap();
         mapRef.current?.flyTo({
           center: [lng, lat],
@@ -580,10 +611,17 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    const initialWaypoints = waypointsRef.current;
+    const savedLoc = loadSavedLocation();
+    const initialCenter: [number, number] =
+      initialWaypoints.length > 0
+        ? [initialWaypoints[0].lng, initialWaypoints[0].lat]
+        : savedLoc ?? DEFAULT_CENTER;
+
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: resolveMapStyle(basemap, apiKeys),
-      center: DEFAULT_CENTER,
+      center: initialCenter,
       zoom: DEFAULT_ZOOM,
       attributionControl: false,
     });
@@ -592,11 +630,54 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
 
     mapRef.current = map;
 
+    let userHasInteracted = false;
+    let initialViewportResolved = false;
+
     const onStyleReady = () => {
       styleLoadedRef.current = true;
       ensureRouteLayers(map, activeColorRef.current);
       syncRouteToMap();
       syncUserLocationToMap();
+
+      if (!initialViewportResolved) {
+        initialViewportResolved = true;
+        const wps = waypointsRef.current;
+        if (wps.length >= 2) {
+          const bounds = new maplibregl.LngLatBounds([wps[0].lng, wps[0].lat], [wps[0].lng, wps[0].lat]);
+          for (const w of wps) bounds.extend([w.lng, w.lat]);
+          map.fitBounds(bounds, {
+            padding: { top: 110, bottom: 160, left: 72, right: 72 },
+            duration: 0,
+            maxZoom: 15.5,
+          });
+        } else if (wps.length === 0 && 'geolocation' in navigator) {
+          // Silently default to user's live GPS location on empty rooms; falls back to Perth
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              const lng = pos.coords.longitude;
+              const lat = pos.coords.latitude;
+              userLocationRef.current = [lng, lat];
+              saveLastLocation(lng, lat);
+              syncUserLocationToMap();
+              if (!userHasInteracted && waypointsRef.current.length === 0 && mapRef.current) {
+                isProgrammaticMoveRef.current = true;
+                mapRef.current.flyTo({
+                  center: [lng, lat],
+                  zoom: 13.8,
+                  duration: 600,
+                });
+                window.setTimeout(() => {
+                  isProgrammaticMoveRef.current = false;
+                }, 650);
+              }
+            },
+            () => {
+              // Permission denied or unavailable — stay on saved location or Perth, Australia
+            },
+            { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+          );
+        }
+      }
     };
 
     map.on('load', onStyleReady);
@@ -636,8 +717,11 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     });
 
     map.on('movestart', (e) => {
-      if (e.originalEvent && followingIdRef.current !== null && !isProgrammaticMoveRef.current) {
-        onStopFollowing();
+      if (e.originalEvent) {
+        userHasInteracted = true;
+        if (followingIdRef.current !== null && !isProgrammaticMoveRef.current) {
+          onStopFollowing();
+        }
       }
     });
 
