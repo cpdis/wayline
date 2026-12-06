@@ -22,38 +22,43 @@ interface CandidateFeature {
   score: number;
 }
 
-const OVERPASS_ENDPOINTS = [
+const OVERPASS_PRIMARY_MIRRORS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
 ];
+const OVERPASS_FALLBACK_MIRROR = 'https://overpass.kumi.systems/api/interpreter';
 
 function buildOverpassQuery(kind: DiscoverKind, bbox: [number, number, number, number]): string {
   const [s, w, n, e] = bbox.map((v) => v.toFixed(5));
   const box = `${s},${w},${n},${e}`;
 
   if (kind === 'laneways') {
-    // Suburban laneways, alleys, pedestrian access ways (PAWs), stairs & cut-throughs
-    return `[out:json][timeout:7];
+    // Indexed positive/absence filters (much faster in Overpass than != scans; private access filtered in JS)
+    return `[out:json][timeout:8];
 (
-  way["highway"="service"]["service"="alley"]["access"!="private"]["access"!="no"](${box});
-  way["highway"="footway"]["footway"!="sidewalk"]["footway"!="crossing"]["access"!="private"]["access"!="no"](${box});
-  way["highway"="pedestrian"]["access"!="private"]["access"!="no"](${box});
-  way["highway"="steps"]["access"!="private"]["access"!="no"](${box});
-  way["highway"="path"]["access"!="private"]["access"!="no"](${box});
+  way["highway"="service"]["service"="alley"](${box});
+  way["highway"="footway"][!"footway"](${box});
+  way["highway"="steps"](${box});
+  way["highway"="pedestrian"](${box});
 );
-out center 180;`;
+out center tags 180;`;
   }
 
-  // Parks, singletrack, dirt tracks, bridleways, and unpaved footpaths
-  return `[out:json][timeout:7];
+  // Singletrack, dirt paths, fire trails, bridleways, and unpaved footpaths
+  return `[out:json][timeout:8];
 (
-  way["highway"="path"]["access"!="private"]["access"!="no"](${box});
-  way["highway"="track"]["access"!="private"]["access"!="no"](${box});
-  way["highway"="bridleway"]["access"!="private"]["access"!="no"](${box});
-  way["highway"="footway"]["surface"~"^(unpaved|dirt|gravel|fine_gravel|compacted|earth|ground|sand|grass|woodchips)$"]["access"!="private"]["access"!="no"](${box});
-  way["highway"="cycleway"]["surface"~"^(unpaved|dirt|gravel|fine_gravel|compacted)$"]["access"!="private"]["access"!="no"](${box});
+  way["highway"~"^(path|track|bridleway)$"](${box});
+  way["highway"="footway"]["surface"~"^(unpaved|dirt|gravel|fine_gravel|compacted|earth|ground|sand|grass|woodchips)$"](${box});
 );
-out center 180;`;
+out center tags 180;`;
+}
+
+function isRestrictedAccess(tags: Record<string, string>): boolean {
+  const access = tags.access || '';
+  const foot = tags.foot || '';
+  if (access === 'private' || access === 'no' || access === 'customers') return true;
+  if (foot === 'private' || foot === 'no') return true;
+  return false;
 }
 
 function scoreElement(
@@ -71,8 +76,7 @@ function scoreElement(
     if (hw === 'steps') return { score: 9, label: 'steps' };
     if (hw === 'pedestrian') return { score: 8, label: 'cut-through' };
     if (hw === 'footway') return { score: tags.name ? 9 : 7.5, label: 'cut-through' };
-    if (hw === 'path') return { score: 7, label: 'path' };
-    return { score: 5, label: 'passage' };
+    return { score: 6, label: 'passage' };
   }
 
   // Trails scoring: singletrack & unpaved trails get top priority
@@ -82,6 +86,53 @@ function scoreElement(
   if (hw === 'path') return { score: tags.name ? 9 : 8, label: 'trail' };
   if (isUnpaved) return { score: 8.5, label: 'unpaved path' };
   return { score: 6, label: 'path' };
+}
+
+async function queryMirror(
+  endpoint: string,
+  query: string,
+  kind: DiscoverKind,
+  timeoutMs: number
+): Promise<CandidateFeature[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'User-Agent': 'WaylineRouteStudio/1.0 (+https://wayline.run)',
+      },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: controller.signal,
+    });
+    if (!upstream.ok) {
+      throw new Error(`Overpass HTTP ${upstream.status}`);
+    }
+
+    const json = (await upstream.json()) as { elements?: OverpassElement[] };
+    const elements = json.elements ?? [];
+    const candidates: CandidateFeature[] = [];
+
+    for (const el of elements) {
+      const lat = el.center?.lat ?? el.lat;
+      const lng = el.center?.lon ?? el.lon;
+      if (typeof lat !== 'number' || typeof lng !== 'number') continue;
+      const tags = el.tags ?? {};
+      if (isRestrictedAccess(tags)) continue;
+      const { score, label } = scoreElement(kind, tags);
+      candidates.push({
+        lng,
+        lat,
+        kind: label,
+        name: tags.name,
+        score,
+      });
+    }
+    return candidates;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -118,42 +169,24 @@ export async function POST(request: Request): Promise<Response> {
 
   const query = buildOverpassQuery(kind, [south, west, north, east]);
 
-  for (const endpoint of OVERPASS_ENDPOINTS) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7500);
-    try {
-      const upstream = await fetch(endpoint, {
-        method: 'POST',
+  try {
+    // Race two fast independent Overpass mirrors so a single busy node never stalls discovery
+    const candidates = await Promise.any(
+      OVERPASS_PRIMARY_MIRRORS.map((mirror) => queryMirror(mirror, query, kind, 7500))
+    );
+    return Response.json(
+      { candidates },
+      {
+        status: 200,
         headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-          'User-Agent': 'WaylineRouteStudio/1.0 (+https://wayline.run)',
+          'Cache-Control': 'public, max-age=300',
         },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      if (!upstream.ok) continue;
-
-      const json = (await upstream.json()) as { elements?: OverpassElement[] };
-      const elements = json.elements ?? [];
-      const candidates: CandidateFeature[] = [];
-
-      for (const el of elements) {
-        const lat = el.center?.lat ?? el.lat;
-        const lng = el.center?.lon ?? el.lon;
-        if (typeof lat !== 'number' || typeof lng !== 'number') continue;
-        const tags = el.tags ?? {};
-        const { score, label } = scoreElement(kind, tags);
-        candidates.push({
-          lng,
-          lat,
-          kind: label,
-          name: tags.name,
-          score,
-        });
       }
-
+    );
+  } catch {
+    // Try secondary fallback mirror before returning empty fallback
+    try {
+      const candidates = await queryMirror(OVERPASS_FALLBACK_MIRROR, query, kind, 6000);
       return Response.json(
         { candidates },
         {
@@ -164,9 +197,7 @@ export async function POST(request: Request): Promise<Response> {
         }
       );
     } catch {
-      clearTimeout(timer);
+      return Response.json({ candidates: [], fallback: true }, { status: 200 });
     }
   }
-
-  return Response.json({ candidates: [], fallback: true }, { status: 200 });
 }
