@@ -20,7 +20,7 @@ import type {
   Waypoint,
 } from '../types/route';
 import { resolveMapStyle } from '../lib/mapStyles';
-import { findClosestSegmentIndex } from '../lib/geo';
+import { findClosestSegmentIndex, haversineMeters } from '../lib/geo';
 import { MAIN_ROUTE_COLOR, useRoomSync } from '../sync/RoomContext';
 import { CommentPopover } from './CommentPopover';
 
@@ -29,6 +29,7 @@ export interface MapCanvasHandle {
   zoomOut: () => void;
   resetNorth: () => void;
   fitRoute: () => void;
+  flyToLocation: (lng: number, lat: number) => void;
 }
 
 export interface BackgroundVariantOverlay {
@@ -169,6 +170,9 @@ function ensureRouteLayers(map: maplibregl.Map, activeColor: string) {
   }
   if (!map.getSource('hover-dot')) {
     map.addSource('hover-dot', { type: 'geojson', data: emptyFeatureCollection() });
+  }
+  if (!map.getSource('user-location')) {
+    map.addSource('user-location', { type: 'geojson', data: emptyFeatureCollection() });
   }
 
   // Inactive route variants rendered cleanly underneath the active route
@@ -343,6 +347,33 @@ function ensureRouteLayers(map: maplibregl.Map, activeColor: string) {
       },
     });
   }
+
+  if (!map.getLayer('user-location-halo')) {
+    map.addLayer({
+      id: 'user-location-halo',
+      type: 'circle',
+      source: 'user-location',
+      paint: {
+        'circle-radius': 16,
+        'circle-color': '#2563EB',
+        'circle-opacity': 0.18,
+      },
+    });
+  }
+
+  if (!map.getLayer('user-location-dot')) {
+    map.addLayer({
+      id: 'user-location-dot',
+      type: 'circle',
+      source: 'user-location',
+      paint: {
+        'circle-radius': 6.5,
+        'circle-color': '#2563EB',
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2.5,
+      },
+    });
+  }
 }
 
 export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function MapCanvas(
@@ -478,6 +509,30 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     }
   }, []);
 
+  const userLocationRef = useRef<[number, number] | null>(null);
+
+  const syncUserLocationToMap = useCallback(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoadedRef.current) return;
+    const src = map.getSource('user-location') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    const loc = userLocationRef.current;
+    if (!loc) {
+      src.setData(emptyFeatureCollection());
+    } else {
+      src.setData({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: {},
+            geometry: { type: 'Point', coordinates: loc },
+          },
+        ],
+      });
+    }
+  }, []);
+
   // Expose imperative map controls
   useImperativeHandle(
     ref,
@@ -485,6 +540,15 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       zoomIn: () => mapRef.current?.zoomIn({ duration: 220 }),
       zoomOut: () => mapRef.current?.zoomOut({ duration: 220 }),
       resetNorth: () => mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 300 }),
+      flyToLocation: (lng: number, lat: number) => {
+        userLocationRef.current = [lng, lat];
+        syncUserLocationToMap();
+        mapRef.current?.flyTo({
+          center: [lng, lat],
+          zoom: Math.max(mapRef.current.getZoom(), 14.2),
+          duration: 650,
+        });
+      },
       fitRoute: () => {
         const map = mapRef.current;
         if (!map) return;
@@ -509,7 +573,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         });
       },
     }),
-    []
+    [syncUserLocationToMap]
   );
 
   // Initialize MapLibre GL map once
@@ -532,6 +596,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       styleLoadedRef.current = true;
       ensureRouteLayers(map, activeColorRef.current);
       syncRouteToMap();
+      syncUserLocationToMap();
     };
 
     map.on('load', onStyleReady);
@@ -796,6 +861,31 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       const isStart = idx === 0;
       const isEnd = idx === waypoints.length - 1 && waypoints.length > 1;
       const peerLock = peerLocksByWpId.get(wp.id);
+
+      // Visually snap marker onto the routed street/trail vertex so pins don't float off-line
+      let displayLng = wp.lng;
+      let displayLat = wp.lat;
+      const nextSeg = segments[idx];
+      const prevSeg = idx > 0 ? segments[idx - 1] : undefined;
+      if (nextSeg && nextSeg.mode !== 'manual' && nextSeg.coords.length > 0) {
+        const [sLng, sLat] = nextSeg.coords[0];
+        if (haversineMeters(wp.lng, wp.lat, sLng, sLat) <= 75) {
+          displayLng = sLng;
+          displayLat = sLat;
+        }
+      } else if (prevSeg && prevSeg.mode !== 'manual' && prevSeg.coords.length > 0) {
+        const [eLng, eLat] = prevSeg.coords[prevSeg.coords.length - 1];
+        if (haversineMeters(wp.lng, wp.lat, eLng, eLat) <= 75) {
+          displayLng = eLng;
+          displayLat = eLat;
+        }
+      }
+
+      const roleLabel = isStart ? 'Start' : isEnd ? 'Finish' : `Waypoint #${idx + 1}`;
+      const tooltip = peerLock
+        ? `${peerLock.name} is moving ${roleLabel}`
+        : `${roleLabel} · Drag to move or tap for leg mode / delete`;
+
       const className = [
         'waypoint-marker',
         isStart ? 'start' : isEnd ? 'end' : '',
@@ -805,20 +895,28 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         .filter(Boolean)
         .join(' ');
 
-      let marker = existing.get(wp.id);
-      if (!marker) {
-        const el = document.createElement('div');
+      const applyMarkerStyle = (el: HTMLElement) => {
         el.className = className;
-        el.title = peerLock
-          ? `${peerLock.name} is moving this waypoint`
-          : 'Drag to move · Tap or right-click for leg mode or delete';
+        el.title = tooltip;
         if (peerLock) {
           el.style.borderColor = peerLock.color;
           el.style.boxShadow = `0 0 0 4px ${peerLock.color}33`;
+        } else if (!isStart && !isEnd) {
+          el.style.borderColor = activeColor;
+          el.style.boxShadow = '';
+        } else {
+          el.style.borderColor = '';
+          el.style.boxShadow = '';
         }
+      };
+
+      let marker = existing.get(wp.id);
+      if (!marker) {
+        const el = document.createElement('div');
+        applyMarkerStyle(el);
 
         marker = new maplibregl.Marker({ element: el, draggable: !peerLock })
-          .setLngLat([wp.lng, wp.lat])
+          .setLngLat([displayLng, displayLat])
           .addTo(map);
 
         let didDrag = false;
@@ -902,25 +1000,18 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         existing.set(wp.id, marker);
       } else {
         const el = marker.getElement();
-        el.className = className;
-        el.title = peerLock
-          ? `${peerLock.name} is moving this waypoint`
-          : 'Drag to move · Tap or right-click for leg mode or delete';
-        if (peerLock) {
-          el.style.borderColor = peerLock.color;
-          el.style.boxShadow = `0 0 0 4px ${peerLock.color}33`;
-        } else {
-          el.style.borderColor = '';
-          el.style.boxShadow = '';
-        }
+        applyMarkerStyle(el);
         marker.setDraggable(!peerLock);
         const curPos = marker.getLngLat();
-        if (Math.abs(curPos.lng - wp.lng) > 1e-6 || Math.abs(curPos.lat - wp.lat) > 1e-6) {
-          marker.setLngLat([wp.lng, wp.lat]);
+        if (
+          Math.abs(curPos.lng - displayLng) > 1e-6 ||
+          Math.abs(curPos.lat - displayLat) > 1e-6
+        ) {
+          marker.setLngLat([displayLng, displayLat]);
         }
       }
     });
-  }, [waypoints, peerLocksByWpId, moveWaypoint, setDragPreviewLine, updatePresence]);
+  }, [waypoints, segments, activeColor, peerLocksByWpId, moveWaypoint, setDragPreviewLine, updatePresence]);
 
   // Reconcile Comment Pin markers
   useEffect(() => {

@@ -84,7 +84,7 @@ export function buildLegKey(waypoints: Waypoint[], legIndex: number, sport: Spor
   const mode = to.modeFromPrev;
 
   if (mode === 'manual') {
-    return `v3|${fmtCoord(from)}->${fmtCoord(to)}|manual|${sport}`;
+    return `v4|${fmtCoord(from)}->${fmtCoord(to)}|manual|${sport}`;
   }
 
   // Only include prev/next neighbor coords when they belong to the same continuous non-manual run
@@ -95,7 +95,7 @@ export function buildLegKey(waypoints: Waypoint[], legIndex: number, sport: Spor
       ? fmtCoord(waypoints[legIndex + 2])
       : '_';
 
-  return `v3|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}`;
+  return `v4|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}`;
 }
 
 export function buildSegmentKey(
@@ -104,7 +104,25 @@ export function buildSegmentKey(
   mode: RoutingMode,
   sport: Sport
 ): string {
-  return `v3|_|${fmtCoord(from)}->${fmtCoord(to)}|_|${mode}|${sport}`;
+  return `v4|_|${fmtCoord(from)}->${fmtCoord(to)}|_|${mode}|${sport}`;
+}
+
+const MAX_SNAP_DRIFT_METERS = 75;
+
+function isLegOverSnapped(from: Waypoint, to: Waypoint, leg: RawRoutedLeg): boolean {
+  if (leg.coords.length < 2) return true;
+  const startPt = leg.coords[0];
+  const endPt = leg.coords[leg.coords.length - 1];
+  const startDrift = haversineMeters(from.lng, from.lat, startPt[0], startPt[1]);
+  const endDrift = haversineMeters(to.lng, to.lat, endPt[0], endPt[1]);
+  if (startDrift > MAX_SNAP_DRIFT_METERS || endDrift > MAX_SNAP_DRIFT_METERS) {
+    return true;
+  }
+  const clickedSpan = haversineMeters(from.lng, from.lat, to.lng, to.lat);
+  if (clickedSpan > 40 && leg.distanceMeters < 10) {
+    return true;
+  }
+  return false;
 }
 
 function interpolateLine(
@@ -142,13 +160,15 @@ type ValhallaLocation = {
   type: 'break' | 'break_through';
   heading?: number;
   heading_tolerance?: number;
+  minimum_reachability?: number;
 };
 
 function buildValhallaRunPayload(
   runWaypoints: Waypoint[],
   mode: RoutingMode,
   sport: Sport,
-  initialHeading?: number
+  initialHeading?: number,
+  allowLowReachability = false
 ) {
   const locations: ValhallaLocation[] = runWaypoints.map((wp, idx) => {
     const isEnd = idx === 0 || idx === runWaypoints.length - 1;
@@ -159,6 +179,9 @@ function buildValhallaRunPayload(
       // (eliminating mid-trail U-turns) while still emitting distinct trip.legs[].
       type: isEnd ? 'break' : 'break_through',
     };
+    if (allowLowReachability) {
+      loc.minimum_reachability = 0;
+    }
     if (idx === 0 && typeof initialHeading === 'number') {
       loc.heading = initialHeading;
       loc.heading_tolerance = 60;
@@ -173,10 +196,10 @@ function buildValhallaRunPayload(
       costing: 'bicycle',
       costing_options: {
         bicycle: {
-          bicycle_type: isTrailPopular ? 'Hybrid' : 'Road',
-          use_roads: isTrailPopular ? 0.18 : 0.78,
+          bicycle_type: isTrailPopular ? 'Mountain' : 'Road',
+          use_roads: isTrailPopular ? 0.14 : 0.78,
           use_hills: isTrailPopular ? 0.45 : 0.6,
-          avoid_bad_surfaces: isTrailPopular ? 0.2 : 0.65,
+          avoid_bad_surfaces: isTrailPopular ? 0.05 : 0.65,
           shortest: mode === 'direct',
         },
       },
@@ -185,7 +208,7 @@ function buildValhallaRunPayload(
     };
   }
 
-  // Running / Pedestrian
+  // Running / Pedestrian — enable full hiking/singletrack difficulty so mountain & park trails snap
   const isTrailPopular = mode === 'trail';
   return {
     locations,
@@ -193,9 +216,14 @@ function buildValhallaRunPayload(
     costing_options: {
       pedestrian: {
         walking_speed: 6.5,
-        walkway_factor: isTrailPopular ? 0.65 : 1.0,
+        walkway_factor: isTrailPopular ? 0.5 : 1.0,
         sidewalk_factor: isTrailPopular ? 0.85 : 1.0,
-        use_tracks: isTrailPopular ? 0.85 : 0.3,
+        use_tracks: isTrailPopular ? 1.0 : 0.4,
+        max_hiking_difficulty: isTrailPopular ? 6 : 3,
+        step_penalty: 0,
+        service_penalty: 0,
+        driveway_factor: 1.0,
+        alley_factor: 1.0,
         use_hills: 0.5,
         shortest: mode === 'direct',
       },
@@ -292,7 +320,8 @@ async function routeRunWithValhalla(
   keys: ApiKeysConfig,
   useStadia: boolean,
   initialHeading?: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  allowLowReachability = false
 ): Promise<RawRoutedLeg[]> {
   const endpoint = useStadia
     ? `https://api.stadiamaps.com/route/v1?api_key=${encodeURIComponent(keys.stadiaApiKey)}`
@@ -301,7 +330,9 @@ async function routeRunWithValhalla(
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildValhallaRunPayload(runWaypoints, mode, sport, initialHeading)),
+    body: JSON.stringify(
+      buildValhallaRunPayload(runWaypoints, mode, sport, initialHeading, allowLowReachability)
+    ),
     signal,
   });
 
@@ -525,96 +556,74 @@ async function routeSingleLeg(
     let durationSeconds = 0;
     let maneuvers: RouteManeuver[] = [];
     let provider: RouteSegment['provider'] = 'manual';
+    let effectiveMode: RoutingMode = mode;
+
+    const acceptLegIfSnapped = (
+      leg: RawRoutedLeg | undefined,
+      prov: RouteSegment['provider']
+    ): boolean => {
+      if (!leg || isLegOverSnapped(from, to, leg)) return false;
+      rawCoords = leg.coords;
+      distanceMeters = leg.distanceMeters;
+      durationSeconds = leg.durationSeconds;
+      maneuvers = leg.maneuvers;
+      provider = prov;
+      return true;
+    };
+
+    const tryValhallaLeg = async (useStadia: boolean): Promise<boolean> => {
+      const prov: RouteSegment['provider'] = useStadia ? 'stadia-valhalla' : 'public-valhalla';
+      const first = await routeRunWithValhalla(
+        [from, to],
+        mode,
+        sport,
+        keys,
+        useStadia,
+        initialHeading,
+        signal,
+        false
+      ).catch(() => null);
+      if (acceptLegIfSnapped(first?.[0], prov)) return true;
+
+      // Retry with minimum_reachability=0 so small park/singletrack trail islands can still snap
+      const island = await routeRunWithValhalla(
+        [from, to],
+        mode,
+        sport,
+        keys,
+        useStadia,
+        undefined,
+        signal,
+        true
+      ).catch(() => null);
+      return acceptLegIfSnapped(island?.[0], prov);
+    };
 
     if (mode === 'manual') {
       rawCoords = interpolateLine([from.lng, from.lat], [to.lng, to.lat]);
       distanceMeters = Math.round(haversineMeters(from.lng, from.lat, to.lng, to.lat));
       provider = 'manual';
     } else if (keys.stadiaApiKey) {
-      try {
-        const [leg] = await routeRunWithValhalla(
-          [from, to],
-          mode,
-          sport,
-          keys,
-          true,
-          initialHeading,
-          signal
-        );
-        rawCoords = leg.coords;
-        distanceMeters = leg.distanceMeters;
-        durationSeconds = leg.durationSeconds;
-        maneuvers = leg.maneuvers;
-        provider = 'stadia-valhalla';
-      } catch {
-        const legs = await routeRunWithValhalla(
-          [from, to],
-          mode,
-          sport,
-          keys,
-          false,
-          initialHeading,
-          signal
-        ).catch(() => null);
-        if (legs?.[0]) {
-          rawCoords = legs[0].coords;
-          distanceMeters = legs[0].distanceMeters;
-          durationSeconds = legs[0].durationSeconds;
-          maneuvers = legs[0].maneuvers;
-          provider = 'public-valhalla';
-        }
-      }
+      const ok = (await tryValhallaLeg(true)) || (await tryValhallaLeg(false));
+      if (!ok) effectiveMode = 'manual';
     } else if (keys.mapboxToken) {
-      try {
-        const [leg] = await routeRunWithMapbox([from, to], sport, keys.mapboxToken, signal);
-        rawCoords = leg.coords;
-        distanceMeters = leg.distanceMeters;
-        durationSeconds = leg.durationSeconds;
-        maneuvers = leg.maneuvers;
-        provider = 'mapbox';
-      } catch {
-        const legs = await routeRunWithValhalla(
-          [from, to],
-          mode,
-          sport,
-          keys,
-          false,
-          initialHeading,
-          signal
-        ).catch(() => null);
-        if (legs?.[0]) {
-          rawCoords = legs[0].coords;
-          distanceMeters = legs[0].distanceMeters;
-          durationSeconds = legs[0].durationSeconds;
-          maneuvers = legs[0].maneuvers;
-          provider = 'public-valhalla';
-        }
-      }
+      const mb = await routeRunWithMapbox([from, to], sport, keys.mapboxToken, signal).catch(
+        () => null
+      );
+      const ok = acceptLegIfSnapped(mb?.[0], 'mapbox') || (await tryValhallaLeg(false));
+      if (!ok) effectiveMode = 'manual';
     } else {
-      try {
-        const [leg] = await routeRunWithValhalla(
-          [from, to],
-          mode,
-          sport,
-          keys,
-          false,
-          initialHeading,
-          signal
-        );
-        rawCoords = leg.coords;
-        distanceMeters = leg.distanceMeters;
-        durationSeconds = leg.durationSeconds;
-        maneuvers = leg.maneuvers;
-        provider = 'public-valhalla';
-      } catch {
-        // Offline or rate-limited fallback
-      }
+      const ok = await tryValhallaLeg(false);
+      if (!ok) effectiveMode = 'manual';
     }
 
+    // If OSM has no connected road/trail near one of the clicks, bridge straight with a dashed leg
+    // instead of silently dead-ending hundreds of meters away on a street.
     if (rawCoords.length < 2) {
       rawCoords = interpolateLine([from.lng, from.lat], [to.lng, to.lat]);
       distanceMeters = Math.round(haversineMeters(from.lng, from.lat, to.lng, to.lat));
       provider = 'manual';
+      effectiveMode = 'manual';
     }
 
     const coordsWithEle = await fetchElevations(rawCoords, keys, signal);
@@ -628,7 +637,7 @@ async function routeSingleLeg(
       key,
       fromId: from.id,
       toId: to.id,
-      mode,
+      mode: effectiveMode,
       sport,
       coords: coordsWithEle,
       distanceMeters,
@@ -691,8 +700,16 @@ async function routeContiguousRun(
         keys,
         useStadia,
         initialHeading,
-        signal
+        signal,
+        false
       );
+      // If any leg over-snapped (>75m off click), fall back to per-leg routing so only
+      // the unmapped/off-trail leg bridges straight while connected legs stay snapped.
+      const anyOverSnapped = rawLegs.some((leg, idx) =>
+        isLegOverSnapped(runWaypoints[idx], runWaypoints[idx + 1], leg)
+      );
+      if (anyOverSnapped) return null;
+
       return await attachBatchedElevations(
         rawLegs,
         runWaypoints,

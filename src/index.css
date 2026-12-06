@@ -100,11 +100,31 @@ textarea {
   cursor: cell !important;
 }
 
+.maplibregl-ctrl-bottom-left {
+  left: 14px !important;
+  bottom: 64px !important;
+  z-index: 14 !important;
+}
+
 .maplibregl-ctrl-attrib {
   font-size: 10px !important;
-  background: rgba(255, 255, 255, 0.78) !important;
-  backdrop-filter: blur(8px);
-  border-radius: 0 8px 0 0;
+  background: rgba(255, 255, 255, 0.86) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: 999px !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+  margin: 0 !important;
+}
+
+.hud-btn.locating {
+  color: #2563eb;
+  animation: locatePulse 1s ease-in-out infinite;
+}
+
+@keyframes locatePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(0.92); }
 }
 
 /* ---------- Frosted Glass HUD Primitives ---------- */
@@ -382,7 +402,7 @@ textarea {
 
 .status-banner-wrap {
   position: absolute;
-  top: 66px;
+  top: 108px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 19;
@@ -552,7 +572,7 @@ textarea {
 .empty-hint {
   position: absolute;
   left: 50%;
-  top: 70px;
+  bottom: 152px;
   transform: translateX(-50%);
   z-index: 16;
   pointer-events: none;
@@ -568,6 +588,14 @@ textarea {
   font-size: 12.5px;
   color: var(--ink-600);
   white-space: nowrap;
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: bottom 200ms var(--ease);
+}
+
+.empty-hint.drawer-collapsed {
+  bottom: 76px;
 }
 
 .kbd {
@@ -1275,6 +1303,16 @@ textarea {
   .right-map-controls.drawer-collapsed {
     bottom: 76px;
   }
+  .maplibregl-ctrl-bottom-left {
+    left: 14px !important;
+    bottom: 148px !important;
+  }
+  .empty-hint {
+    bottom: 196px;
+  }
+  .empty-hint.drawer-collapsed {
+    bottom: 120px;
+  }
 }
 
 @media (max-width: 600px) {
@@ -1300,6 +1338,16 @@ textarea {
   }
   .right-map-controls.drawer-collapsed {
     bottom: calc(74px + env(safe-area-inset-bottom));
+  }
+  .maplibregl-ctrl-bottom-left {
+    left: 56px !important;
+    bottom: calc(140px + env(safe-area-inset-bottom)) !important;
+  }
+  .empty-hint {
+    bottom: calc(192px + env(safe-area-inset-bottom));
+  }
+  .empty-hint.drawer-collapsed {
+    bottom: calc(118px + env(safe-area-inset-bottom));
   }
   .title-input {
     width: 96px;

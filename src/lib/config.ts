@@ -63,7 +63,7 @@ export function createFreshRoomUrl(): string {
   return url.toString();
 }
 
-export function loadApiKeys(): ApiKeysConfig {
+export function loadCustomApiKeys(): ApiKeysConfig {
   let stored: Partial<ApiKeysConfig> = {};
   try {
     const raw = localStorage.getItem(STORAGE_KEYS_CONFIG);
@@ -73,21 +73,32 @@ export function loadApiKeys(): ApiKeysConfig {
   }
 
   return {
-    liveblocksPublicKey: (
-      stored.liveblocksPublicKey ||
-      import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY ||
-      ''
-    ).trim(),
-    mapboxToken: (
-      stored.mapboxToken ||
-      import.meta.env.VITE_MAPBOX_TOKEN ||
-      ''
-    ).trim(),
-    stadiaApiKey: (
-      stored.stadiaApiKey ||
-      import.meta.env.VITE_STADIA_API_KEY ||
-      ''
-    ).trim(),
+    liveblocksPublicKey: (stored.liveblocksPublicKey || '').trim(),
+    mapboxToken: (stored.mapboxToken || '').trim(),
+    stadiaApiKey: (stored.stadiaApiKey || '').trim(),
+  };
+}
+
+export function getBuiltInKeyStatus(): {
+  liveblocks: boolean;
+  mapbox: boolean;
+  stadia: boolean;
+} {
+  return {
+    liveblocks: Boolean((import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY || '').trim()),
+    mapbox: Boolean((import.meta.env.VITE_MAPBOX_TOKEN || '').trim()),
+    stadia: Boolean((import.meta.env.VITE_STADIA_API_KEY || '').trim()),
+  };
+}
+
+export function loadApiKeys(): ApiKeysConfig {
+  const custom = loadCustomApiKeys();
+
+  return {
+    liveblocksPublicKey:
+      custom.liveblocksPublicKey || (import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY || '').trim(),
+    mapboxToken: custom.mapboxToken || (import.meta.env.VITE_MAPBOX_TOKEN || '').trim(),
+    stadiaApiKey: custom.stadiaApiKey || (import.meta.env.VITE_STADIA_API_KEY || '').trim(),
   };
 }
 

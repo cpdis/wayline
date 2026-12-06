@@ -113,6 +113,7 @@ function RouteStudioWorkspace({
   const [hoverSample, setHoverSample] = useState<ElevationSample | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const [segmentsByVariantId, setSegmentsByVariantId] = useState<Record<string, RouteSegment[]>>(
@@ -342,6 +343,29 @@ function RouteStudioWorkspace({
     saveDistanceUnit(next);
   };
 
+  const handleLocateMe = useCallback(() => {
+    if (!('geolocation' in navigator)) {
+      showToast('Location is not supported in this browser.');
+      return;
+    }
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setIsLocating(false);
+        mapRef.current?.flyToLocation(pos.coords.longitude, pos.coords.latitude);
+      },
+      (err) => {
+        setIsLocating(false);
+        if (err.code === err.PERMISSION_DENIED) {
+          showToast('Location permission denied — enable it in browser settings.');
+        } else {
+          showToast('Could not determine your current location.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
+  }, [showToast]);
+
   const followedPeer = useMemo(
     () => others.find((o) => o.connectionId === followingId) ?? null,
     [others, followingId]
@@ -410,12 +434,12 @@ function RouteStudioWorkspace({
 
       {/* Helpful floating empty hint before first points are placed */}
       {waypoints.length === 0 && (
-        <div className="empty-hint">
+        <div className={`empty-hint ${drawerExpanded ? '' : 'drawer-collapsed'}`}>
           <Sparkles size={14} style={{ color: activeColor }} />
           <span>
             {activeVariant
               ? `Sketching "${activeVariant.name}" — tap map to plot waypoints`
-              : 'Tap anywhere on the map to start a route · Branch to compare options'}
+              : 'Tap anywhere on the map to start a route'}
           </span>
         </div>
       )}
@@ -425,8 +449,10 @@ function RouteStudioWorkspace({
         onChangeBasemap={setBasemap}
         apiKeys={apiKeys}
         drawerExpanded={drawerExpanded}
+        isLocating={isLocating}
         onZoomIn={() => mapRef.current?.zoomIn()}
         onZoomOut={() => mapRef.current?.zoomOut()}
+        onLocateMe={handleLocateMe}
         onResetNorth={() => mapRef.current?.resetNorth()}
         onFitRoute={() => mapRef.current?.fitRoute()}
       />
@@ -452,15 +478,10 @@ function RouteStudioWorkspace({
         apiKeys={apiKeys}
         onSaveProfile={(p) => {
           onSaveProfile(p);
-          showToast(`Updated profile as ${p.name}`);
+          showToast(`Saved profile as ${p.name}`);
         }}
         onSaveApiKeys={(k) => {
           onSaveApiKeys(k);
-          showToast(
-            k.liveblocksPublicKey
-              ? 'Saved keys — Liveblocks Cloud active!'
-              : 'Saved API configuration'
-          );
         }}
       />
 
@@ -493,9 +514,9 @@ export default function App() {
     setProfile(next);
   }, []);
 
-  const handleSaveApiKeys = useCallback((next: ApiKeysConfig) => {
-    saveApiKeys(next);
-    setApiKeys(next);
+  const handleSaveApiKeys = useCallback((customOverrides: ApiKeysConfig) => {
+    saveApiKeys(customOverrides);
+    setApiKeys(loadApiKeys());
   }, []);
 
   const hasValidLiveblocksKey =

@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { Check, KeyRound, User, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, KeyRound, ShieldCheck, User, X } from 'lucide-react';
 import type { ApiKeysConfig, UserProfile } from '../types/route';
-import { COLLABORATOR_COLORS } from '../lib/config';
+import { COLLABORATOR_COLORS, getBuiltInKeyStatus, loadCustomApiKeys } from '../lib/config';
 
 interface SetupModalProps {
   open: boolean;
@@ -9,7 +9,7 @@ interface SetupModalProps {
   profile: UserProfile;
   apiKeys: ApiKeysConfig;
   onSaveProfile: (profile: UserProfile) => void;
-  onSaveApiKeys: (keys: ApiKeysConfig) => void;
+  onSaveApiKeys: (customOverrides: ApiKeysConfig) => void;
 }
 
 export function SetupModal({
@@ -22,9 +22,28 @@ export function SetupModal({
 }: SetupModalProps) {
   const [name, setName] = useState(profile.name);
   const [color, setColor] = useState(profile.color);
-  const [liveblocksPublicKey, setLiveblocksPublicKey] = useState(apiKeys.liveblocksPublicKey);
-  const [stadiaApiKey, setStadiaApiKey] = useState(apiKeys.stadiaApiKey);
-  const [mapboxToken, setMapboxToken] = useState(apiKeys.mapboxToken);
+
+  // Only edit user-entered localStorage overrides — never expose built-in production keys
+  const builtIn = getBuiltInKeyStatus();
+  const [customLiveblocks, setCustomLiveblocks] = useState('');
+  const [customStadia, setCustomStadia] = useState('');
+  const [customMapbox, setCustomMapbox] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setName(profile.name);
+    setColor(profile.color);
+    const custom = loadCustomApiKeys();
+    setCustomLiveblocks(custom.liveblocksPublicKey);
+    setCustomStadia(custom.stadiaApiKey);
+    setCustomMapbox(custom.mapboxToken);
+    // Expand custom keys automatically only if no built-in Liveblocks key is configured (local dev)
+    setShowAdvanced(
+      !builtIn.liveblocks ||
+        Boolean(custom.liveblocksPublicKey || custom.stadiaApiKey || custom.mapboxToken)
+    );
+  }, [open, profile.name, profile.color, builtIn.liveblocks]);
 
   if (!open) return null;
 
@@ -36,12 +55,16 @@ export function SetupModal({
       color,
     });
     onSaveApiKeys({
-      liveblocksPublicKey: liveblocksPublicKey.trim(),
-      stadiaApiKey: stadiaApiKey.trim(),
-      mapboxToken: mapboxToken.trim(),
+      liveblocksPublicKey: customLiveblocks.trim(),
+      stadiaApiKey: customStadia.trim(),
+      mapboxToken: customMapbox.trim(),
     });
     onClose();
   };
+
+  const hasLiveblocks = Boolean(customLiveblocks.trim() || builtIn.liveblocks);
+  const hasStadia = Boolean(customStadia.trim() || builtIn.stadia);
+  const hasMapbox = Boolean(customMapbox.trim() || builtIn.mapbox);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -49,12 +72,12 @@ export function SetupModal({
         className="modal-card"
         role="dialog"
         aria-modal="true"
-        aria-label="Profile and Cloud Setup"
+        aria-label="Profile and Settings"
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSave}
       >
         <div className="modal-header">
-          <h2>Profile &amp; Cloud Setup</h2>
+          <h2>Profile &amp; Settings</h2>
           <button
             type="button"
             className="hud-btn icon-only"
@@ -96,85 +119,119 @@ export function SetupModal({
 
           <hr style={{ border: 0, borderTop: '1px solid var(--border-hairline)', margin: 0 }} />
 
-          {/* Liveblocks Cloud */}
+          {/* Built-in Services Status (no keys exposed) */}
           <div className="field-group">
             <div className="field-label">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <KeyRound size={14} /> Liveblocks Public Key
+                <ShieldCheck size={14} /> Connected Services
               </span>
-              {liveblocksPublicKey.trim() ? (
-                <span className="status-pill ok">Liveblocks Cloud Active</span>
-              ) : (
-                <span className="status-pill warn">Local Multi-Tab Fallback</span>
-              )}
             </div>
-            <input
-              id="key-liveblocks-input"
-              className="text-input mono"
-              value={liveblocksPublicKey}
-              onChange={(e) => setLiveblocksPublicKey(e.target.value)}
-              placeholder="pk_dev_... or pk_prod_..."
-            />
-            <div className="field-hint">
-              Enables real-time multiplayer across different computers &amp; networks. Free at{' '}
-              <a href="https://liveblocks.io/dashboard" target="_blank" rel="noreferrer">
-                liveblocks.io/dashboard
-              </a>{' '}
-              (or set <code>VITE_LIVEBLOCKS_PUBLIC_KEY</code> in <code>.env.local</code>).
+            <div className="info-box" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Real-time Multiplayer</span>
+                <span className={`status-pill ${hasLiveblocks ? 'ok' : 'warn'}`}>
+                  {hasLiveblocks ? 'Liveblocks Cloud' : 'Local Multi-Tab'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Trail &amp; Road Routing</span>
+                <span className={`status-pill ${hasStadia ? 'ok' : 'muted'}`}>
+                  {hasStadia ? 'Stadia Valhalla' : 'Public Valhalla'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Outdoors &amp; Satellite Maps</span>
+                <span className={`status-pill ${hasMapbox || hasStadia ? 'ok' : 'muted'}`}>
+                  {hasMapbox ? 'Mapbox + Stadia' : hasStadia ? 'Stadia Maps' : 'OpenFreeMap'}
+                </span>
+              </div>
+              {builtIn.liveblocks && (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-500)', paddingTop: 2 }}>
+                  Everything is pre-configured for this site — friends don&apos;t need any accounts
+                  or API keys to collaborate.
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Stadia Maps (Valhalla) */}
+          {/* Optional Advanced API Key Overrides (collapsed by default on hosted site) */}
           <div className="field-group">
-            <div className="field-label">
-              <span>Stadia Maps API Key (Valhalla Routing + Outdoors)</span>
-              {stadiaApiKey.trim() ? (
-                <span className="status-pill ok">Configured</span>
-              ) : (
-                <span className="status-pill muted">Public Valhalla Fallback</span>
-              )}
-            </div>
-            <input
-              id="key-stadia-input"
-              className="text-input mono"
-              value={stadiaApiKey}
-              onChange={(e) => setStadiaApiKey(e.target.value)}
-              placeholder="Optional Stadia Maps API key"
-            />
-            <div className="field-hint">
-              Powers Trail/Direct Valhalla routing, DEM elevation profiles, and Stadia Outdoors tiles.
-              Free tier (200k credits/mo) at{' '}
-              <a href="https://client.stadiamaps.com/dashboard/" target="_blank" rel="noreferrer">
-                client.stadiamaps.com
-              </a>
-              .
-            </div>
-          </div>
+            <button
+              type="button"
+              className="hud-btn"
+              style={{
+                justifyContent: 'flex-start',
+                padding: '0 4px',
+                height: 26,
+                fontSize: 12,
+                color: 'var(--ink-500)',
+              }}
+              onClick={() => setShowAdvanced((v) => !v)}
+            >
+              {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <KeyRound size={13} />
+              <span>Advanced: Override API keys locally</span>
+            </button>
 
-          {/* Mapbox */}
-          <div className="field-group">
-            <div className="field-label">
-              <span>Mapbox Access Token (Outdoors v12 &amp; Satellite)</span>
-              {mapboxToken.trim() ? (
-                <span className="status-pill ok">Configured</span>
-              ) : (
-                <span className="status-pill muted">OpenFreeMap / Esri Fallback</span>
-              )}
-            </div>
-            <input
-              id="key-mapbox-input"
-              className="text-input mono"
-              value={mapboxToken}
-              onChange={(e) => setMapboxToken(e.target.value)}
-              placeholder="pk.eyJ1..."
-            />
-            <div className="field-hint">
-              Unlocks Mapbox Outdoors v12 &amp; Satellite Streets tiles. Free tier at{' '}
-              <a href="https://account.mapbox.com/access-tokens/" target="_blank" rel="noreferrer">
-                account.mapbox.com
-              </a>
-              . Keys entered here stay saved only in your browser&apos;s local storage.
-            </div>
+            {showAdvanced && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 6 }}>
+                <div className="field-group">
+                  <div className="field-label">
+                    <span>Liveblocks Public Key Override</span>
+                    {apiKeys.liveblocksPublicKey && !customLiveblocks && (
+                      <span className="status-pill muted">Using site default</span>
+                    )}
+                  </div>
+                  <input
+                    id="key-liveblocks-input"
+                    className="text-input mono"
+                    value={customLiveblocks}
+                    onChange={(e) => setCustomLiveblocks(e.target.value)}
+                    placeholder={
+                      builtIn.liveblocks
+                        ? 'Leave blank to use site default'
+                        : 'pk_dev_... or pk_prod_...'
+                    }
+                  />
+                </div>
+
+                <div className="field-group">
+                  <div className="field-label">
+                    <span>Stadia Maps API Key Override</span>
+                    {apiKeys.stadiaApiKey && !customStadia && (
+                      <span className="status-pill muted">Using site default</span>
+                    )}
+                  </div>
+                  <input
+                    id="key-stadia-input"
+                    className="text-input mono"
+                    value={customStadia}
+                    onChange={(e) => setCustomStadia(e.target.value)}
+                    placeholder={
+                      builtIn.stadia ? 'Leave blank to use site default' : 'Optional Stadia key'
+                    }
+                  />
+                </div>
+
+                <div className="field-group">
+                  <div className="field-label">
+                    <span>Mapbox Access Token Override</span>
+                    {apiKeys.mapboxToken && !customMapbox && (
+                      <span className="status-pill muted">Using site default</span>
+                    )}
+                  </div>
+                  <input
+                    id="key-mapbox-input"
+                    className="text-input mono"
+                    value={customMapbox}
+                    onChange={(e) => setCustomMapbox(e.target.value)}
+                    placeholder={
+                      builtIn.mapbox ? 'Leave blank to use site default' : 'Optional pk.eyJ1...'
+                    }
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -184,7 +241,7 @@ export function SetupModal({
           </button>
           <button id="save-setup-btn" type="submit" className="hud-btn primary">
             <Check size={14.5} />
-            <span>Save &amp; Apply</span>
+            <span>Save</span>
           </button>
         </div>
       </form>

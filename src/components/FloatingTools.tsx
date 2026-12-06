@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   Compass,
   Layers,
+  LocateFixed,
   Maximize2,
   Minus,
   Plus,
@@ -20,8 +21,10 @@ interface FloatingToolsProps {
   onChangeBasemap: (id: BasemapId) => void;
   apiKeys: ApiKeysConfig;
   drawerExpanded: boolean;
+  isLocating?: boolean;
   onZoomIn: () => void;
   onZoomOut: () => void;
+  onLocateMe: () => void;
   onResetNorth: () => void;
   onFitRoute: () => void;
 }
@@ -31,8 +34,10 @@ export function FloatingTools({
   onChangeBasemap,
   apiKeys,
   drawerExpanded,
+  isLocating = false,
   onZoomIn,
   onZoomOut,
+  onLocateMe,
   onResetNorth,
   onFitRoute,
 }: FloatingToolsProps) {
@@ -158,6 +163,16 @@ export function FloatingTools({
             title="Zoom out"
           >
             <Minus size={15.5} />
+          </button>
+          <div className="hud-h-divider" />
+          <button
+            id="locate-me-btn"
+            type="button"
+            className={`hud-btn icon-only ${isLocating ? 'locating' : ''}`}
+            onClick={onLocateMe}
+            title="Zoom to my current location"
+          >
+            <LocateFixed size={15.5} />
           </button>
           <button
             id="reset-north-btn"
