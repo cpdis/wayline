@@ -41,7 +41,7 @@ function buildOverpassQuery(kind: DiscoverKind, bbox: [number, number, number, n
   way["highway"="steps"](${box});
   way["highway"="pedestrian"](${box});
 );
-out center tags 180;`;
+out center 180;`;
   }
 
   // Singletrack, dirt paths, fire trails, bridleways, and unpaved footpaths
@@ -50,7 +50,7 @@ out center tags 180;`;
   way["highway"~"^(path|track|bridleway)$"](${box});
   way["highway"="footway"]["surface"~"^(unpaved|dirt|gravel|fine_gravel|compacted|earth|ground|sand|grass|woodchips)$"](${box});
 );
-out center tags 180;`;
+out center 180;`;
 }
 
 function isRestrictedAccess(tags: Record<string, string>): boolean {
