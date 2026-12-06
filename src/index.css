@@ -384,13 +384,14 @@ textarea {
   background: var(--success);
 }
 
-.sync-dot.local {
+.sync-dot.local,
+.sync-dot.connecting {
   background: var(--warning);
+  animation: pulseDot 1.2s ease-in-out infinite;
 }
 
-.sync-dot.connecting {
-  background: var(--ink-400);
-  animation: pulseDot 1.2s ease-in-out infinite;
+.sync-dot.offline {
+  background: var(--danger);
 }
 
 @keyframes pulseDot {

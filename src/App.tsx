@@ -14,7 +14,6 @@ import {
   loadDistanceUnit,
   loadUserProfile,
   resolveRoomIdFromUrl,
-  saveApiKeys,
   saveDistanceUnit,
   saveUserProfile,
 } from './lib/config';
@@ -53,9 +52,9 @@ class SyncErrorBoundary extends Component<
       return (
         <div className="loading-screen">
           <div className="loading-card" style={{ flexDirection: 'column', alignItems: 'flex-start', maxWidth: 420 }}>
-            <div className="loading-title">Could not connect to Liveblocks Cloud</div>
+            <div className="loading-title">Live sync temporarily unavailable</div>
             <div style={{ fontSize: 12.5, color: 'var(--ink-600)', lineHeight: 1.5 }}>
-              {this.state.error.message || 'Please double-check your Liveblocks public key (pk_dev_... or pk_prod_...).'}
+              {this.state.error.message || 'Unable to connect to live multiplayer right now.'}
             </div>
             <button
               type="button"
@@ -65,7 +64,7 @@ class SyncErrorBoundary extends Component<
                 this.props.onResetToLocal();
               }}
             >
-              Switch to Local Mode &amp; Edit Keys
+              Continue in Local Mode
             </button>
           </div>
         </div>
@@ -79,12 +78,10 @@ function RouteStudioWorkspace({
   profile,
   apiKeys,
   onSaveProfile,
-  onSaveApiKeys,
 }: {
   profile: UserProfile;
   apiKeys: ApiKeysConfig;
   onSaveProfile: (profile: UserProfile) => void;
-  onSaveApiKeys: (keys: ApiKeysConfig) => void;
 }) {
   const {
     meta,
@@ -97,6 +94,7 @@ function RouteStudioWorkspace({
     sharedSegments,
     others,
     transportMode,
+    connectionState,
     updatePresence,
     cacheSegments,
     undo,
@@ -475,13 +473,11 @@ function RouteStudioWorkspace({
         open={setupOpen}
         onClose={() => setSetupOpen(false)}
         profile={profile}
-        apiKeys={apiKeys}
+        transportMode={transportMode}
+        connectionState={connectionState}
         onSaveProfile={(p) => {
           onSaveProfile(p);
           showToast(`Saved profile as ${p.name}`);
-        }}
-        onSaveApiKeys={(k) => {
-          onSaveApiKeys(k);
         }}
       />
 
@@ -514,11 +510,6 @@ export default function App() {
     setProfile(next);
   }, []);
 
-  const handleSaveApiKeys = useCallback((customOverrides: ApiKeysConfig) => {
-    saveApiKeys(customOverrides);
-    setApiKeys(loadApiKeys());
-  }, []);
-
   const hasValidLiveblocksKey =
     apiKeys.liveblocksPublicKey.startsWith('pk_dev_') ||
     apiKeys.liveblocksPublicKey.startsWith('pk_prod_');
@@ -528,7 +519,7 @@ export default function App() {
       <SyncErrorBoundary
         onResetToLocal={() => {
           const cleared = { ...apiKeys, liveblocksPublicKey: '' };
-          handleSaveApiKeys(cleared);
+          setApiKeys(cleared);
         }}
       >
         <LiveblocksRoomShell
@@ -541,7 +532,6 @@ export default function App() {
             profile={profile}
             apiKeys={apiKeys}
             onSaveProfile={handleSaveProfile}
-            onSaveApiKeys={handleSaveApiKeys}
           />
         </LiveblocksRoomShell>
       </SyncErrorBoundary>
@@ -554,7 +544,6 @@ export default function App() {
         profile={profile}
         apiKeys={apiKeys}
         onSaveProfile={handleSaveProfile}
-        onSaveApiKeys={handleSaveApiKeys}
       />
     </LocalRoomShell>
   );

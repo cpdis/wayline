@@ -74,19 +74,20 @@ export function TopHud({
     }
   };
 
-  const dotClass =
-    transportMode === 'liveblocks'
-      ? connectionState === 'connected'
-        ? 'connected'
-        : 'connecting'
-      : 'local';
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+  const dotClass = !isOnline
+    ? 'offline'
+    : transportMode === 'liveblocks' && connectionState === 'connected'
+      ? 'connected'
+      : 'connecting';
 
-  const syncLabel =
-    transportMode === 'liveblocks'
+  const syncLabel = !isOnline
+    ? 'Offline'
+    : transportMode === 'liveblocks'
       ? connectionState === 'connected'
-        ? 'Liveblocks Cloud'
-        : 'Connecting…'
-      : 'Local Multi-Tab';
+        ? 'Connected'
+        : 'Reconnecting…'
+      : 'Local mode';
 
   return (
     <header className="top-hud">
@@ -255,11 +256,11 @@ export function TopHud({
           type="button"
           className="hud-btn"
           onClick={onOpenSetup}
-          title={`Sync: ${syncLabel}. Click to configure profile & API keys`}
+          title={`Status: ${syncLabel} · Click to edit your profile`}
         >
           <span className={`sync-dot ${dotClass}`} />
           <Settings2 size={14.5} />
-          <span className="hide-sm">{transportMode === 'liveblocks' ? 'Live' : 'Setup'}</span>
+          <span className="hide-sm">{dotClass === 'connected' ? 'Live' : dotClass === 'offline' ? 'Offline' : 'Sync'}</span>
         </button>
 
         <button
