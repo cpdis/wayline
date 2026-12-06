@@ -21,7 +21,7 @@ import type {
 } from '../types/route';
 import { resolveMapStyle } from '../lib/mapStyles';
 import { findClosestSegmentIndex } from '../lib/geo';
-import { useRoomSync } from '../sync/RoomContext';
+import { MAIN_ROUTE_COLOR, useRoomSync } from '../sync/RoomContext';
 import { CommentPopover } from './CommentPopover';
 
 export interface MapCanvasHandle {
@@ -31,11 +31,21 @@ export interface MapCanvasHandle {
   fitRoute: () => void;
 }
 
+export interface BackgroundVariantOverlay {
+  id: string;
+  name: string;
+  color: string;
+  segments: RouteSegment[];
+  waypoints: Waypoint[];
+}
+
 interface MapCanvasProps {
   activeTool: ActiveTool;
   basemap: BasemapId;
   apiKeys: ApiKeysConfig;
   segments: RouteSegment[];
+  activeColor?: string;
+  inactiveVariants?: BackgroundVariantOverlay[];
   hoverSample: ElevationSample | null;
   followingId: string | number | null;
   onStopFollowing: () => void;
@@ -60,6 +70,35 @@ type GeoFeatureCollection = {
 
 function emptyFeatureCollection(): GeoFeatureCollection {
   return { type: 'FeatureCollection', features: [] };
+}
+
+function buildBackgroundVariantsGeoJson(
+  variants: BackgroundVariantOverlay[]
+): GeoFeatureCollection {
+  const features: GeoFeature[] = [];
+  for (const v of variants) {
+    if (v.segments.length > 0) {
+      for (const seg of v.segments) {
+        const coords: [number, number][] = seg.coords.map(([lng, lat]) => [lng, lat]);
+        if (coords.length < 2) continue;
+        features.push({
+          type: 'Feature',
+          properties: { variantId: v.id, color: v.color, name: v.name },
+          geometry: { type: 'LineString', coordinates: coords },
+        });
+      }
+    } else if (v.waypoints.length >= 2) {
+      features.push({
+        type: 'Feature',
+        properties: { variantId: v.id, color: v.color, name: v.name },
+        geometry: {
+          type: 'LineString',
+          coordinates: v.waypoints.map((w) => [w.lng, w.lat]),
+        },
+      });
+    }
+  }
+  return { type: 'FeatureCollection', features };
 }
 
 function buildRouteGeoJson(segments: RouteSegment[], waypoints: Waypoint[]) {
@@ -106,7 +145,10 @@ function buildRouteGeoJson(segments: RouteSegment[], waypoints: Waypoint[]) {
   };
 }
 
-function ensureRouteLayers(map: maplibregl.Map) {
+function ensureRouteLayers(map: maplibregl.Map, activeColor: string) {
+  if (!map.getSource('variants-bg')) {
+    map.addSource('variants-bg', { type: 'geojson', data: emptyFeatureCollection() });
+  }
   if (!map.getSource('route-all')) {
     map.addSource('route-all', { type: 'geojson', data: emptyFeatureCollection() });
   }
@@ -116,11 +158,61 @@ function ensureRouteLayers(map: maplibregl.Map) {
   if (!map.getSource('route-manual')) {
     map.addSource('route-manual', { type: 'geojson', data: emptyFeatureCollection() });
   }
+  if (!map.getSource('chaos-tethers')) {
+    map.addSource('chaos-tethers', { type: 'geojson', data: emptyFeatureCollection() });
+  }
+  if (!map.getSource('remote-drag-preview')) {
+    map.addSource('remote-drag-preview', { type: 'geojson', data: emptyFeatureCollection() });
+  }
   if (!map.getSource('drag-preview')) {
     map.addSource('drag-preview', { type: 'geojson', data: emptyFeatureCollection() });
   }
   if (!map.getSource('hover-dot')) {
     map.addSource('hover-dot', { type: 'geojson', data: emptyFeatureCollection() });
+  }
+
+  // Inactive route variants rendered cleanly underneath the active route
+  if (!map.getLayer('variants-bg-casing')) {
+    map.addLayer({
+      id: 'variants-bg-casing',
+      type: 'line',
+      source: 'variants-bg',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#ffffff',
+        'line-width': 6,
+        'line-opacity': 0.72,
+      },
+    });
+  }
+
+  if (!map.getLayer('variants-bg-line')) {
+    map.addLayer({
+      id: 'variants-bg-line',
+      type: 'line',
+      source: 'variants-bg',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': 3.4,
+        'line-opacity': 0.68,
+        'line-dasharray': [2.2, 1.4],
+      },
+    });
+  }
+
+  if (!map.getLayer('variants-bg-hit')) {
+    map.addLayer({
+      id: 'variants-bg-hit',
+      type: 'line',
+      source: 'variants-bg',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#0f172a',
+        'line-width': 16,
+        'line-opacity': 0.001,
+      },
+    });
   }
 
   if (!map.getLayer('route-casing')) {
@@ -144,7 +236,7 @@ function ensureRouteLayers(map: maplibregl.Map) {
       source: 'route-snapped',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#ea580c',
+        'line-color': activeColor,
         'line-width': 4.4,
       },
     });
@@ -157,7 +249,7 @@ function ensureRouteLayers(map: maplibregl.Map) {
       source: 'route-manual',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#ea580c',
+        'line-color': activeColor,
         'line-width': 3.8,
         'line-dasharray': [2.2, 1.8],
       },
@@ -172,9 +264,41 @@ function ensureRouteLayers(map: maplibregl.Map) {
       source: 'route-all',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#ea580c',
-        'line-width': 18,
+        'line-color': activeColor,
+        'line-width': 20,
         'line-opacity': 0.001,
+      },
+    });
+  }
+
+  // Chaos Mode live colored cursor tethers
+  if (!map.getLayer('chaos-tethers-layer')) {
+    map.addLayer({
+      id: 'chaos-tethers-layer',
+      type: 'line',
+      source: 'chaos-tethers',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': 2.5,
+        'line-dasharray': [2.4, 2],
+        'line-opacity': 0.78,
+      },
+    });
+  }
+
+  // Live remote peer rubber-band previews while dragging a waypoint
+  if (!map.getLayer('remote-drag-preview-layer')) {
+    map.addLayer({
+      id: 'remote-drag-preview-layer',
+      type: 'line',
+      source: 'remote-drag-preview',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': 3,
+        'line-dasharray': [2, 1.8],
+        'line-opacity': 0.85,
       },
     });
   }
@@ -215,7 +339,7 @@ function ensureRouteLayers(map: maplibregl.Map) {
       source: 'hover-dot',
       paint: {
         'circle-radius': 4.2,
-        'circle-color': '#ea580c',
+        'circle-color': activeColor,
       },
     });
   }
@@ -227,6 +351,8 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     basemap,
     apiKeys,
     segments,
+    activeColor = MAIN_ROUTE_COLOR,
+    inactiveVariants = [],
     hoverSample,
     followingId,
     onStopFollowing,
@@ -235,8 +361,12 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   ref
 ) {
   const {
+    meta,
     waypoints,
+    activeVariantId,
+    setActiveVariantId,
     comments,
+    myPresence,
     others,
     updatePresence,
     addWaypoint,
@@ -264,6 +394,16 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   waypointsRef.current = waypoints;
   const segmentsRef = useRef(segments);
   segmentsRef.current = segments;
+  const activeColorRef = useRef(activeColor);
+  activeColorRef.current = activeColor;
+  const inactiveVariantsRef = useRef(inactiveVariants);
+  inactiveVariantsRef.current = inactiveVariants;
+  const chaosModeRef = useRef(meta.chaosMode);
+  chaosModeRef.current = meta.chaosMode;
+  const myPresenceRef = useRef(myPresence);
+  myPresenceRef.current = myPresence;
+  const activeVariantIdRef = useRef(activeVariantId);
+  activeVariantIdRef.current = activeVariantId;
   const followingIdRef = useRef(followingId);
   followingIdRef.current = followingId;
   const isProgrammaticMoveRef = useRef(false);
@@ -293,7 +433,22 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   const syncRouteToMap = useCallback(() => {
     const map = mapRef.current;
     if (!map || !styleLoadedRef.current) return;
-    ensureRouteLayers(map);
+    ensureRouteLayers(map, activeColorRef.current);
+
+    const color = activeColorRef.current;
+    if (map.getLayer('route-snapped')) {
+      map.setPaintProperty('route-snapped', 'line-color', color);
+    }
+    if (map.getLayer('route-manual')) {
+      map.setPaintProperty('route-manual', 'line-color', color);
+    }
+    if (map.getLayer('hover-dot-inner')) {
+      map.setPaintProperty('hover-dot-inner', 'circle-color', color);
+    }
+
+    const bgData = buildBackgroundVariantsGeoJson(inactiveVariantsRef.current);
+    (map.getSource('variants-bg') as maplibregl.GeoJSONSource | undefined)?.setData(bgData);
+
     const data = buildRouteGeoJson(segmentsRef.current, waypointsRef.current);
     (map.getSource('route-all') as maplibregl.GeoJSONSource | undefined)?.setData(data.all);
     (map.getSource('route-snapped') as maplibregl.GeoJSONSource | undefined)?.setData(
@@ -348,7 +503,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         const bounds = new maplibregl.LngLatBounds(pts[0], pts[0]);
         for (const p of pts) bounds.extend(p);
         map.fitBounds(bounds, {
-          padding: { top: 90, bottom: 160, left: 72, right: 72 },
+          padding: { top: 110, bottom: 160, left: 72, right: 72 },
           duration: 500,
           maxZoom: 16,
         });
@@ -375,7 +530,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
 
     const onStyleReady = () => {
       styleLoadedRef.current = true;
-      ensureRouteLayers(map);
+      ensureRouteLayers(map, activeColorRef.current);
       syncRouteToMap();
     };
 
@@ -421,7 +576,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       }
     });
 
-    // Cursor hint when hovering route line to insert waypoint
+    // Cursor hint when hovering active route line or inactive variant line
     map.on('mouseenter', 'route-hit', () => {
       if (activeToolRef.current === 'draw') {
         map.getCanvas().style.cursor = 'copy';
@@ -430,8 +585,14 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     map.on('mouseleave', 'route-hit', () => {
       map.getCanvas().style.cursor = '';
     });
+    map.on('mouseenter', 'variants-bg-hit', () => {
+      map.getCanvas().style.cursor = 'pointer';
+    });
+    map.on('mouseleave', 'variants-bg-hit', () => {
+      map.getCanvas().style.cursor = '';
+    });
 
-    // Main map click handler: draw waypoint, insert on route line, or drop comment pin
+    // Main map click handler: draw waypoint, insert on route line, switch variant, or drop comment pin
     map.on('click', (e) => {
       setSelectedWpMenu(null);
 
@@ -444,13 +605,11 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       setSelectedCommentId(null);
       setDraftCommentCoord(null);
 
-      if (activeToolRef.current !== 'draw') return;
-
-      // Check if clicking directly on existing route polyline to insert a shaping point
+      // Check if clicking directly on active route polyline to insert a shaping point
       const hitFeatures = map.getLayer('route-hit')
         ? map.queryRenderedFeatures(e.point, { layers: ['route-hit'] })
         : [];
-      if (hitFeatures.length > 0 && segmentsRef.current.length > 0) {
+      if (activeToolRef.current === 'draw' && hitFeatures.length > 0 && segmentsRef.current.length > 0) {
         const closest = findClosestSegmentIndex(
           e.lngLat.lng,
           e.lngLat.lat,
@@ -461,6 +620,18 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
           return;
         }
       }
+
+      // Check if clicking on an inactive variant line to switch to it (in non-Chaos mode)
+      if (!chaosModeRef.current && map.getLayer('variants-bg-hit')) {
+        const bgHits = map.queryRenderedFeatures(e.point, { layers: ['variants-bg-hit'] });
+        const targetVarId = bgHits[0]?.properties?.variantId;
+        if (typeof targetVarId === 'string' && targetVarId !== activeVariantIdRef.current) {
+          setActiveVariantId(targetVarId);
+          return;
+        }
+      }
+
+      if (activeToolRef.current !== 'draw') return;
 
       addWaypoint(e.lngLat.lng, e.lngLat.lat);
     });
@@ -490,10 +661,47 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     map.setStyle(resolveMapStyle(basemap, apiKeys));
   }, [styleKey, basemap, apiKeys]);
 
-  // Sync route geometry onto MapLibre WebGL source whenever segments/waypoints change
+  // Sync active + inactive route geometry onto MapLibre WebGL sources
   useEffect(() => {
     syncRouteToMap();
-  }, [segments, waypoints, syncRouteToMap]);
+  }, [segments, waypoints, activeColor, inactiveVariants, syncRouteToMap]);
+
+  // Sync live remote peer drag rubber-band previews
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoadedRef.current) return;
+    const src = map.getSource('remote-drag-preview') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+
+    const features: GeoFeature[] = [];
+    for (const peer of others) {
+      const { draggingWaypointId, draggingCoord, color } = peer.presence;
+      if (
+        !draggingWaypointId ||
+        !draggingCoord ||
+        peer.presence.activeVariantId !== activeVariantId
+      ) {
+        continue;
+      }
+      const idx = waypoints.findIndex((w) => w.id === draggingWaypointId);
+      if (idx === -1) continue;
+      const line: [number, number][] = [];
+      if (idx > 0) line.push([waypoints[idx - 1].lng, waypoints[idx - 1].lat]);
+      line.push([draggingCoord.lng, draggingCoord.lat]);
+      if (idx < waypoints.length - 1) {
+        line.push([waypoints[idx + 1].lng, waypoints[idx + 1].lat]);
+      }
+      if (line.length >= 2) {
+        features.push({
+          type: 'Feature',
+          properties: { color },
+          geometry: { type: 'LineString', coordinates: line },
+        });
+      }
+    }
+
+    src.setData({ type: 'FeatureCollection', features });
+  }, [others, waypoints, activeVariantId]);
 
   // Sync elevation scrubber hover dot on the map
   useEffect(() => {
@@ -551,6 +759,24 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     followedUser?.presence.viewport?.pitch,
   ]);
 
+  // Track which waypoints are currently soft-locked by another peer (disabled in Chaos Mode)
+  const peerLocksByWpId = useMemo(() => {
+    const map = new Map<string, { name: string; color: string }>();
+    if (meta.chaosMode) return map;
+    for (const peer of others) {
+      if (
+        peer.presence.draggingWaypointId &&
+        peer.presence.activeVariantId === activeVariantId
+      ) {
+        map.set(peer.presence.draggingWaypointId, {
+          name: peer.presence.name,
+          color: peer.presence.color,
+        });
+      }
+    }
+    return map;
+  }, [others, activeVariantId, meta.chaosMode]);
+
   // Reconcile draggable Waypoint markers
   useEffect(() => {
     const map = mapRef.current;
@@ -569,10 +795,12 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     waypoints.forEach((wp, idx) => {
       const isStart = idx === 0;
       const isEnd = idx === waypoints.length - 1 && waypoints.length > 1;
+      const peerLock = peerLocksByWpId.get(wp.id);
       const className = [
         'waypoint-marker',
         isStart ? 'start' : isEnd ? 'end' : '',
         idx > 0 && wp.modeFromPrev === 'manual' ? 'manual-leg' : '',
+        peerLock ? 'locked-by-peer' : '',
       ]
         .filter(Boolean)
         .join(' ');
@@ -581,18 +809,33 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       if (!marker) {
         const el = document.createElement('div');
         el.className = className;
-        el.title = 'Drag to move · Right-click for leg mode or delete';
+        el.title = peerLock
+          ? `${peerLock.name} is moving this waypoint`
+          : 'Drag to move · Tap or right-click for leg mode or delete';
+        if (peerLock) {
+          el.style.borderColor = peerLock.color;
+          el.style.boxShadow = `0 0 0 4px ${peerLock.color}33`;
+        }
 
-        marker = new maplibregl.Marker({ element: el, draggable: true })
+        marker = new maplibregl.Marker({ element: el, draggable: !peerLock })
           .setLngLat([wp.lng, wp.lat])
           .addTo(map);
 
+        let didDrag = false;
+        let lastDragBroadcast = 0;
+
         marker.on('dragstart', () => {
+          didDrag = false;
           setSelectedWpMenu(null);
-          updatePresence({ draggingWaypointId: wp.id });
+          const pos = marker!.getLngLat();
+          updatePresence({
+            draggingWaypointId: wp.id,
+            draggingCoord: { lng: pos.lng, lat: pos.lat },
+          });
         });
 
         marker.on('drag', () => {
+          didDrag = true;
           const pos = marker!.getLngLat();
           const curList = waypointsRef.current;
           const curIdx = curList.findIndex((item) => item.id === wp.id);
@@ -604,18 +847,31 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
             preview.push([curList[curIdx + 1].lng, curList[curIdx + 1].lat]);
           }
           setDragPreviewLine(preview);
+
+          const now = performance.now();
+          if (now - lastDragBroadcast > 45) {
+            lastDragBroadcast = now;
+            updatePresence({
+              draggingWaypointId: wp.id,
+              draggingCoord: { lng: pos.lng, lat: pos.lat },
+            });
+          }
         });
 
         marker.on('dragend', () => {
           const pos = marker!.getLngLat();
           setDragPreviewLine(null);
-          updatePresence({ draggingWaypointId: null });
-          moveWaypoint(wp.id, pos.lng, pos.lat);
+          updatePresence({ draggingWaypointId: null, draggingCoord: null });
+          if (didDrag) {
+            moveWaypoint(wp.id, pos.lng, pos.lat);
+            // Swallow the trailing synthetic click fired after dragend
+            window.setTimeout(() => {
+              didDrag = false;
+            }, 60);
+          }
         });
 
-        el.addEventListener('contextmenu', (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
+        const openWpMenu = () => {
           const curList = waypointsRef.current;
           const curIdx = curList.findIndex((item) => item.id === wp.id);
           if (curIdx !== -1) {
@@ -628,36 +884,43 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
               modeFromPrev: cur.modeFromPrev,
             });
           }
+        };
+
+        el.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openWpMenu();
         });
 
+        // Plain tap/click opens the compact leg-mode & delete menu (great for mobile!)
         el.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          if (activeToolRef.current === 'select' || ev.shiftKey) {
-            const curList = waypointsRef.current;
-            const curIdx = curList.findIndex((item) => item.id === wp.id);
-            if (curIdx !== -1) {
-              const cur = curList[curIdx];
-              setSelectedWpMenu({
-                id: cur.id,
-                index: curIdx,
-                lng: cur.lng,
-                lat: cur.lat,
-                modeFromPrev: cur.modeFromPrev,
-              });
-            }
-          }
+          if (didDrag) return;
+          openWpMenu();
         });
 
         existing.set(wp.id, marker);
       } else {
-        marker.getElement().className = className;
+        const el = marker.getElement();
+        el.className = className;
+        el.title = peerLock
+          ? `${peerLock.name} is moving this waypoint`
+          : 'Drag to move · Tap or right-click for leg mode or delete';
+        if (peerLock) {
+          el.style.borderColor = peerLock.color;
+          el.style.boxShadow = `0 0 0 4px ${peerLock.color}33`;
+        } else {
+          el.style.borderColor = '';
+          el.style.boxShadow = '';
+        }
+        marker.setDraggable(!peerLock);
         const curPos = marker.getLngLat();
         if (Math.abs(curPos.lng - wp.lng) > 1e-6 || Math.abs(curPos.lat - wp.lat) > 1e-6) {
           marker.setLngLat([wp.lng, wp.lat]);
         }
       }
     });
-  }, [waypoints, moveWaypoint, setDragPreviewLine, updatePresence]);
+  }, [waypoints, peerLocksByWpId, moveWaypoint, setDragPreviewLine, updatePresence]);
 
   // Reconcile Comment Pin markers
   useEffect(() => {
@@ -712,6 +975,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   }, [comments, selectedCommentId]);
 
   // 60fps requestAnimationFrame loop to smoothly interpolate remote geo-anchored cursors
+  // and render live colored Chaos Mode tether lines from the route tail to each peer's cursor
   useEffect(() => {
     let rafId = 0;
 
@@ -720,6 +984,10 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       if (map) {
         const activePeers = othersRef.current;
         const activeKeys = new Set<string>();
+        const tetherFeatures: GeoFeature[] = [];
+        const isChaos = chaosModeRef.current;
+        const curWps = waypointsRef.current;
+        const tailWp = curWps.length > 0 ? curWps[curWps.length - 1] : null;
 
         for (const peer of activePeers) {
           const key = String(peer.connectionId);
@@ -752,6 +1020,56 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
           const pt = map.project([state.curLng, state.curLat]);
           el.style.opacity = '1';
           el.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0)`;
+
+          if (
+            isChaos &&
+            tailWp &&
+            peer.presence.activeTool === 'draw' &&
+            !peer.presence.draggingWaypointId
+          ) {
+            tetherFeatures.push({
+              type: 'Feature',
+              properties: { color: peer.presence.color },
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [tailWp.lng, tailWp.lat],
+                  [state.curLng, state.curLat],
+                ],
+              },
+            });
+          }
+        }
+
+        // Also show your own live tether in Chaos Mode so you can see where your next click lands
+        const selfP = myPresenceRef.current;
+        if (
+          isChaos &&
+          tailWp &&
+          selfP.cursor &&
+          activeToolRef.current === 'draw' &&
+          !selfP.draggingWaypointId
+        ) {
+          tetherFeatures.push({
+            type: 'Feature',
+            properties: { color: selfP.color },
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [tailWp.lng, tailWp.lat],
+                [selfP.cursor.lng, selfP.cursor.lat],
+              ],
+            },
+          });
+        }
+
+        if (styleLoadedRef.current) {
+          const tetherSrc = map.getSource('chaos-tethers') as
+            | maplibregl.GeoJSONSource
+            | undefined;
+          if (tetherSrc) {
+            tetherSrc.setData({ type: 'FeatureCollection', features: tetherFeatures });
+          }
         }
 
         for (const key of cursorStateRef.current.keys()) {
@@ -791,7 +1109,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     const p = map.project([selectedWpMenu.lng, selectedWpMenu.lat]);
     return {
       left: Math.max(14, Math.min(window.innerWidth - 240, p.x + 14)),
-      top: Math.max(76, Math.min(window.innerHeight - 170, p.y - 16)),
+      top: Math.max(110, Math.min(window.innerHeight - 170, p.y - 16)),
     };
   }, [selectedWpMenu, mapRef.current?.getCenter().lng, mapRef.current?.getZoom()]);
 
@@ -866,7 +1184,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         />
       )}
 
-      {/* Right-click Waypoint Mode / Delete Menu */}
+      {/* Waypoint Mode / Delete Menu (tap or right-click) */}
       {selectedWpMenu && wpMenuScreen && (
         <div
           className="wp-menu"

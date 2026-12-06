@@ -78,10 +78,21 @@ export type MapComment = {
   messages: CommentMessage[];
 };
 
+export type RouteVariant = {
+  id: string;
+  name: string;
+  color: string;
+  authorId: string;
+  authorName: string;
+  createdAt: number;
+  waypoints: Waypoint[];
+};
+
 export type RouteMeta = {
   title: string;
   sport: Sport;
   defaultMode: RoutingMode;
+  chaosMode: boolean;
 };
 
 export interface UserPresence {
@@ -91,7 +102,9 @@ export interface UserPresence {
   cursor: { lng: number; lat: number } | null;
   viewport: { lng: number; lat: number; zoom: number; bearing: number; pitch: number } | null;
   activeTool: ActiveTool;
+  activeVariantId: string;
   draggingWaypointId: string | null;
+  draggingCoord: { lng: number; lat: number } | null;
 }
 
 export interface Collaborator {

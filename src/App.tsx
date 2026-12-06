@@ -19,13 +19,18 @@ import {
   saveUserProfile,
 } from './lib/config';
 import { getImmediateSegments, routeWaypoints } from './lib/routing';
-import { useRoomSync } from './sync/RoomContext';
+import { MAIN_ROUTE_COLOR, MAIN_VARIANT_ID, useRoomSync } from './sync/RoomContext';
 import { LiveblocksRoomShell } from './sync/LiveblocksAdapter';
 import { LocalRoomShell } from './sync/LocalAdapter';
 import { TopHud } from './components/TopHud';
+import { VariantBar } from './components/VariantBar';
 import { FloatingTools } from './components/FloatingTools';
-import { ElevationDrawer } from './components/ElevationDrawer';
-import { MapCanvas, type MapCanvasHandle } from './components/MapCanvas';
+import { ElevationDrawer, type ComparisonVariantSeries } from './components/ElevationDrawer';
+import {
+  MapCanvas,
+  type BackgroundVariantOverlay,
+  type MapCanvasHandle,
+} from './components/MapCanvas';
 import { SetupModal } from './components/SetupModal';
 import { ExportModal } from './components/ExportModal';
 
@@ -84,6 +89,10 @@ function RouteStudioWorkspace({
   const {
     meta,
     waypoints,
+    mainWaypoints,
+    variants,
+    activeVariantId,
+    activeVariant,
     comments,
     sharedSegments,
     others,
@@ -106,7 +115,9 @@ function RouteStudioWorkspace({
   const [exportOpen, setExportOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const [segments, setSegments] = useState<RouteSegment[]>([]);
+  const [segmentsByVariantId, setSegmentsByVariantId] = useState<Record<string, RouteSegment[]>>(
+    {}
+  );
   const [isRouting, setIsRouting] = useState(false);
 
   const showToast = useCallback((message: string) => {
@@ -170,35 +181,69 @@ function RouteStudioWorkspace({
     if (!stillHere) setFollowingId(null);
   }, [others, followingId]);
 
-  // Hydrate routed segments whenever waypoints, sport, shared cache, or routing keys change
+  // Hydrate routed segments for Main + all alternate variants (reusing shared cache!)
   useEffect(() => {
-    if (waypoints.length < 2) {
-      setSegments([]);
+    const routeEntries: Array<{ id: string; waypoints: typeof mainWaypoints }> = [
+      { id: MAIN_VARIANT_ID, waypoints: mainWaypoints },
+      ...variants.map((v) => ({ id: v.id, waypoints: v.waypoints })),
+    ];
+
+    const immediateMap: Record<string, RouteSegment[]> = {};
+    const allExpectedKeys: string[] = [];
+    let allCached = true;
+
+    for (const entry of routeEntries) {
+      if (entry.waypoints.length < 2) {
+        immediateMap[entry.id] = [];
+        continue;
+      }
+      const imm = getImmediateSegments(entry.waypoints, meta.sport, sharedSegments);
+      allExpectedKeys.push(...imm.expectedKeys);
+      if (imm.allCached) {
+        immediateMap[entry.id] = imm.segments as RouteSegment[];
+      } else {
+        allCached = false;
+      }
+    }
+
+    if (allCached) {
+      setSegmentsByVariantId(immediateMap);
       setIsRouting(false);
       return;
     }
 
-    const immediate = getImmediateSegments(waypoints, meta.sport, sharedSegments);
-    if (immediate.allCached) {
-      setSegments(immediate.segments as RouteSegment[]);
-      setIsRouting(false);
-      return;
-    }
-
+    // Apply already-cached variants right away without clearing in-flight ones
+    setSegmentsByVariantId((prev) => ({ ...prev, ...immediateMap }));
     const controller = new AbortController();
     setIsRouting(true);
 
-    routeWaypoints(waypoints, meta.sport, apiKeys, {
-      sharedCache: sharedSegments,
-      signal: controller.signal,
-    })
-      .then((result) => {
-        if (!controller.signal.aborted) {
-          setSegments(result.segments);
-          setIsRouting(false);
-          if (result.newlyComputed.length > 0) {
-            cacheSegments(result.newlyComputed, result.expectedKeys);
-          }
+    Promise.all(
+      routeEntries.map(async (entry) => {
+        if (entry.waypoints.length < 2) {
+          return { id: entry.id, segments: [] as RouteSegment[], newlyComputed: [] as RouteSegment[] };
+        }
+        if (immediateMap[entry.id]) {
+          return { id: entry.id, segments: immediateMap[entry.id], newlyComputed: [] as RouteSegment[] };
+        }
+        const res = await routeWaypoints(entry.waypoints, meta.sport, apiKeys, {
+          sharedCache: sharedSegments,
+          signal: controller.signal,
+        });
+        return { id: entry.id, segments: res.segments, newlyComputed: res.newlyComputed };
+      })
+    )
+      .then((results) => {
+        if (controller.signal.aborted) return;
+        const nextMap: Record<string, RouteSegment[]> = {};
+        const newlyComputedAll: RouteSegment[] = [];
+        for (const r of results) {
+          nextMap[r.id] = r.segments;
+          newlyComputedAll.push(...r.newlyComputed);
+        }
+        setSegmentsByVariantId(nextMap);
+        setIsRouting(false);
+        if (newlyComputedAll.length > 0) {
+          cacheSegments(newlyComputedAll, allExpectedKeys);
         }
       })
       .catch(() => {
@@ -208,11 +253,79 @@ function RouteStudioWorkspace({
       });
 
     return () => controller.abort();
-  }, [waypoints, meta.sport, apiKeys, sharedSegments, cacheSegments]);
+  }, [mainWaypoints, variants, meta.sport, apiKeys, sharedSegments, cacheSegments]);
+
+  const activeSegments = segmentsByVariantId[activeVariantId] ?? [];
+  const activeColor = activeVariant ? activeVariant.color : MAIN_ROUTE_COLOR;
+
+  // Build background route overlays for inactive variants (hidden when Chaos Mode focuses Main)
+  const inactiveVariants: BackgroundVariantOverlay[] = useMemo(() => {
+    if (meta.chaosMode) return [];
+    const list: BackgroundVariantOverlay[] = [];
+    if (activeVariantId !== MAIN_VARIANT_ID && mainWaypoints.length >= 2) {
+      list.push({
+        id: MAIN_VARIANT_ID,
+        name: 'Main',
+        color: MAIN_ROUTE_COLOR,
+        segments: segmentsByVariantId[MAIN_VARIANT_ID] ?? [],
+        waypoints: mainWaypoints,
+      });
+    }
+    for (const v of variants) {
+      if (v.id === activeVariantId) continue;
+      if (v.waypoints.length < 2) continue;
+      list.push({
+        id: v.id,
+        name: v.name,
+        color: v.color,
+        segments: segmentsByVariantId[v.id] ?? [],
+        waypoints: v.waypoints,
+      });
+    }
+    return list;
+  }, [meta.chaosMode, activeVariantId, mainWaypoints, variants, segmentsByVariantId]);
+
+  const comparisonSeries: ComparisonVariantSeries[] = useMemo(
+    () =>
+      inactiveVariants
+        .filter((v) => v.segments.length > 0)
+        .map((v) => ({
+          id: v.id,
+          name: v.name,
+          color: v.color,
+          segments: v.segments,
+        })),
+    [inactiveVariants]
+  );
+
+  const exportMeta = useMemo(
+    () =>
+      activeVariant
+        ? { ...meta, title: `${meta.title} — ${activeVariant.name}` }
+        : meta,
+    [meta, activeVariant]
+  );
 
   const handleCopyShareLink = async () => {
+    const shareUrl = window.location.href;
+    // Prefer native OS share sheet on touch/mobile browsers
+    const isCoarsePointer =
+      typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+    if (isCoarsePointer && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: meta.title || 'Wayline Route',
+          text: `Plan "${meta.title || 'our route'}" together on Wayline:`,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if ((err as DOMException)?.name === 'AbortError') return;
+      }
+    }
+
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(shareUrl);
       showToast(
         transportMode === 'liveblocks'
           ? 'Secret room link copied — send it to a friend!'
@@ -253,7 +366,9 @@ function RouteStudioWorkspace({
         activeTool={activeTool}
         basemap={basemap}
         apiKeys={apiKeys}
-        segments={segments}
+        segments={activeSegments}
+        activeColor={activeColor}
+        inactiveVariants={inactiveVariants}
         hoverSample={hoverSample}
         followingId={followingId}
         onStopFollowing={() => setFollowingId(null)}
@@ -274,6 +389,12 @@ function RouteStudioWorkspace({
         isRouting={isRouting}
       />
 
+      <VariantBar
+        segmentsByVariantId={segmentsByVariantId}
+        unit={unit}
+        onNotify={showToast}
+      />
+
       {/* Follow Mode Banner */}
       {followedPeer && (
         <div className="status-banner-wrap">
@@ -290,10 +411,11 @@ function RouteStudioWorkspace({
       {/* Helpful floating empty hint before first points are placed */}
       {waypoints.length === 0 && (
         <div className="empty-hint">
-          <Sparkles size={14} style={{ color: 'var(--accent)' }} />
+          <Sparkles size={14} style={{ color: activeColor }} />
           <span>
-            Click anywhere on the map to start a route · Press <span className="kbd">C</span> to
-            drop a comment pin
+            {activeVariant
+              ? `Sketching "${activeVariant.name}" — tap map to plot waypoints`
+              : 'Tap anywhere on the map to start a route · Branch to compare options'}
           </span>
         </div>
       )}
@@ -310,7 +432,10 @@ function RouteStudioWorkspace({
       />
 
       <ElevationDrawer
-        segments={segments}
+        segments={activeSegments}
+        comparisonSeries={comparisonSeries}
+        accentColor={activeColor}
+        activeLabel={variants.length > 0 ? (activeVariant ? activeVariant.name : 'Main') : undefined}
         waypointCount={waypoints.length}
         sport={meta.sport}
         unit={unit}
@@ -342,8 +467,8 @@ function RouteStudioWorkspace({
       <ExportModal
         open={exportOpen}
         onClose={() => setExportOpen(false)}
-        meta={meta}
-        segments={segments}
+        meta={exportMeta}
+        segments={activeSegments}
         comments={comments}
         unit={unit}
         onExported={(filename) => showToast(`Exported ${filename}`)}

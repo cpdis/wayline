@@ -4,6 +4,7 @@ import type {
   MapComment,
   RouteMeta,
   RouteSegment,
+  RouteVariant,
   RoutingMode,
   Sport,
   UserPresence,
@@ -11,11 +12,16 @@ import type {
   Waypoint,
 } from '../types/route';
 import { createId } from '../lib/config';
-import { RoomSyncContext, type RoomSyncContextValue } from './RoomContext';
+import {
+  MAIN_VARIANT_ID,
+  RoomSyncContext,
+  type RoomSyncContextValue,
+} from './RoomContext';
 
 interface LocalDocState {
   meta: RouteMeta;
   waypoints: Waypoint[];
+  variants: RouteVariant[];
   comments: MapComment[];
   updatedAt: number;
 }
@@ -32,8 +38,10 @@ const DEFAULT_DOC: LocalDocState = {
     title: 'Untitled Course',
     sport: 'run',
     defaultMode: 'trail',
+    chaosMode: false,
   },
   waypoints: [],
+  variants: [],
   comments: [],
   updatedAt: 0,
 };
@@ -44,8 +52,14 @@ function loadRoomDoc(roomId: string): LocalDocState {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalDocState>;
       return {
-        meta: parsed.meta ?? DEFAULT_DOC.meta,
+        meta: {
+          title: parsed.meta?.title ?? DEFAULT_DOC.meta.title,
+          sport: parsed.meta?.sport ?? DEFAULT_DOC.meta.sport,
+          defaultMode: parsed.meta?.defaultMode ?? DEFAULT_DOC.meta.defaultMode,
+          chaosMode: Boolean(parsed.meta?.chaosMode),
+        },
         waypoints: Array.isArray(parsed.waypoints) ? parsed.waypoints : [],
+        variants: Array.isArray(parsed.variants) ? parsed.variants : [],
         comments: Array.isArray(parsed.comments) ? parsed.comments : [],
         updatedAt: parsed.updatedAt ?? Date.now(),
       };
@@ -67,7 +81,7 @@ function saveRoomDoc(roomId: string, doc: LocalDocState): void {
 /**
  * Zero-key multi-tab multiplayer adapter powered by BroadcastChannel + localStorage.
  * Lets you open the shareable room URL in a second browser tab immediately to test live
- * cursors, Follow Mode, waypoint dragging, and comments before adding a Liveblocks key.
+ * cursors, Follow Mode, multi-variant branches, Chaos Mode, and comments before adding a Liveblocks key.
  */
 export function LocalRoomShell({
   roomId,
@@ -82,6 +96,7 @@ export function LocalRoomShell({
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   const [doc, setDoc] = useState<LocalDocState>(() => loadRoomDoc(roomId));
+  const [selectedVariantId, setSelectedVariantId] = useState<string>(MAIN_VARIANT_ID);
   const [sharedSegments, setSharedSegments] = useState<Record<string, RouteSegment>>({});
   const [past, setPast] = useState<LocalDocState[]>([]);
   const [future, setFuture] = useState<LocalDocState[]>([]);
@@ -93,7 +108,9 @@ export function LocalRoomShell({
     cursor: null,
     viewport: null,
     activeTool: 'draw',
+    activeVariantId: MAIN_VARIANT_ID,
     draggingWaypointId: null,
+    draggingCoord: null,
   }));
 
   const [remotePeers, setRemotePeers] = useState<
@@ -105,9 +122,19 @@ export function LocalRoomShell({
   const presenceRef = useRef(myPresence);
   presenceRef.current = myPresence;
 
+  const activeVariant = useMemo(() => {
+    if (doc.meta.chaosMode || selectedVariantId === MAIN_VARIANT_ID) return null;
+    return doc.variants.find((v) => v.id === selectedVariantId) ?? null;
+  }, [doc.meta.chaosMode, doc.variants, selectedVariantId]);
+
+  const activeVariantId = activeVariant ? activeVariant.id : MAIN_VARIANT_ID;
+  const activeVariantIdRef = useRef(activeVariantId);
+  activeVariantIdRef.current = activeVariantId;
+
   // Reload document if roomId changes
   useEffect(() => {
     setDoc(loadRoomDoc(roomId));
+    setSelectedVariantId(MAIN_VARIANT_ID);
     setSharedSegments({});
     setPast([]);
     setFuture([]);
@@ -166,14 +193,17 @@ export function LocalRoomShell({
           ...prev,
           [msg.sender]: { presence: msg.presence, lastSeen: Date.now() },
         }));
-        // Reply with our presence & current doc snapshot
         ch.postMessage({
           type: 'presence',
           sender: myTab,
           presence: presenceRef.current,
           ts: Date.now(),
         } satisfies BroadcastPayload);
-        if (docRef.current.waypoints.length > 0 || docRef.current.comments.length > 0) {
+        if (
+          docRef.current.waypoints.length > 0 ||
+          docRef.current.variants.length > 0 ||
+          docRef.current.comments.length > 0
+        ) {
           ch.postMessage({
             type: 'doc',
             sender: myTab,
@@ -269,6 +299,43 @@ export function LocalRoomShell({
     });
   }, []);
 
+  useEffect(() => {
+    if (presenceRef.current.activeVariantId !== activeVariantId) {
+      updatePresence({ activeVariantId });
+    }
+  }, [activeVariantId, updatePresence]);
+
+  const setActiveVariantId = useCallback(
+    (id: string) => {
+      setSelectedVariantId(id);
+      updatePresence({ activeVariantId: id });
+    },
+    [updatePresence]
+  );
+
+  const updateTargetWaypoints = useCallback(
+    (updater: (list: Waypoint[], doc: LocalDocState) => Waypoint[]) => {
+      const targetId = activeVariantIdRef.current;
+      commitDoc((d) => {
+        if (targetId === MAIN_VARIANT_ID) {
+          const next = updater(d.waypoints, d);
+          if (next === d.waypoints) return d;
+          return { ...d, waypoints: next, updatedAt: Date.now() };
+        }
+        let changed = false;
+        const nextVariants = d.variants.map((v) => {
+          if (v.id !== targetId) return v;
+          const nextWps = updater(v.waypoints, d);
+          if (nextWps === v.waypoints) return v;
+          changed = true;
+          return { ...v, waypoints: nextWps };
+        });
+        return changed ? { ...d, variants: nextVariants, updatedAt: Date.now() } : d;
+      });
+    },
+    [commitDoc]
+  );
+
   const setTitle = useCallback(
     (title: string) => {
       commitDoc((d) => ({ ...d, meta: { ...d.meta, title }, updatedAt: Date.now() }));
@@ -290,70 +357,57 @@ export function LocalRoomShell({
     [commitDoc]
   );
 
-  const addWaypoint = useCallback(
-    (lng: number, lat: number, mode?: RoutingMode) => {
+  const setChaosMode = useCallback(
+    (chaosMode: boolean) => {
+      commitDoc((d) => ({ ...d, meta: { ...d.meta, chaosMode }, updatedAt: Date.now() }));
+      if (chaosMode) {
+        setSelectedVariantId(MAIN_VARIANT_ID);
+        updatePresence({ activeVariantId: MAIN_VARIANT_ID });
+      }
+    },
+    [commitDoc, updatePresence]
+  );
+
+  const createVariant = useCallback(
+    (fromWaypoints?: Waypoint[], customName?: string): string => {
+      const id = createId('var');
+      const currentList = activeVariant ? activeVariant.waypoints : docRef.current.waypoints;
+      const source = fromWaypoints ?? currentList;
+      const cloned: Waypoint[] = source.map((wp) => ({
+        id: createId('wp'),
+        lng: wp.lng,
+        lat: wp.lat,
+        modeFromPrev: wp.modeFromPrev,
+      }));
+      const firstName = profile.name.split(/\s+/)[0] || 'Alt';
+      const variant: RouteVariant = {
+        id,
+        name: customName?.trim() || `${firstName} #${docRef.current.variants.length + 1}`,
+        color: profile.color,
+        authorId: profile.userId,
+        authorName: profile.name,
+        createdAt: Date.now(),
+        waypoints: cloned,
+      };
       commitDoc((d) => ({
         ...d,
-        waypoints: [
-          ...d.waypoints,
-          {
-            id: createId('wp'),
-            lng,
-            lat,
-            modeFromPrev: mode ?? d.meta.defaultMode,
-          },
-        ],
+        meta: d.meta.chaosMode ? { ...d.meta, chaosMode: false } : d.meta,
+        variants: [...d.variants, variant],
         updatedAt: Date.now(),
       }));
+      setSelectedVariantId(id);
+      updatePresence({ activeVariantId: id });
+      return id;
     },
-    [commitDoc]
+    [activeVariant, commitDoc, profile, updatePresence]
   );
 
-  const insertWaypointAt = useCallback(
-    (index: number, lng: number, lat: number, mode?: RoutingMode) => {
-      commitDoc((d) => {
-        const clamped = Math.max(0, Math.min(d.waypoints.length, index));
-        const next = [...d.waypoints];
-        next.splice(clamped, 0, {
-          id: createId('wp'),
-          lng,
-          lat,
-          modeFromPrev: mode ?? d.meta.defaultMode,
-        });
-        return { ...d, waypoints: next, updatedAt: Date.now() };
-      });
-    },
-    [commitDoc]
-  );
-
-  const moveWaypoint = useCallback(
-    (id: string, lng: number, lat: number) => {
+  const renameVariant = useCallback(
+    (id: string, name: string) => {
       commitDoc((d) => ({
         ...d,
-        waypoints: d.waypoints.map((w) => (w.id === id ? { ...w, lng, lat } : w)),
-        updatedAt: Date.now(),
-      }));
-    },
-    [commitDoc]
-  );
-
-  const removeWaypoint = useCallback(
-    (id: string) => {
-      commitDoc((d) => ({
-        ...d,
-        waypoints: d.waypoints.filter((w) => w.id !== id),
-        updatedAt: Date.now(),
-      }));
-    },
-    [commitDoc]
-  );
-
-  const setWaypointMode = useCallback(
-    (id: string, mode: RoutingMode) => {
-      commitDoc((d) => ({
-        ...d,
-        waypoints: d.waypoints.map((w) =>
-          w.id === id ? { ...w, modeFromPrev: mode } : w
+        variants: d.variants.map((v) =>
+          v.id === id ? { ...v, name: name.trim() || v.name } : v
         ),
         updatedAt: Date.now(),
       }));
@@ -361,24 +415,107 @@ export function LocalRoomShell({
     [commitDoc]
   );
 
-  const reverseRoute = useCallback(() => {
-    commitDoc((d) => {
-      if (d.waypoints.length < 2) return d;
-      return {
+  const deleteVariant = useCallback(
+    (id: string) => {
+      commitDoc((d) => ({
         ...d,
-        waypoints: [...d.waypoints].reverse(),
+        variants: d.variants.filter((v) => v.id !== id),
         updatedAt: Date.now(),
-      };
-    });
-  }, [commitDoc]);
+      }));
+      if (activeVariantIdRef.current === id) {
+        setSelectedVariantId(MAIN_VARIANT_ID);
+        updatePresence({ activeVariantId: MAIN_VARIANT_ID });
+      }
+    },
+    [commitDoc, updatePresence]
+  );
+
+  const adoptVariantAsMain = useCallback(
+    (id: string) => {
+      commitDoc((d) => {
+        const target = d.variants.find((v) => v.id === id);
+        if (!target) return d;
+        return {
+          ...d,
+          waypoints: target.waypoints.map((wp) => ({ ...wp, id: createId('wp') })),
+          variants: d.variants.filter((v) => v.id !== id),
+          updatedAt: Date.now(),
+        };
+      });
+      setSelectedVariantId(MAIN_VARIANT_ID);
+      updatePresence({ activeVariantId: MAIN_VARIANT_ID });
+    },
+    [commitDoc, updatePresence]
+  );
+
+  const addWaypoint = useCallback(
+    (lng: number, lat: number, mode?: RoutingMode) => {
+      updateTargetWaypoints((list, d) => [
+        ...list,
+        {
+          id: createId('wp'),
+          lng,
+          lat,
+          modeFromPrev: mode ?? d.meta.defaultMode,
+        },
+      ]);
+    },
+    [updateTargetWaypoints]
+  );
+
+  const insertWaypointAt = useCallback(
+    (index: number, lng: number, lat: number, mode?: RoutingMode) => {
+      updateTargetWaypoints((list, d) => {
+        const clamped = Math.max(0, Math.min(list.length, index));
+        const next = [...list];
+        next.splice(clamped, 0, {
+          id: createId('wp'),
+          lng,
+          lat,
+          modeFromPrev: mode ?? d.meta.defaultMode,
+        });
+        return next;
+      });
+    },
+    [updateTargetWaypoints]
+  );
+
+  const moveWaypoint = useCallback(
+    (id: string, lng: number, lat: number) => {
+      updateTargetWaypoints((list) =>
+        list.map((w) => (w.id === id ? { ...w, lng, lat } : w))
+      );
+    },
+    [updateTargetWaypoints]
+  );
+
+  const removeWaypoint = useCallback(
+    (id: string) => {
+      updateTargetWaypoints((list) => list.filter((w) => w.id !== id));
+    },
+    [updateTargetWaypoints]
+  );
+
+  const setWaypointMode = useCallback(
+    (id: string, mode: RoutingMode) => {
+      updateTargetWaypoints((list) =>
+        list.map((w) => (w.id === id ? { ...w, modeFromPrev: mode } : w))
+      );
+    },
+    [updateTargetWaypoints]
+  );
+
+  const reverseRoute = useCallback(() => {
+    updateTargetWaypoints((list) => (list.length < 2 ? list : [...list].reverse()));
+  }, [updateTargetWaypoints]);
 
   const makeOutAndBack = useCallback(() => {
-    commitDoc((d) => {
-      if (d.waypoints.length < 2) return d;
+    updateTargetWaypoints((list) => {
+      if (list.length < 2) return list;
       const tail: Waypoint[] = [];
-      for (let i = d.waypoints.length - 2; i >= 0; i--) {
-        const src = d.waypoints[i];
-        const next = d.waypoints[i + 1];
+      for (let i = list.length - 2; i >= 0; i--) {
+        const src = list[i];
+        const next = list[i + 1];
         tail.push({
           id: createId('wp'),
           lng: src.lng,
@@ -386,41 +523,29 @@ export function LocalRoomShell({
           modeFromPrev: next?.modeFromPrev ?? src.modeFromPrev,
         });
       }
-      return {
-        ...d,
-        waypoints: [...d.waypoints, ...tail],
-        updatedAt: Date.now(),
-      };
+      return [...list, ...tail];
     });
-  }, [commitDoc]);
+  }, [updateTargetWaypoints]);
 
   const closeLoop = useCallback(() => {
-    commitDoc((d) => {
-      if (d.waypoints.length < 2) return d;
-      const first = d.waypoints[0];
-      return {
-        ...d,
-        waypoints: [
-          ...d.waypoints,
-          {
-            id: createId('wp'),
-            lng: first.lng,
-            lat: first.lat,
-            modeFromPrev: d.meta.defaultMode,
-          },
-        ],
-        updatedAt: Date.now(),
-      };
+    updateTargetWaypoints((list, d) => {
+      if (list.length < 2) return list;
+      const first = list[0];
+      return [
+        ...list,
+        {
+          id: createId('wp'),
+          lng: first.lng,
+          lat: first.lat,
+          modeFromPrev: d.meta.defaultMode,
+        },
+      ];
     });
-  }, [commitDoc]);
+  }, [updateTargetWaypoints]);
 
   const clearRoute = useCallback(() => {
-    commitDoc((d) => ({
-      ...d,
-      waypoints: [],
-      updatedAt: Date.now(),
-    }));
-  }, [commitDoc]);
+    updateTargetWaypoints(() => []);
+  }, [updateTargetWaypoints]);
 
   const addComment = useCallback(
     (lng: number, lat: number, text: string): string => {
@@ -542,7 +667,11 @@ export function LocalRoomShell({
       Object.entries(remotePeers).map(([tabId, entry]) => ({
         connectionId: tabId,
         isSelf: false,
-        presence: entry.presence,
+        presence: {
+          ...entry.presence,
+          activeVariantId: entry.presence.activeVariantId || MAIN_VARIANT_ID,
+          draggingCoord: entry.presence.draggingCoord ?? null,
+        },
       })),
     [remotePeers]
   );
@@ -567,10 +696,10 @@ export function LocalRoomShell({
         next[seg.key] = seg;
       }
       const keys = Object.keys(next);
-      if (keys.length > 100) {
+      if (keys.length > 140) {
         const activeSet = new Set(activeKeys ?? []);
         for (const k of keys) {
-          if (Object.keys(next).length <= 70) break;
+          if (Object.keys(next).length <= 100) break;
           if (!activeSet.has(k)) delete next[k];
         }
       }
@@ -583,13 +712,19 @@ export function LocalRoomShell({
     } satisfies BroadcastPayload);
   }, []);
 
+  const waypoints = activeVariant ? activeVariant.waypoints : doc.waypoints;
+
   const value: RoomSyncContextValue = useMemo(
     () => ({
       roomId,
       transportMode: 'local',
       connectionState: 'local',
       meta: doc.meta,
-      waypoints: doc.waypoints,
+      waypoints,
+      mainWaypoints: doc.waypoints,
+      variants: doc.variants,
+      activeVariantId,
+      activeVariant,
       comments: doc.comments,
       sharedSegments,
       myPresence,
@@ -601,6 +736,12 @@ export function LocalRoomShell({
       setTitle,
       setSport,
       setDefaultMode,
+      setChaosMode,
+      setActiveVariantId,
+      createVariant,
+      renameVariant,
+      deleteVariant,
+      adoptVariantAsMain,
       addWaypoint,
       insertWaypointAt,
       moveWaypoint,
@@ -621,6 +762,9 @@ export function LocalRoomShell({
     [
       roomId,
       doc,
+      waypoints,
+      activeVariantId,
+      activeVariant,
       sharedSegments,
       myPresence,
       collaborators,
@@ -631,6 +775,12 @@ export function LocalRoomShell({
       setTitle,
       setSport,
       setDefaultMode,
+      setChaosMode,
+      setActiveVariantId,
+      createVariant,
+      renameVariant,
+      deleteVariant,
+      adoptVariantAsMain,
       addWaypoint,
       insertWaypointAt,
       moveWaypoint,

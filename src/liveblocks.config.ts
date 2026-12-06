@@ -2,6 +2,7 @@ import type { LiveList, LiveMap, Lson } from '@liveblocks/client';
 import type {
   ActiveTool,
   MapComment,
+  RouteVariant,
   RoutingMode,
   Sport,
   SyncedRouteSegment,
@@ -23,14 +24,18 @@ declare global {
         pitch: number;
       } | null;
       activeTool: ActiveTool;
+      activeVariantId: string;
       draggingWaypointId: string | null;
+      draggingCoord: { lng: number; lat: number } | null;
     };
     Storage: {
       title: string;
       sport: Sport;
       defaultMode: RoutingMode;
+      chaosMode: boolean;
       waypointOrder: LiveList<Lson>;
       waypointsById: LiveMap<string, Waypoint>;
+      variants: LiveMap<string, RouteVariant>;
       comments: LiveMap<string, MapComment>;
       segmentCache: LiveMap<string, SyncedRouteSegment>;
     };

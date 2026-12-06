@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LiveList, LiveMap, type LiveObject, type Lson } from '@liveblocks/client';
 import {
   ClientSideSuspense,
@@ -20,6 +20,7 @@ import type {
   MapComment,
   RouteMeta,
   RouteSegment,
+  RouteVariant,
   RoutingMode,
   Sport,
   SyncedRouteSegment,
@@ -29,10 +30,15 @@ import type {
 } from '../types/route';
 import { createId } from '../lib/config';
 import { deserializeSegment, serializeSegment } from '../lib/routing';
-import { RoomSyncContext, type ConnectionState, type RoomSyncContextValue } from './RoomContext';
+import {
+  MAIN_VARIANT_ID,
+  RoomSyncContext,
+  type ConnectionState,
+  type RoomSyncContextValue,
+} from './RoomContext';
 
-const MAX_SYNCED_SEGMENTS = 80;
-const PRUNE_TARGET_SEGMENTS = 60;
+const MAX_SYNCED_SEGMENTS = 120;
+const PRUNE_TARGET_SEGMENTS = 85;
 
 /**
  * Ensures waypointOrder is a CRDT LiveList, transparently migrating
@@ -64,6 +70,19 @@ function ensureSegmentCacheMap(
   return created;
 }
 
+/**
+ * Ensures variants exists as a LiveMap even for rooms created before multi-variant routing.
+ */
+function ensureVariantsMap(
+  storage: LiveObject<Liveblocks['Storage']>
+): LiveMap<string, RouteVariant> {
+  const current = storage.get('variants') as unknown;
+  if (current instanceof LiveMap) return current;
+  const created = new LiveMap<string, RouteVariant>();
+  storage.set('variants', created);
+  return created;
+}
+
 interface LiveblocksRoomShellProps {
   roomId: string;
   publicKey: string;
@@ -90,6 +109,8 @@ function LiveblocksBridge({
   const canUndo = useCanUndo();
   const canRedo = useCanRedo();
 
+  const [selectedVariantId, setSelectedVariantId] = useState<string>(MAIN_VARIANT_ID);
+
   useErrorListener((err) => {
     if (onAuthError) onAuthError(err.message);
   });
@@ -112,13 +133,14 @@ function LiveblocksBridge({
   const title = useStorage((root) => root.title);
   const sport = useStorage((root) => root.sport);
   const defaultMode = useStorage((root) => root.defaultMode);
+  const chaosMode = useStorage((root) => Boolean(root.chaosMode));
 
   const meta: RouteMeta = useMemo(
-    () => ({ title, sport, defaultMode }),
-    [title, sport, defaultMode]
+    () => ({ title, sport, defaultMode, chaosMode }),
+    [title, sport, defaultMode, chaosMode]
   );
 
-  const waypoints = useStorage((root): Waypoint[] => {
+  const mainWaypoints = useStorage((root): Waypoint[] => {
     const out: Waypoint[] = [];
     const byId = root.waypointsById;
     const order = root.waypointOrder ?? [];
@@ -137,6 +159,61 @@ function LiveblocksBridge({
     return out;
   });
 
+  const variants = useStorage((root): RouteVariant[] => {
+    const raw = root.variants;
+    if (!raw) return [];
+    const entries: RouteVariant[] =
+      raw instanceof Map
+        ? Array.from(raw.values())
+        : (Object.values(raw) as RouteVariant[]);
+    const arr: RouteVariant[] = [];
+    for (const v of entries) {
+      if (!v) continue;
+      arr.push({
+        id: v.id,
+        name: v.name,
+        color: v.color,
+        authorId: v.authorId,
+        authorName: v.authorName,
+        createdAt: v.createdAt,
+        waypoints: (v.waypoints ?? []).map((wp) => ({
+          id: wp.id,
+          lng: wp.lng,
+          lat: wp.lat,
+          modeFromPrev: wp.modeFromPrev,
+        })),
+      });
+    }
+    arr.sort((a, b) => a.createdAt - b.createdAt);
+    return arr;
+  });
+
+  // Resolve effective activeVariantId: Chaos Mode always focuses Main, and deleted variants fall back to Main
+  const activeVariant = useMemo(() => {
+    if (chaosMode || selectedVariantId === MAIN_VARIANT_ID) return null;
+    return variants.find((v) => v.id === selectedVariantId) ?? null;
+  }, [chaosMode, selectedVariantId, variants]);
+
+  const activeVariantId = activeVariant ? activeVariant.id : MAIN_VARIANT_ID;
+  const activeVariantIdRef = useRef(activeVariantId);
+  activeVariantIdRef.current = activeVariantId;
+
+  useEffect(() => {
+    if (myPresence.activeVariantId !== activeVariantId) {
+      updateMyPresence({ activeVariantId });
+    }
+  }, [activeVariantId, myPresence.activeVariantId, updateMyPresence]);
+
+  const setActiveVariantId = useCallback(
+    (id: string) => {
+      setSelectedVariantId(id);
+      updateMyPresence({ activeVariantId: id });
+    },
+    [updateMyPresence]
+  );
+
+  const waypoints = activeVariant ? activeVariant.waypoints : mainWaypoints;
+
   const rawSegmentCache = useStorage((root) => root.segmentCache);
   const decodedCacheRef = useRef<Map<string, RouteSegment>>(new Map());
 
@@ -154,7 +231,7 @@ function LiveblocksBridge({
       let seg = decoded.get(key);
       if (!seg) {
         seg = deserializeSegment(raw);
-        if (decoded.size > 300) {
+        if (decoded.size > 400) {
           const oldest = decoded.keys().next().value;
           if (oldest) decoded.delete(oldest);
         }
@@ -205,120 +282,405 @@ function LiveblocksBridge({
     storage.set('defaultMode', mode);
   }, []);
 
-  const addWaypoint = useMutation(
-    ({ storage }, lng: number, lat: number, mode?: RoutingMode) => {
-      const activeMode = mode ?? storage.get('defaultMode');
-      const id = createId('wp');
-      storage.get('waypointsById').set(id, {
-        id,
-        lng,
-        lat,
-        modeFromPrev: activeMode,
-      });
-      const order = ensureWaypointOrderList(storage);
-      order.push(id);
-    },
-    []
-  );
-
-  const insertWaypointAt = useMutation(
-    ({ storage }, index: number, lng: number, lat: number, mode?: RoutingMode) => {
-      const activeMode = mode ?? storage.get('defaultMode');
-      const id = createId('wp');
-      storage.get('waypointsById').set(id, {
-        id,
-        lng,
-        lat,
-        modeFromPrev: activeMode,
-      });
-      const order = ensureWaypointOrderList(storage);
-      const clamped = Math.max(0, Math.min(order.length, index));
-      order.insert(id, clamped);
-    },
-    []
-  );
-
-  const moveWaypoint = useMutation(({ storage }, id: string, lng: number, lat: number) => {
-    const map = storage.get('waypointsById');
-    const existing = map.get(id);
-    if (!existing) return;
-    map.set(id, { ...existing, lng, lat });
+  const setChaosModeMut = useMutation(({ storage }, enabled: boolean) => {
+    storage.set('chaosMode', enabled);
   }, []);
 
-  const removeWaypoint = useMutation(({ storage }, id: string) => {
-    storage.get('waypointsById').delete(id);
-    const order = ensureWaypointOrderList(storage);
-    // Delete all matching occurrences from the end so indices stay valid
-    for (let i = order.length - 1; i >= 0; i--) {
-      if (order.get(i) === id) {
-        order.delete(i);
+  const setChaosMode = useCallback(
+    (enabled: boolean) => {
+      setChaosModeMut(enabled);
+      if (enabled) {
+        setSelectedVariantId(MAIN_VARIANT_ID);
+        updateMyPresence({ activeVariantId: MAIN_VARIANT_ID });
       }
+    },
+    [setChaosModeMut, updateMyPresence]
+  );
+
+  const createVariantMut = useMutation(({ storage }, variant: RouteVariant) => {
+    const map = ensureVariantsMap(storage);
+    map.set(variant.id, variant);
+    if (storage.get('chaosMode')) {
+      storage.set('chaosMode', false);
     }
   }, []);
 
-  const setWaypointMode = useMutation(({ storage }, id: string, mode: RoutingMode) => {
-    const map = storage.get('waypointsById');
+  const createVariant = useCallback(
+    (fromWaypoints?: Waypoint[], customName?: string): string => {
+      const id = createId('var');
+      const source = fromWaypoints ?? waypoints;
+      const cloned: Waypoint[] = source.map((wp) => ({
+        id: createId('wp'),
+        lng: wp.lng,
+        lat: wp.lat,
+        modeFromPrev: wp.modeFromPrev,
+      }));
+      const firstName = profile.name.split(/\s+/)[0] || 'Alt';
+      const defaultName = customName?.trim() || `${firstName} #${variants.length + 1}`;
+      const variant: RouteVariant = {
+        id,
+        name: defaultName,
+        color: profile.color,
+        authorId: profile.userId,
+        authorName: profile.name,
+        createdAt: Date.now(),
+        waypoints: cloned,
+      };
+      createVariantMut(variant);
+      setSelectedVariantId(id);
+      updateMyPresence({ activeVariantId: id });
+      return id;
+    },
+    [createVariantMut, profile, updateMyPresence, variants.length, waypoints]
+  );
+
+  const renameVariant = useMutation(({ storage }, id: string, name: string) => {
+    const map = ensureVariantsMap(storage);
     const existing = map.get(id);
     if (!existing) return;
-    map.set(id, { ...existing, modeFromPrev: mode });
+    map.set(id, { ...existing, name: name.trim() || existing.name });
   }, []);
 
-  const reverseRoute = useMutation(({ storage }) => {
+  const deleteVariantMut = useMutation(({ storage }, id: string) => {
+    const map = ensureVariantsMap(storage);
+    map.delete(id);
+  }, []);
+
+  const deleteVariant = useCallback(
+    (id: string) => {
+      deleteVariantMut(id);
+      if (activeVariantIdRef.current === id) {
+        setSelectedVariantId(MAIN_VARIANT_ID);
+        updateMyPresence({ activeVariantId: MAIN_VARIANT_ID });
+      }
+    },
+    [deleteVariantMut, updateMyPresence]
+  );
+
+  const adoptVariantAsMainMut = useMutation(({ storage }, id: string) => {
+    const varMap = ensureVariantsMap(storage);
+    const target = varMap.get(id);
+    if (!target) return;
+
     const order = ensureWaypointOrderList(storage);
-    if (order.length < 2) return;
-    // In-place CRDT reverse via LiveList.move
-    for (let i = 0; i < order.length - 1; i++) {
-      order.move(order.length - 1, i);
+    const byId = storage.get('waypointsById');
+
+    for (const oldId of [...order]) {
+      if (typeof oldId === 'string') byId.delete(oldId);
     }
+    order.clear();
+
+    for (const wp of target.waypoints) {
+      const newId = createId('wp');
+      byId.set(newId, {
+        id: newId,
+        lng: wp.lng,
+        lat: wp.lat,
+        modeFromPrev: wp.modeFromPrev,
+      });
+      order.push(newId);
+    }
+
+    varMap.delete(id);
   }, []);
 
-  const makeOutAndBack = useMutation(({ storage }) => {
-    const order = ensureWaypointOrderList(storage);
-    const snapshot = [...order].filter((v): v is string => typeof v === 'string');
-    if (snapshot.length < 2) return;
-    const map = storage.get('waypointsById');
+  const adoptVariantAsMain = useCallback(
+    (id: string) => {
+      adoptVariantAsMainMut(id);
+      setSelectedVariantId(MAIN_VARIANT_ID);
+      updateMyPresence({ activeVariantId: MAIN_VARIANT_ID });
+    },
+    [adoptVariantAsMainMut, updateMyPresence]
+  );
 
-    for (let i = snapshot.length - 2; i >= 0; i--) {
-      const src = map.get(snapshot[i]);
-      const next = map.get(snapshot[i + 1]);
-      if (!src) continue;
-      const newId = createId('wp');
-      map.set(newId, {
-        id: newId,
+  const addWaypointMut = useMutation(
+    ({ storage }, variantId: string, lng: number, lat: number, mode?: RoutingMode) => {
+      const activeMode = mode ?? storage.get('defaultMode');
+      const id = createId('wp');
+      const wp: Waypoint = { id, lng, lat, modeFromPrev: activeMode };
+
+      if (variantId === MAIN_VARIANT_ID) {
+        storage.get('waypointsById').set(id, wp);
+        const order = ensureWaypointOrderList(storage);
+        order.push(id);
+        return;
+      }
+
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      varMap.set(variantId, {
+        ...existing,
+        waypoints: [...existing.waypoints, wp],
+      });
+    },
+    []
+  );
+
+  const addWaypoint = useCallback(
+    (lng: number, lat: number, mode?: RoutingMode) => {
+      addWaypointMut(activeVariantIdRef.current, lng, lat, mode);
+    },
+    [addWaypointMut]
+  );
+
+  const insertWaypointAtMut = useMutation(
+    (
+      { storage },
+      variantId: string,
+      index: number,
+      lng: number,
+      lat: number,
+      mode?: RoutingMode
+    ) => {
+      const activeMode = mode ?? storage.get('defaultMode');
+      const id = createId('wp');
+      const wp: Waypoint = { id, lng, lat, modeFromPrev: activeMode };
+
+      if (variantId === MAIN_VARIANT_ID) {
+        storage.get('waypointsById').set(id, wp);
+        const order = ensureWaypointOrderList(storage);
+        const clamped = Math.max(0, Math.min(order.length, index));
+        order.insert(id, clamped);
+        return;
+      }
+
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      const clamped = Math.max(0, Math.min(existing.waypoints.length, index));
+      const next = [...existing.waypoints];
+      next.splice(clamped, 0, wp);
+      varMap.set(variantId, { ...existing, waypoints: next });
+    },
+    []
+  );
+
+  const insertWaypointAt = useCallback(
+    (index: number, lng: number, lat: number, mode?: RoutingMode) => {
+      insertWaypointAtMut(activeVariantIdRef.current, index, lng, lat, mode);
+    },
+    [insertWaypointAtMut]
+  );
+
+  const moveWaypointMut = useMutation(
+    ({ storage }, variantId: string, id: string, lng: number, lat: number) => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const map = storage.get('waypointsById');
+        const existing = map.get(id);
+        if (!existing) return;
+        map.set(id, { ...existing, lng, lat });
+        return;
+      }
+
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      varMap.set(variantId, {
+        ...existing,
+        waypoints: existing.waypoints.map((w) => (w.id === id ? { ...w, lng, lat } : w)),
+      });
+    },
+    []
+  );
+
+  const moveWaypoint = useCallback(
+    (id: string, lng: number, lat: number) => {
+      moveWaypointMut(activeVariantIdRef.current, id, lng, lat);
+    },
+    [moveWaypointMut]
+  );
+
+  const removeWaypointMut = useMutation(({ storage }, variantId: string, id: string) => {
+    if (variantId === MAIN_VARIANT_ID) {
+      storage.get('waypointsById').delete(id);
+      const order = ensureWaypointOrderList(storage);
+      for (let i = order.length - 1; i >= 0; i--) {
+        if (order.get(i) === id) {
+          order.delete(i);
+        }
+      }
+      return;
+    }
+
+    const varMap = ensureVariantsMap(storage);
+    const existing = varMap.get(variantId);
+    if (!existing) return;
+    varMap.set(variantId, {
+      ...existing,
+      waypoints: existing.waypoints.filter((w) => w.id !== id),
+    });
+  }, []);
+
+  const removeWaypoint = useCallback(
+    (id: string) => {
+      removeWaypointMut(activeVariantIdRef.current, id);
+    },
+    [removeWaypointMut]
+  );
+
+  const setWaypointModeMut = useMutation(
+    ({ storage }, variantId: string, id: string, mode: RoutingMode) => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const map = storage.get('waypointsById');
+        const existing = map.get(id);
+        if (!existing) return;
+        map.set(id, { ...existing, modeFromPrev: mode });
+        return;
+      }
+
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      varMap.set(variantId, {
+        ...existing,
+        waypoints: existing.waypoints.map((w) =>
+          w.id === id ? { ...w, modeFromPrev: mode } : w
+        ),
+      });
+    },
+    []
+  );
+
+  const setWaypointMode = useCallback(
+    (id: string, mode: RoutingMode) => {
+      setWaypointModeMut(activeVariantIdRef.current, id, mode);
+    },
+    [setWaypointModeMut]
+  );
+
+  const reverseRouteMut = useMutation(({ storage }, variantId: string) => {
+    if (variantId === MAIN_VARIANT_ID) {
+      const order = ensureWaypointOrderList(storage);
+      if (order.length < 2) return;
+      for (let i = 0; i < order.length - 1; i++) {
+        order.move(order.length - 1, i);
+      }
+      return;
+    }
+
+    const varMap = ensureVariantsMap(storage);
+    const existing = varMap.get(variantId);
+    if (!existing || existing.waypoints.length < 2) return;
+    varMap.set(variantId, {
+      ...existing,
+      waypoints: [...existing.waypoints].reverse(),
+    });
+  }, []);
+
+  const reverseRoute = useCallback(() => {
+    reverseRouteMut(activeVariantIdRef.current);
+  }, [reverseRouteMut]);
+
+  const makeOutAndBackMut = useMutation(({ storage }, variantId: string) => {
+    if (variantId === MAIN_VARIANT_ID) {
+      const order = ensureWaypointOrderList(storage);
+      const snapshot = [...order].filter((v): v is string => typeof v === 'string');
+      if (snapshot.length < 2) return;
+      const map = storage.get('waypointsById');
+
+      for (let i = snapshot.length - 2; i >= 0; i--) {
+        const src = map.get(snapshot[i]);
+        const next = map.get(snapshot[i + 1]);
+        if (!src) continue;
+        const newId = createId('wp');
+        map.set(newId, {
+          id: newId,
+          lng: src.lng,
+          lat: src.lat,
+          modeFromPrev: next?.modeFromPrev ?? src.modeFromPrev,
+        });
+        order.push(newId);
+      }
+      return;
+    }
+
+    const varMap = ensureVariantsMap(storage);
+    const existing = varMap.get(variantId);
+    if (!existing || existing.waypoints.length < 2) return;
+    const tail: Waypoint[] = [];
+    for (let i = existing.waypoints.length - 2; i >= 0; i--) {
+      const src = existing.waypoints[i];
+      const next = existing.waypoints[i + 1];
+      tail.push({
+        id: createId('wp'),
         lng: src.lng,
         lat: src.lat,
         modeFromPrev: next?.modeFromPrev ?? src.modeFromPrev,
       });
-      order.push(newId);
     }
-  }, []);
-
-  const closeLoop = useMutation(({ storage }) => {
-    const order = ensureWaypointOrderList(storage);
-    if (order.length < 2) return;
-    const firstId = order.get(0);
-    if (typeof firstId !== 'string') return;
-    const map = storage.get('waypointsById');
-    const first = map.get(firstId);
-    if (!first) return;
-    const newId = createId('wp');
-    map.set(newId, {
-      id: newId,
-      lng: first.lng,
-      lat: first.lat,
-      modeFromPrev: storage.get('defaultMode'),
+    varMap.set(variantId, {
+      ...existing,
+      waypoints: [...existing.waypoints, ...tail],
     });
-    order.push(newId);
   }, []);
 
-  const clearRoute = useMutation(({ storage }) => {
-    const order = ensureWaypointOrderList(storage);
-    const map = storage.get('waypointsById');
-    for (const id of [...order]) {
-      if (typeof id === 'string') map.delete(id);
+  const makeOutAndBack = useCallback(() => {
+    makeOutAndBackMut(activeVariantIdRef.current);
+  }, [makeOutAndBackMut]);
+
+  const closeLoopMut = useMutation(({ storage }, variantId: string) => {
+    if (variantId === MAIN_VARIANT_ID) {
+      const order = ensureWaypointOrderList(storage);
+      if (order.length < 2) return;
+      const firstId = order.get(0);
+      if (typeof firstId !== 'string') return;
+      const map = storage.get('waypointsById');
+      const first = map.get(firstId);
+      if (!first) return;
+      const newId = createId('wp');
+      map.set(newId, {
+        id: newId,
+        lng: first.lng,
+        lat: first.lat,
+        modeFromPrev: storage.get('defaultMode'),
+      });
+      order.push(newId);
+      return;
     }
-    order.clear();
+
+    const varMap = ensureVariantsMap(storage);
+    const existing = varMap.get(variantId);
+    if (!existing || existing.waypoints.length < 2) return;
+    const first = existing.waypoints[0];
+    varMap.set(variantId, {
+      ...existing,
+      waypoints: [
+        ...existing.waypoints,
+        {
+          id: createId('wp'),
+          lng: first.lng,
+          lat: first.lat,
+          modeFromPrev: storage.get('defaultMode'),
+        },
+      ],
+    });
   }, []);
+
+  const closeLoop = useCallback(() => {
+    closeLoopMut(activeVariantIdRef.current);
+  }, [closeLoopMut]);
+
+  const clearRouteMut = useMutation(({ storage }, variantId: string) => {
+    if (variantId === MAIN_VARIANT_ID) {
+      const order = ensureWaypointOrderList(storage);
+      const map = storage.get('waypointsById');
+      for (const id of [...order]) {
+        if (typeof id === 'string') map.delete(id);
+      }
+      order.clear();
+      return;
+    }
+
+    const varMap = ensureVariantsMap(storage);
+    const existing = varMap.get(variantId);
+    if (!existing) return;
+    varMap.set(variantId, { ...existing, waypoints: [] });
+  }, []);
+
+  const clearRoute = useCallback(() => {
+    clearRouteMut(activeVariantIdRef.current);
+  }, [clearRouteMut]);
 
   const cacheSegmentsMut = useMutation(
     ({ storage }, serialized: SyncedRouteSegment[], activeKeys?: string[]) => {
@@ -447,9 +809,22 @@ function LiveblocksBridge({
       othersRaw.map((o) => ({
         connectionId: o.connectionId,
         isSelf: false,
-        presence: o.presence,
+        presence: {
+          ...o.presence,
+          activeVariantId: o.presence.activeVariantId || MAIN_VARIANT_ID,
+          draggingCoord: o.presence.draggingCoord ?? null,
+        },
       })),
     [othersRaw]
+  );
+
+  const normalizedMyPresence: UserPresence = useMemo(
+    () => ({
+      ...myPresence,
+      activeVariantId: myPresence.activeVariantId || MAIN_VARIANT_ID,
+      draggingCoord: myPresence.draggingCoord ?? null,
+    }),
+    [myPresence]
   );
 
   const collaborators: Collaborator[] = useMemo(
@@ -457,11 +832,11 @@ function LiveblocksBridge({
       {
         connectionId: 'self',
         isSelf: true,
-        presence: myPresence,
+        presence: normalizedMyPresence,
       },
       ...others,
     ],
-    [myPresence, others]
+    [normalizedMyPresence, others]
   );
 
   const value: RoomSyncContextValue = useMemo(
@@ -471,9 +846,13 @@ function LiveblocksBridge({
       connectionState,
       meta,
       waypoints,
+      mainWaypoints,
+      variants,
+      activeVariantId,
+      activeVariant,
       comments,
       sharedSegments,
-      myPresence,
+      myPresence: normalizedMyPresence,
       collaborators,
       others,
       canUndo,
@@ -482,6 +861,12 @@ function LiveblocksBridge({
       setTitle,
       setSport,
       setDefaultMode,
+      setChaosMode,
+      setActiveVariantId,
+      createVariant,
+      renameVariant,
+      deleteVariant,
+      adoptVariantAsMain,
       addWaypoint,
       insertWaypointAt,
       moveWaypoint,
@@ -504,9 +889,13 @@ function LiveblocksBridge({
       connectionState,
       meta,
       waypoints,
+      mainWaypoints,
+      variants,
+      activeVariantId,
+      activeVariant,
       comments,
       sharedSegments,
-      myPresence,
+      normalizedMyPresence,
       collaborators,
       others,
       canUndo,
@@ -515,6 +904,12 @@ function LiveblocksBridge({
       setTitle,
       setSport,
       setDefaultMode,
+      setChaosMode,
+      setActiveVariantId,
+      createVariant,
+      renameVariant,
+      deleteVariant,
+      adoptVariantAsMain,
       addWaypoint,
       insertWaypointAt,
       moveWaypoint,
@@ -551,7 +946,9 @@ export function LiveblocksRoomShell({
       cursor: null,
       viewport: null,
       activeTool: 'draw',
+      activeVariantId: MAIN_VARIANT_ID,
       draggingWaypointId: null,
+      draggingCoord: null,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [roomId]
@@ -570,8 +967,10 @@ export function LiveblocksRoomShell({
           title: 'Untitled Course',
           sport: 'run' as Sport,
           defaultMode: 'trail' as RoutingMode,
+          chaosMode: false,
           waypointOrder: new LiveList<Lson>([]),
           waypointsById: new LiveMap<string, Waypoint>(),
+          variants: new LiveMap<string, RouteVariant>(),
           comments: new LiveMap<string, MapComment>(),
           segmentCache: new LiveMap<string, SyncedRouteSegment>(),
         })}

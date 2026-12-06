@@ -84,7 +84,7 @@ export function buildLegKey(waypoints: Waypoint[], legIndex: number, sport: Spor
   const mode = to.modeFromPrev;
 
   if (mode === 'manual') {
-    return `v2|${from.id}:${fmtCoord(from)}->${to.id}:${fmtCoord(to)}|manual|${sport}`;
+    return `v3|${fmtCoord(from)}->${fmtCoord(to)}|manual|${sport}`;
   }
 
   // Only include prev/next neighbor coords when they belong to the same continuous non-manual run
@@ -95,7 +95,7 @@ export function buildLegKey(waypoints: Waypoint[], legIndex: number, sport: Spor
       ? fmtCoord(waypoints[legIndex + 2])
       : '_';
 
-  return `v2|${prev}|${from.id}:${fmtCoord(from)}->${to.id}:${fmtCoord(to)}|${next}|${mode}|${sport}`;
+  return `v3|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}`;
 }
 
 export function buildSegmentKey(
@@ -104,7 +104,7 @@ export function buildSegmentKey(
   mode: RoutingMode,
   sport: Sport
 ): string {
-  return `v2|_|${from.id}:${fmtCoord(from)}->${to.id}:${fmtCoord(to)}|_|${mode}|${sport}`;
+  return `v3|_|${fmtCoord(from)}->${fmtCoord(to)}|_|${mode}|${sport}`;
 }
 
 function interpolateLine(

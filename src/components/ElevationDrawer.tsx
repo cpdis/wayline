@@ -8,9 +8,20 @@ import {
   formatDuration,
   formatElevation,
 } from '../lib/geo';
+import { MAIN_ROUTE_COLOR } from '../sync/RoomContext';
+
+export interface ComparisonVariantSeries {
+  id: string;
+  name: string;
+  color: string;
+  segments: RouteSegment[];
+}
 
 interface ElevationDrawerProps {
   segments: RouteSegment[];
+  comparisonSeries?: ComparisonVariantSeries[];
+  accentColor?: string;
+  activeLabel?: string;
   waypointCount: number;
   sport: Sport;
   unit: DistanceUnit;
@@ -22,6 +33,9 @@ interface ElevationDrawerProps {
 
 export function ElevationDrawer({
   segments,
+  comparisonSeries = [],
+  accentColor = MAIN_ROUTE_COLOR,
+  activeLabel,
   waypointCount,
   sport,
   unit,
@@ -48,6 +62,19 @@ export function ElevationDrawer({
 
   const samples = useMemo(() => buildElevationSamples(segments), [segments]);
 
+  const comparisonSamples = useMemo(
+    () =>
+      comparisonSeries
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          color: c.color,
+          samples: buildElevationSamples(c.segments),
+        }))
+        .filter((c) => c.samples.length >= 2),
+    [comparisonSeries]
+  );
+
   const svgData = useMemo(() => {
     if (samples.length < 2) return null;
     const width = 720;
@@ -57,33 +84,54 @@ export function ElevationDrawer({
 
     let minEle = Infinity;
     let maxEle = -Infinity;
-    for (const s of samples) {
-      if (s.elevationMeters < minEle) minEle = s.elevationMeters;
-      if (s.elevationMeters > maxEle) maxEle = s.elevationMeters;
-    }
-    const totalDist = Math.max(1, samples[samples.length - 1].distanceMeters);
+    let maxDist = samples[samples.length - 1].distanceMeters;
+
+    const scan = (arr: ElevationSample[]) => {
+      for (const s of arr) {
+        if (s.elevationMeters < minEle) minEle = s.elevationMeters;
+        if (s.elevationMeters > maxEle) maxEle = s.elevationMeters;
+      }
+      const lastDist = arr[arr.length - 1]?.distanceMeters ?? 0;
+      if (lastDist > maxDist) maxDist = lastDist;
+    };
+
+    scan(samples);
+    for (const c of comparisonSamples) scan(c.samples);
+
+    const totalDist = Math.max(1, maxDist);
     const eleSpan = Math.max(12, maxEle - minEle);
 
-    const points = samples.map((s) => {
-      const x = (s.distanceMeters / totalDist) * width;
-      const y =
-        padTop + (1 - (s.elevationMeters - minEle) / eleSpan) * (height - padTop - padBot);
-      return { x, y, sample: s };
-    });
+    const mapPoints = (arr: ElevationSample[]) =>
+      arr.map((s) => {
+        const x = (s.distanceMeters / totalDist) * width;
+        const y =
+          padTop + (1 - (s.elevationMeters - minEle) / eleSpan) * (height - padTop - padBot);
+        return { x, y, sample: s };
+      });
 
+    const points = mapPoints(samples);
     const linePath = points
       .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
       .join(' ');
-    const areaPath = `${linePath} L ${width} ${height} L 0 ${height} Z`;
+    const lastX = points[points.length - 1]?.x ?? width;
+    const areaPath = `${linePath} L ${lastX.toFixed(1)} ${height} L 0 ${height} Z`;
 
-    return { width, height, points, linePath, areaPath, minEle, maxEle };
-  }, [samples]);
+    const ghostPaths = comparisonSamples.map((c) => {
+      const pts = mapPoints(c.samples);
+      const path = pts
+        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+        .join(' ');
+      return { id: c.id, color: c.color, path };
+    });
+
+    return { width, height, points, linePath, areaPath, ghostPaths, totalDist };
+  }, [samples, comparisonSamples]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!svgData || !chartRef.current) return;
     const rect = chartRef.current.getBoundingClientRect();
     const relX = Math.max(0, Math.min(1, (e.clientX - rect.left - 14) / (rect.width - 28)));
-    const targetDist = relX * samples[samples.length - 1].distanceMeters;
+    const targetDist = relX * svgData.totalDist;
 
     let best = 0;
     let bestDiff = Infinity;
@@ -111,13 +159,20 @@ export function ElevationDrawer({
     <section className="elevation-drawer" aria-label="Course stats and elevation profile">
       <div className="elevation-header">
         <div className="metrics-row">
+          {activeLabel && (
+            <div className="metric variant-drawer-tag">
+              <span className="variant-dot" style={{ backgroundColor: accentColor }} />
+              <span className="variant-drawer-name">{activeLabel}</span>
+            </div>
+          )}
+
           <div className="metric">
             <span className="metric-val">{formatDistance(stats.dist, unit)}</span>
             <span className="metric-lbl">dist</span>
           </div>
 
           <div className="metric">
-            <TrendingUp size={13.5} style={{ color: 'var(--accent)' }} />
+            <TrendingUp size={13.5} style={{ color: accentColor }} />
             <span className="metric-val">{formatElevation(stats.ascent, unit)}</span>
             <span className="metric-lbl">gain</span>
           </div>
@@ -169,7 +224,9 @@ export function ElevationDrawer({
         <div
           ref={chartRef}
           className="elevation-chart-wrap"
+          style={{ touchAction: 'none' }}
           onPointerMove={handlePointerMove}
+          onPointerDown={handlePointerMove}
           onPointerLeave={handlePointerLeave}
         >
           {svgData ? (
@@ -181,15 +238,30 @@ export function ElevationDrawer({
               >
                 <defs>
                   <linearGradient id="eleFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#EA580C" stopOpacity="0.28" />
-                    <stop offset="100%" stopColor="#EA580C" stopOpacity="0.02" />
+                    <stop offset="0%" stopColor={accentColor} stopOpacity="0.28" />
+                    <stop offset="100%" stopColor={accentColor} stopOpacity="0.02" />
                   </linearGradient>
                 </defs>
+
+                {/* Ghost comparison curves for other route variants */}
+                {svgData.ghostPaths.map((g) => (
+                  <path
+                    key={g.id}
+                    d={g.path}
+                    fill="none"
+                    stroke={g.color}
+                    strokeOpacity="0.45"
+                    strokeWidth="1.6"
+                    strokeDasharray="4 3"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+
                 <path d={svgData.areaPath} fill="url(#eleFill)" />
                 <path
                   d={svgData.linePath}
                   fill="none"
-                  stroke="#EA580C"
+                  stroke={accentColor}
                   strokeWidth="2.2"
                   vectorEffect="non-scaling-stroke"
                 />
@@ -209,7 +281,7 @@ export function ElevationDrawer({
                       cx={hoveredPoint.x}
                       cy={hoveredPoint.y}
                       r="4"
-                      fill="#EA580C"
+                      fill={accentColor}
                       stroke="#FFFFFF"
                       strokeWidth="2"
                       vectorEffect="non-scaling-stroke"
@@ -249,7 +321,7 @@ export function ElevationDrawer({
               }}
             >
               <Mountain size={15} />
-              <span>Click two points on the map to generate a live elevation profile</span>
+              <span>Tap two points on the map to generate a live elevation profile</span>
             </div>
           )}
         </div>

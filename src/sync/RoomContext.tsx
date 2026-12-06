@@ -4,6 +4,7 @@ import type {
   MapComment,
   RouteMeta,
   RouteSegment,
+  RouteVariant,
   RoutingMode,
   Sport,
   UserPresence,
@@ -13,12 +14,22 @@ import type {
 export type SyncTransportMode = 'liveblocks' | 'local';
 export type ConnectionState = 'connected' | 'connecting' | 'reconnecting' | 'local';
 
+export const MAIN_VARIANT_ID = 'main';
+export const MAIN_ROUTE_COLOR = '#EA580C';
+
 export interface RoomSyncContextValue {
   roomId: string;
   transportMode: SyncTransportMode;
   connectionState: ConnectionState;
   meta: RouteMeta;
+  /** Waypoints for the currently selected variant (Main or an alternate branch) */
   waypoints: Waypoint[];
+  /** Always the Main route's waypoints */
+  mainWaypoints: Waypoint[];
+  /** Alternate route variants / branches */
+  variants: RouteVariant[];
+  activeVariantId: string;
+  activeVariant: RouteVariant | null;
   comments: MapComment[];
   sharedSegments: Record<string, RouteSegment>;
   myPresence: UserPresence;
@@ -31,6 +42,13 @@ export interface RoomSyncContextValue {
   setTitle: (title: string) => void;
   setSport: (sport: Sport) => void;
   setDefaultMode: (mode: RoutingMode) => void;
+  setChaosMode: (enabled: boolean) => void;
+
+  setActiveVariantId: (id: string) => void;
+  createVariant: (fromWaypoints?: Waypoint[], name?: string) => string;
+  renameVariant: (id: string, name: string) => void;
+  deleteVariant: (id: string) => void;
+  adoptVariantAsMain: (id: string) => void;
 
   addWaypoint: (lng: number, lat: number, mode?: RoutingMode) => void;
   insertWaypointAt: (index: number, lng: number, lat: number, mode?: RoutingMode) => void;
