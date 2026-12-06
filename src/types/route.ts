@@ -1,0 +1,99 @@
+export type Sport = 'run' | 'bike';
+export type RoutingMode = 'trail' | 'direct' | 'manual';
+export type ActiveTool = 'draw' | 'select' | 'comment';
+export type BasemapId = 'outdoors' | 'topo' | 'satellite';
+export type DistanceUnit = 'km' | 'mi';
+
+export type Waypoint = {
+  id: string;
+  lng: number;
+  lat: number;
+  modeFromPrev: RoutingMode;
+};
+
+export type RouteManeuver = {
+  lng: number;
+  lat: number;
+  instruction: string;
+  type: number;
+};
+
+/**
+ * Cached routed leg between two adjacent waypoints.
+ * Stored as compact arrays for fast sync and low payload size.
+ */
+export interface RouteSegment {
+  key: string;
+  fromId: string;
+  toId: string;
+  mode: RoutingMode;
+  sport: Sport;
+  /** Array of [lng, lat, elevationMeters] */
+  coords: [number, number, number][];
+  distanceMeters: number;
+  ascentMeters: number;
+  descentMeters: number;
+  durationSeconds: number;
+  provider: 'stadia-valhalla' | 'mapbox' | 'public-valhalla' | 'manual';
+  maneuvers: RouteManeuver[];
+}
+
+export type CommentMessage = {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorColor: string;
+  text: string;
+  createdAt: number;
+};
+
+export type MapComment = {
+  id: string;
+  lng: number;
+  lat: number;
+  resolved: boolean;
+  createdAt: number;
+  messages: CommentMessage[];
+};
+
+export type RouteMeta = {
+  title: string;
+  sport: Sport;
+  defaultMode: RoutingMode;
+};
+
+export interface UserPresence {
+  userId: string;
+  name: string;
+  color: string;
+  cursor: { lng: number; lat: number } | null;
+  viewport: { lng: number; lat: number; zoom: number; bearing: number; pitch: number } | null;
+  activeTool: ActiveTool;
+  draggingWaypointId: string | null;
+}
+
+export interface Collaborator {
+  connectionId: string | number;
+  isSelf: boolean;
+  presence: UserPresence;
+}
+
+export interface ApiKeysConfig {
+  liveblocksPublicKey: string;
+  mapboxToken: string;
+  stadiaApiKey: string;
+}
+
+export interface UserProfile {
+  userId: string;
+  name: string;
+  color: string;
+}
+
+export interface ElevationSample {
+  distanceMeters: number;
+  elevationMeters: number;
+  gradePercent: number;
+  lng: number;
+  lat: number;
+}

@@ -1,0 +1,139 @@
+import type { ApiKeysConfig, DistanceUnit, UserProfile } from '../types/route';
+
+const STORAGE_KEYS_CONFIG = 'wayline:api_keys_v1';
+const STORAGE_USER_PROFILE = 'wayline:user_profile_v1';
+const STORAGE_UNIT = 'wayline:distance_unit_v1';
+
+export const COLLABORATOR_COLORS = [
+  '#2563EB', // Cobalt
+  '#059669', // Emerald
+  '#E11D48', // Rose
+  '#D97706', // Amber
+  '#0D9488', // Teal
+  '#0284C7', // Sky
+];
+
+const ADJECTIVES = ['Swift', 'Alpine', 'Ridge', 'Trail', 'Cadence', 'Summit', 'Pace', 'Coast'];
+const NOUNS = ['Runner', 'Cyclist', 'Climber', 'Pacer', 'Scout', 'Strider', 'Rider'];
+
+export function createId(prefix = 'id'): string {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${prefix}_${hex}`;
+}
+
+export function generateRoomId(): string {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  let raw = '';
+  for (let i = 0; i < 12; i++) {
+    raw += chars[bytes[i] % chars.length];
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+
+/**
+ * Reads or initializes the shareable room ID from URL path (/r/<roomId>) or query (?room=<roomId>).
+ * Uses history.replaceState so users immediately have a copyable, unique room link.
+ */
+export function resolveRoomIdFromUrl(): string {
+  const url = new URL(window.location.href);
+  const pathMatch = url.pathname.match(/^\/r\/([a-zA-Z0-9_-]{4,40})$/);
+  if (pathMatch) {
+    return pathMatch[1];
+  }
+  const queryRoom = url.searchParams.get('room');
+  if (queryRoom && /^[a-zA-Z0-9_-]{4,40}$/.test(queryRoom)) {
+    return queryRoom;
+  }
+
+  const freshId = generateRoomId();
+  url.pathname = `/r/${freshId}`;
+  url.searchParams.delete('room');
+  window.history.replaceState({}, '', url.toString());
+  return freshId;
+}
+
+export function createFreshRoomUrl(): string {
+  const freshId = generateRoomId();
+  const url = new URL(window.location.origin);
+  url.pathname = `/r/${freshId}`;
+  return url.toString();
+}
+
+export function loadApiKeys(): ApiKeysConfig {
+  let stored: Partial<ApiKeysConfig> = {};
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS_CONFIG);
+    if (raw) stored = JSON.parse(raw) as Partial<ApiKeysConfig>;
+  } catch {
+    // Ignore malformed localStorage
+  }
+
+  return {
+    liveblocksPublicKey: (
+      stored.liveblocksPublicKey ||
+      import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY ||
+      ''
+    ).trim(),
+    mapboxToken: (
+      stored.mapboxToken ||
+      import.meta.env.VITE_MAPBOX_TOKEN ||
+      ''
+    ).trim(),
+    stadiaApiKey: (
+      stored.stadiaApiKey ||
+      import.meta.env.VITE_STADIA_API_KEY ||
+      ''
+    ).trim(),
+  };
+}
+
+export function saveApiKeys(keys: ApiKeysConfig): void {
+  localStorage.setItem(STORAGE_KEYS_CONFIG, JSON.stringify(keys));
+}
+
+export function loadUserProfile(): UserProfile {
+  try {
+    const raw = localStorage.getItem(STORAGE_USER_PROFILE);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<UserProfile>;
+      if (parsed.userId && parsed.name && parsed.color) {
+        return {
+          userId: parsed.userId,
+          name: parsed.name,
+          color: parsed.color,
+        };
+      }
+    }
+  } catch {
+    // Fall back to fresh random profile
+  }
+
+  const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
+  const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)];
+  const color = COLLABORATOR_COLORS[Math.floor(Math.random() * COLLABORATOR_COLORS.length)];
+
+  const profile: UserProfile = {
+    userId: createId('usr'),
+    name: `${adj} ${noun}`,
+    color,
+  };
+  saveUserProfile(profile);
+  return profile;
+}
+
+export function saveUserProfile(profile: UserProfile): void {
+  localStorage.setItem(STORAGE_USER_PROFILE, JSON.stringify(profile));
+}
+
+export function loadDistanceUnit(): DistanceUnit {
+  const stored = localStorage.getItem(STORAGE_UNIT);
+  return stored === 'mi' ? 'mi' : 'km';
+}
+
+export function saveDistanceUnit(unit: DistanceUnit): void {
+  localStorage.setItem(STORAGE_UNIT, unit);
+}

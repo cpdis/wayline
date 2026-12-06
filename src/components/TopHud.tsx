@@ -1,0 +1,290 @@
+import { useEffect, useState } from 'react';
+import {
+  Bike,
+  Download,
+  Footprints,
+  Link2,
+  MessageSquarePlus,
+  Minus,
+  MousePointer2,
+  Navigation,
+  Route,
+  Settings2,
+  Sparkles,
+} from 'lucide-react';
+import type { ActiveTool, RoutingMode } from '../types/route';
+import { useRoomSync } from '../sync/RoomContext';
+
+interface TopHudProps {
+  activeTool: ActiveTool;
+  onChangeTool: (tool: ActiveTool) => void;
+  followingId: string | number | null;
+  onToggleFollow: (connectionId: string | number) => void;
+  onCopyShareLink: () => void;
+  onOpenExport: () => void;
+  onOpenSetup: () => void;
+  hasWaypoints: boolean;
+  isRouting: boolean;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+export function TopHud({
+  activeTool,
+  onChangeTool,
+  followingId,
+  onToggleFollow,
+  onCopyShareLink,
+  onOpenExport,
+  onOpenSetup,
+  hasWaypoints,
+  isRouting,
+}: TopHudProps) {
+  const {
+    meta,
+    collaborators,
+    transportMode,
+    connectionState,
+    setTitle,
+    setSport,
+    setDefaultMode,
+  } = useRoomSync();
+
+  const [draftTitle, setDraftTitle] = useState(meta.title);
+
+  useEffect(() => {
+    setDraftTitle(meta.title);
+  }, [meta.title]);
+
+  const commitTitle = () => {
+    const trimmed = draftTitle.trim() || 'Untitled Course';
+    setDraftTitle(trimmed);
+    if (trimmed !== meta.title) setTitle(trimmed);
+  };
+
+  const handleModeClick = (mode: RoutingMode) => {
+    setDefaultMode(mode);
+    if (activeTool === 'comment') {
+      onChangeTool('draw');
+    }
+  };
+
+  const dotClass =
+    transportMode === 'liveblocks'
+      ? connectionState === 'connected'
+        ? 'connected'
+        : 'connecting'
+      : 'local';
+
+  const syncLabel =
+    transportMode === 'liveblocks'
+      ? connectionState === 'connected'
+        ? 'Liveblocks Cloud'
+        : 'Connecting…'
+      : 'Local Multi-Tab';
+
+  return (
+    <header className="top-hud">
+      {/* Left: Brand, Sport & Course Name */}
+      <div className="hud-pill hud-left">
+        <div className="brand-mark" title="Wayline — Multiplayer Route Studio">
+          <Route size={16} strokeWidth={2.4} />
+        </div>
+
+        <input
+          id="course-title-input"
+          className="title-input"
+          value={draftTitle}
+          onChange={(e) => setDraftTitle(e.target.value)}
+          onBlur={commitTitle}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              commitTitle();
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+          aria-label="Course name"
+          placeholder="Course name"
+        />
+
+        <div className="hud-divider" />
+
+        <div className="segmented" role="group" aria-label="Sport">
+          <button
+            id="sport-run-btn"
+            type="button"
+            className={`seg-item ${meta.sport === 'run' ? 'active' : ''}`}
+            onClick={() => setSport('run')}
+            title="Running course"
+          >
+            <Footprints size={14} />
+            <span className="hide-sm">Run</span>
+          </button>
+          <button
+            id="sport-bike-btn"
+            type="button"
+            className={`seg-item ${meta.sport === 'bike' ? 'active' : ''}`}
+            onClick={() => setSport('bike')}
+            title="Cycling course"
+          >
+            <Bike size={14} />
+            <span className="hide-sm">Bike</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Center: Routing Modes + Interaction Tools */}
+      <nav className="hud-pill hud-center" aria-label="Route tools">
+        <div className="segmented" role="group" aria-label="Routing mode">
+          <button
+            id="mode-trail-btn"
+            type="button"
+            className={`seg-item ${
+              activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active-accent' : ''
+            }`}
+            onClick={() => handleModeClick('trail')}
+            title="Trail & Popular-Style: prioritizes bike paths, trails, greenways & quiet roads"
+          >
+            <Sparkles size={13.5} />
+            <span>Trail</span>
+          </button>
+          <button
+            id="mode-direct-btn"
+            type="button"
+            className={`seg-item ${
+              activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active-accent' : ''
+            }`}
+            onClick={() => handleModeClick('direct')}
+            title="Most Direct: shortest snapped path"
+          >
+            <Navigation size={13.5} />
+            <span>Direct</span>
+          </button>
+          <button
+            id="mode-manual-btn"
+            type="button"
+            className={`seg-item ${
+              activeTool === 'draw' && meta.defaultMode === 'manual' ? 'active-accent' : ''
+            }`}
+            onClick={() => handleModeClick('manual')}
+            title="Manual: straight off-trail segments"
+          >
+            <Minus size={13.5} />
+            <span>Manual</span>
+          </button>
+        </div>
+
+        <div className="hud-divider" />
+
+        <button
+          id="tool-select-btn"
+          type="button"
+          className={`hud-btn icon-only ${activeTool === 'select' ? 'active' : ''}`}
+          onClick={() => onChangeTool(activeTool === 'select' ? 'draw' : 'select')}
+          title="Pan / Inspect mode (V)"
+        >
+          <MousePointer2 size={15} />
+        </button>
+
+        <button
+          id="tool-comment-btn"
+          type="button"
+          className={`hud-btn ${activeTool === 'comment' ? 'active' : ''}`}
+          onClick={() => onChangeTool(activeTool === 'comment' ? 'draw' : 'comment')}
+          title="Drop a comment pin on the map (C)"
+        >
+          <MessageSquarePlus size={15} />
+          <span className="hide-sm">Comment</span>
+        </button>
+
+        {isRouting && (
+          <div
+            style={{
+              width: 16,
+              height: 16,
+              margin: '0 6px 0 2px',
+              borderWidth: 2,
+            }}
+            className="spinner"
+            title="Calculating route…"
+          />
+        )}
+      </nav>
+
+      {/* Right: Collaborators, Share, Export, Settings */}
+      <div className="hud-pill hud-right">
+        <div className="avatar-stack" title="Click a friend's avatar to follow their view">
+          {collaborators.map((c) => {
+            const isFollowing = !c.isSelf && followingId === c.connectionId;
+            return (
+              <button
+                key={String(c.connectionId)}
+                type="button"
+                className={`avatar-chip ${isFollowing ? 'following' : ''}`}
+                style={{ backgroundColor: c.presence.color }}
+                onClick={() => {
+                  if (c.isSelf) {
+                    onOpenSetup();
+                  } else {
+                    onToggleFollow(c.connectionId);
+                  }
+                }}
+                title={
+                  c.isSelf
+                    ? `${c.presence.name} (You) — click to edit profile`
+                    : isFollowing
+                      ? `Following ${c.presence.name} — click to stop`
+                      : `Follow ${c.presence.name}'s viewport`
+                }
+              >
+                {getInitials(c.presence.name)}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="hud-divider hide-sm" />
+
+        <button
+          id="setup-keys-btn"
+          type="button"
+          className="hud-btn"
+          onClick={onOpenSetup}
+          title={`Sync: ${syncLabel}. Click to configure profile & API keys`}
+        >
+          <span className={`sync-dot ${dotClass}`} />
+          <Settings2 size={14.5} />
+          <span className="hide-sm">{transportMode === 'liveblocks' ? 'Live' : 'Setup'}</span>
+        </button>
+
+        <button
+          id="share-link-btn"
+          type="button"
+          className="hud-btn"
+          onClick={onCopyShareLink}
+          title="Copy secret room link to invite a friend"
+        >
+          <Link2 size={15} />
+          <span className="hide-sm">Share</span>
+        </button>
+
+        <button
+          id="export-gpx-btn"
+          type="button"
+          className="hud-btn primary"
+          onClick={onOpenExport}
+          disabled={!hasWaypoints}
+          title="Export GPX for Garmin / Strava"
+        >
+          <Download size={14.5} />
+          <span>GPX</span>
+        </button>
+      </div>
+    </header>
+  );
+}
