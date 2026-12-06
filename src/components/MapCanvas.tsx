@@ -895,27 +895,31 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         .filter(Boolean)
         .join(' ');
 
-      const applyMarkerStyle = (el: HTMLElement) => {
-        el.className = className;
-        el.title = tooltip;
+      const applyMarkerStyle = (dotEl: HTMLElement) => {
+        dotEl.className = className;
+        dotEl.title = tooltip;
         if (peerLock) {
-          el.style.borderColor = peerLock.color;
-          el.style.boxShadow = `0 0 0 4px ${peerLock.color}33`;
+          dotEl.style.borderColor = peerLock.color;
+          dotEl.style.boxShadow = `0 0 0 4px ${peerLock.color}33`;
         } else if (!isStart && !isEnd) {
-          el.style.borderColor = activeColor;
-          el.style.boxShadow = '';
+          dotEl.style.borderColor = activeColor;
+          dotEl.style.boxShadow = '';
         } else {
-          el.style.borderColor = '';
-          el.style.boxShadow = '';
+          dotEl.style.borderColor = '';
+          dotEl.style.boxShadow = '';
         }
       };
 
       let marker = existing.get(wp.id);
       if (!marker) {
-        const el = document.createElement('div');
-        applyMarkerStyle(el);
+        // Keep MapLibre's root .maplibregl-marker element untouched so its
+        // position:absolute & transform positioning are never clobbered by class updates or hover scales.
+        const rootEl = document.createElement('div');
+        const dotEl = document.createElement('div');
+        applyMarkerStyle(dotEl);
+        rootEl.appendChild(dotEl);
 
-        marker = new maplibregl.Marker({ element: el, draggable: !peerLock })
+        marker = new maplibregl.Marker({ element: rootEl, draggable: !peerLock })
           .setLngLat([displayLng, displayLat])
           .addTo(map);
 
@@ -984,14 +988,14 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
           }
         };
 
-        el.addEventListener('contextmenu', (ev) => {
+        dotEl.addEventListener('contextmenu', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
           openWpMenu();
         });
 
         // Plain tap/click opens the compact leg-mode & delete menu (great for mobile!)
-        el.addEventListener('click', (ev) => {
+        dotEl.addEventListener('click', (ev) => {
           ev.stopPropagation();
           if (didDrag) return;
           openWpMenu();
@@ -999,8 +1003,8 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
 
         existing.set(wp.id, marker);
       } else {
-        const el = marker.getElement();
-        applyMarkerStyle(el);
+        const dotEl = marker.getElement().firstElementChild as HTMLElement | null;
+        if (dotEl) applyMarkerStyle(dotEl);
         marker.setDraggable(!peerLock);
         const curPos = marker.getLngLat();
         if (
@@ -1037,29 +1041,33 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
 
       let marker = existing.get(c.id);
       if (!marker) {
-        const el = document.createElement('button');
-        el.type = 'button';
-        el.className = cls;
-        el.style.backgroundColor = authorColor;
-        el.textContent = String(idx + 1);
-        el.title = c.messages[0]?.text ?? 'Comment';
+        const rootEl = document.createElement('div');
+        const btnEl = document.createElement('button');
+        btnEl.type = 'button';
+        btnEl.className = cls;
+        btnEl.style.backgroundColor = authorColor;
+        btnEl.textContent = String(idx + 1);
+        btnEl.title = c.messages[0]?.text ?? 'Comment';
 
-        el.addEventListener('click', (ev) => {
+        btnEl.addEventListener('click', (ev) => {
           ev.stopPropagation();
           setDraftCommentCoord(null);
           setSelectedWpMenu(null);
           setSelectedCommentId(c.id);
         });
 
-        marker = new maplibregl.Marker({ element: el, anchor: 'bottom-left' })
+        rootEl.appendChild(btnEl);
+        marker = new maplibregl.Marker({ element: rootEl, anchor: 'bottom-left' })
           .setLngLat([c.lng, c.lat])
           .addTo(map);
         existing.set(c.id, marker);
       } else {
-        const el = marker.getElement();
-        el.className = cls;
-        el.style.backgroundColor = authorColor;
-        el.textContent = String(idx + 1);
+        const btnEl = marker.getElement().firstElementChild as HTMLElement | null;
+        if (btnEl) {
+          btnEl.className = cls;
+          btnEl.style.backgroundColor = authorColor;
+          btnEl.textContent = String(idx + 1);
+        }
         marker.setLngLat([c.lng, c.lat]);
       }
     });
