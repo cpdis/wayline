@@ -12,6 +12,7 @@
   "dependencies": {
     "@liveblocks/client": "^3.25.2",
     "@liveblocks/react": "^3.25.2",
+    "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "^1.88.0",
     "maplibre-gl": "^6.21.0",
     "react": "^19.3.1",

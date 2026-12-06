@@ -10,6 +10,7 @@ import type {
   UserProfile,
 } from './types/route';
 import {
+  generateRoomId,
   loadApiKeys,
   loadDistanceUnit,
   loadUserProfile,
@@ -20,6 +21,7 @@ import {
 import { getImmediateSegments, routeWaypoints } from './lib/routing';
 import { getBasemapChromeColor } from './lib/mapStyles';
 import { setBrowserChromeColor, useTheme } from './lib/theme';
+import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
 import { MAIN_ROUTE_COLOR, MAIN_VARIANT_ID, useRoomSync } from './sync/RoomContext';
 import { LiveblocksRoomShell } from './sync/LiveblocksAdapter';
 import { LocalRoomShell } from './sync/LocalAdapter';
@@ -34,6 +36,7 @@ import {
 } from './components/MapCanvas';
 import { SetupModal } from './components/SetupModal';
 import { ExportModal } from './components/ExportModal';
+import { RoutesModal } from './components/RoutesModal';
 import { PrivacyPage } from './components/PrivacyPage';
 
 interface ErrorBoundaryState {
@@ -78,15 +81,23 @@ class SyncErrorBoundary extends Component<
 }
 
 function RouteStudioWorkspace({
+  roomId,
   profile,
   apiKeys,
   onSaveProfile,
   theme,
+  savedRoutes,
+  onSelectRoom,
+  onCreateNewRoom,
 }: {
+  roomId: string;
   profile: UserProfile;
   apiKeys: ApiKeysConfig;
   onSaveProfile: (profile: UserProfile) => void;
   theme: ReturnType<typeof useTheme>;
+  savedRoutes: ReturnType<typeof useSavedRoutes>;
+  onSelectRoom: (nextRoomId: string) => void;
+  onCreateNewRoom: () => void;
 }) {
   const {
     meta,
@@ -118,6 +129,7 @@ function RouteStudioWorkspace({
   const [hoverSample, setHoverSample] = useState<ElevationSample | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [routesOpen, setRoutesOpen] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -129,6 +141,46 @@ function RouteStudioWorkspace({
   const showToast = useCallback((message: string) => {
     setToast(message);
   }, []);
+
+  // Automatically keep the active route saved in local & cloud "My Routes" once edited
+  const mainSegments = segmentsByVariantId[MAIN_VARIANT_ID] ?? [];
+  const mainDistanceMeters = useMemo(
+    () => mainSegments.reduce((acc, s) => acc + s.distanceMeters, 0),
+    [mainSegments]
+  );
+  const mainAscentMeters = useMemo(
+    () => mainSegments.reduce((acc, s) => acc + s.ascentMeters, 0),
+    [mainSegments]
+  );
+  const upsertSavedRoute = savedRoutes.upsertRoute;
+
+  useEffect(() => {
+    if (!roomId) return;
+    const hasCustomTitle =
+      meta.title.trim().length > 0 && meta.title.trim() !== 'Untitled Course';
+    if (mainWaypoints.length === 0 && !hasCustomTitle) return;
+
+    const timer = window.setTimeout(() => {
+      upsertSavedRoute({
+        roomId,
+        title: meta.title,
+        sport: meta.sport,
+        distanceMeters: mainDistanceMeters,
+        ascentMeters: mainAscentMeters,
+        waypointCount: mainWaypoints.length,
+      });
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    roomId,
+    meta.title,
+    meta.sport,
+    mainDistanceMeters,
+    mainAscentMeters,
+    mainWaypoints.length,
+    upsertSavedRoute,
+  ]);
 
   // Enable edge-to-edge full-bleed map mode on mobile Safari (status bar + bottom Liquid Glass bar)
   useEffect(() => {
@@ -444,6 +496,9 @@ function RouteStudioWorkspace({
         onCopyShareLink={handleCopyShareLink}
         onOpenExport={() => setExportOpen(true)}
         onOpenSetup={() => setSetupOpen(true)}
+        onOpenRoutes={() => setRoutesOpen(true)}
+        savedCount={savedRoutes.routes.length}
+        isCloudSynced={Boolean(savedRoutes.user)}
         hasWaypoints={waypoints.length >= 2}
         isRouting={isRouting}
       />
@@ -532,6 +587,27 @@ function RouteStudioWorkspace({
         onExported={(message) => showToast(message)}
       />
 
+      <RoutesModal
+        open={routesOpen}
+        onClose={() => setRoutesOpen(false)}
+        currentRoomId={roomId}
+        routes={savedRoutes.routes}
+        unit={unit}
+        user={savedRoutes.user}
+        authLoading={savedRoutes.authLoading}
+        syncing={savedRoutes.syncing}
+        isCloudEnabled={savedRoutes.isCloudEnabled}
+        onSelectRoom={onSelectRoom}
+        onCreateNewRoom={onCreateNewRoom}
+        onTogglePin={savedRoutes.togglePin}
+        onRemoveRoute={savedRoutes.removeRoute}
+        onSendMagicLink={savedRoutes.sendMagicLink}
+        onVerifyEmailCode={savedRoutes.verifyEmailCode}
+        onSignOut={savedRoutes.signOut}
+        onRefreshCloud={savedRoutes.refreshCloud}
+        onNotify={showToast}
+      />
+
       {toast && (
         <div className="toast" role="status" aria-live="polite">
           {toast}
@@ -545,10 +621,42 @@ export default function App() {
   const isPrivacyRoute =
     typeof window !== 'undefined' &&
     window.location.pathname.replace(/\/+$/, '') === '/privacy';
-  const [roomId] = useState<string>(() => (isPrivacyRoute ? '' : resolveRoomIdFromUrl()));
+  const [roomId, setRoomId] = useState<string>(() =>
+    isPrivacyRoute ? '' : resolveRoomIdFromUrl()
+  );
   const [profile, setProfile] = useState<UserProfile>(() => loadUserProfile());
   const [apiKeys, setApiKeys] = useState<ApiKeysConfig>(() => loadApiKeys());
   const theme = useTheme();
+  const savedRoutes = useSavedRoutes();
+
+  // Remember the active room so returning to plain wayline.run resumes right where you left off
+  useEffect(() => {
+    if (roomId) setLastOpenedRoomId(roomId);
+  }, [roomId]);
+
+  // Keep roomId in sync when navigating via browser Back / Forward buttons
+  useEffect(() => {
+    if (isPrivacyRoute) return;
+    const onPopState = () => {
+      const next = resolveRoomIdFromUrl();
+      setRoomId(next);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isPrivacyRoute]);
+
+  const handleSelectRoom = useCallback((nextRoomId: string) => {
+    if (!nextRoomId) return;
+    const url = new URL(window.location.origin);
+    url.pathname = `/r/${nextRoomId}`;
+    window.history.pushState({}, '', url.toString());
+    setRoomId(nextRoomId);
+  }, []);
+
+  const handleCreateNewRoom = useCallback(() => {
+    const freshId = generateRoomId();
+    handleSelectRoom(freshId);
+  }, [handleSelectRoom]);
 
   const handleSaveProfile = useCallback((next: UserProfile) => {
     saveUserProfile(next);
@@ -578,10 +686,14 @@ export default function App() {
           profile={profile}
         >
           <RouteStudioWorkspace
+            roomId={roomId}
             profile={profile}
             apiKeys={apiKeys}
             onSaveProfile={handleSaveProfile}
             theme={theme}
+            savedRoutes={savedRoutes}
+            onSelectRoom={handleSelectRoom}
+            onCreateNewRoom={handleCreateNewRoom}
           />
         </LiveblocksRoomShell>
       </SyncErrorBoundary>
@@ -589,12 +701,16 @@ export default function App() {
   }
 
   return (
-    <LocalRoomShell roomId={roomId} profile={profile}>
+    <LocalRoomShell key={roomId} roomId={roomId} profile={profile}>
       <RouteStudioWorkspace
+        roomId={roomId}
         profile={profile}
         apiKeys={apiKeys}
         onSaveProfile={handleSaveProfile}
         theme={theme}
+        savedRoutes={savedRoutes}
+        onSelectRoom={handleSelectRoom}
+        onCreateNewRoom={handleCreateNewRoom}
       />
     </LocalRoomShell>
   );

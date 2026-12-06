@@ -1,4 +1,5 @@
 import type { ApiKeysConfig, DistanceUnit, UserProfile } from '../types/route';
+import { getLastOpenedRoomId } from './savedRoutes';
 
 const STORAGE_KEYS_CONFIG = 'wayline:api_keys_v1';
 const STORAGE_USER_PROFILE = 'wayline:user_profile_v1';
@@ -36,7 +37,7 @@ export function generateRoomId(): string {
 
 /**
  * Reads or initializes the shareable room ID from URL path (/r/<roomId>) or query (?room=<roomId>).
- * Uses history.replaceState so users immediately have a copyable, unique room link.
+ * When visiting the bare root URL, automatically resumes the user's most recently opened route.
  */
 export function resolveRoomIdFromUrl(): string {
   const url = new URL(window.location.href);
@@ -49,11 +50,11 @@ export function resolveRoomIdFromUrl(): string {
     return queryRoom;
   }
 
-  const freshId = generateRoomId();
-  url.pathname = `/r/${freshId}`;
+  const targetId = getLastOpenedRoomId() || generateRoomId();
+  url.pathname = `/r/${targetId}`;
   url.searchParams.delete('room');
   window.history.replaceState({}, '', url.toString());
-  return freshId;
+  return targetId;
 }
 
 export function createFreshRoomUrl(): string {

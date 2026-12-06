@@ -63,6 +63,10 @@ export function PrivacyPage() {
             <p>Wayline relies on the following infrastructure providers to deliver core features:</p>
             <ul>
               <li>
+                <strong>Supabase</strong> — optional passwordless email sign-in (magic link /
+                one-time code) and cloud synchronization for your saved route list.
+              </li>
+              <li>
                 <strong>Liveblocks</strong> — real-time multiplayer state and cursor
                 synchronization for route rooms.
               </li>

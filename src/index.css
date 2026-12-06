@@ -1794,3 +1794,132 @@ textarea {
 .privacy-section a:hover {
   text-decoration: underline;
 }
+
+/* ---------- My Routes Button & Saved Routes Modal ---------- */
+
+.brand-mark-btn {
+  position: relative;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 120ms var(--ease), opacity 120ms var(--ease);
+}
+
+.brand-mark-btn:hover {
+  opacity: 0.88;
+}
+
+.brand-mark-btn:active {
+  transform: scale(0.95);
+}
+
+.brand-sync-pip {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--success);
+  border: 1.5px solid var(--surface-solid);
+}
+
+.sync-card {
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: var(--ink-50);
+  border: 1px solid var(--border-hairline);
+}
+
+.sync-signed-in-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.saved-routes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.saved-route-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-solid);
+  cursor: pointer;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease);
+}
+
+.saved-route-row:hover {
+  background: var(--ink-50);
+  border-color: var(--border-strong);
+}
+
+.saved-route-row.current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.saved-route-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink-800);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.saved-route-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.saved-route-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.saved-route-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-950);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved-route-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ink-500);
+}
+
+.saved-route-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.spin-icon {
+  animation: spin 0.9s linear infinite;
+}

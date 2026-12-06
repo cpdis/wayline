@@ -1,0 +1,210 @@
+<!--
+  Wayline Magic Link / 6-Digit Sign-In Email Template
+  Paste into Supabase Dashboard -> Authentication -> Email Templates -> Magic Link
+  Subject: Your Wayline sign-in code: {{ .Token }}
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign in to Wayline</title>
+  </head>
+  <body
+    style="
+      margin: 0;
+      padding: 0;
+      background-color: #0b1120;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+      color: #f8fafc;
+    "
+  >
+    <table
+      role="presentation"
+      width="100%"
+      cellpadding="0"
+      cellspacing="0"
+      style="background-color: #0b1120; padding: 36px 16px;"
+    >
+      <tr>
+        <td align="center">
+          <table
+            role="presentation"
+            width="100%"
+            cellpadding="0"
+            cellspacing="0"
+            style="
+              max-width: 460px;
+              background-color: #111c30;
+              border: 1px solid rgba(248, 250, 252, 0.12);
+              border-radius: 18px;
+              overflow: hidden;
+            "
+          >
+            <!-- Top accent bar -->
+            <tr>
+              <td
+                style="
+                  height: 4px;
+                  background: linear-gradient(90deg, #10b981 0%, #f97316 60%, #fb923c 100%);
+                "
+              ></td>
+            </tr>
+
+            <!-- Header -->
+            <tr>
+              <td style="padding: 28px 28px 12px 28px;">
+                <table role="presentation" cellpadding="0" cellspacing="0">
+                  <tr>
+                    <td
+                      style="
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 9px;
+                        background-color: #1e293b;
+                        border: 1px solid rgba(248, 250, 252, 0.12);
+                        text-align: center;
+                        vertical-align: middle;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: #f97316;
+                      "
+                    >
+                      W
+                    </td>
+                    <td style="padding-left: 10px;">
+                      <div
+                        style="
+                          font-size: 16px;
+                          font-weight: 700;
+                          letter-spacing: -0.02em;
+                          color: #f8fafc;
+                        "
+                      >
+                        Wayline
+                      </div>
+                      <div style="font-size: 12px; color: #94a3b8;">
+                        Multiplayer Route Studio
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
+            <!-- Body -->
+            <tr>
+              <td style="padding: 12px 28px 24px 28px;">
+                <h1
+                  style="
+                    margin: 0 0 10px 0;
+                    font-size: 20px;
+                    font-weight: 700;
+                    letter-spacing: -0.02em;
+                    color: #f8fafc;
+                  "
+                >
+                  Sync your saved routes
+                </h1>
+                <p
+                  style="
+                    margin: 0 0 22px 0;
+                    font-size: 14px;
+                    line-height: 1.55;
+                    color: #cbd5e1;
+                  "
+                >
+                  Tap the button below to sign in to Wayline on this device and keep your saved
+                  running &amp; cycling courses synced everywhere.
+                </p>
+
+                <!-- Primary Magic Link CTA -->
+                <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
+                  <tr>
+                    <td align="center" style="padding-bottom: 22px;">
+                      <a
+                        href="{{ .ConfirmationURL }}"
+                        style="
+                          display: inline-block;
+                          width: 100%;
+                          box-sizing: border-box;
+                          padding: 13px 20px;
+                          background-color: #f97316;
+                          color: #ffffff;
+                          text-decoration: none;
+                          font-size: 14.5px;
+                          font-weight: 600;
+                          border-radius: 11px;
+                          text-align: center;
+                        "
+                      >
+                        Sign in to Wayline →
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+
+                <!-- 6-digit OTP fallback box (great for iPhone Safari / PWA) -->
+                <div
+                  style="
+                    background-color: #0b1120;
+                    border: 1px solid rgba(248, 250, 252, 0.1);
+                    border-radius: 12px;
+                    padding: 14px 16px;
+                    text-align: center;
+                  "
+                >
+                  <div
+                    style="
+                      font-size: 11.5px;
+                      text-transform: uppercase;
+                      letter-spacing: 0.08em;
+                      color: #94a3b8;
+                      margin-bottom: 6px;
+                    "
+                  >
+                    Or enter this 6-digit code
+                  </div>
+                  <div
+                    style="
+                      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                      font-size: 26px;
+                      font-weight: 700;
+                      letter-spacing: 0.22em;
+                      color: #f8fafc;
+                    "
+                  >
+                    {{ .Token }}
+                  </div>
+                </div>
+              </td>
+            </tr>
+
+            <!-- Footer -->
+            <tr>
+              <td
+                style="
+                  padding: 16px 28px 22px 28px;
+                  border-top: 1px solid rgba(248, 250, 252, 0.08);
+                  font-size: 12px;
+                  line-height: 1.5;
+                  color: #64748b;
+                "
+              >
+                This link and code expire shortly. If you didn&apos;t request this email, you can
+                safely ignore it.
+                <br />
+                <a
+                  href="https://wayline.run"
+                  style="color: #94a3b8; text-decoration: none; font-weight: 500;"
+                >
+                  wayline.run
+                </a>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

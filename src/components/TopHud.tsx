@@ -23,6 +23,9 @@ interface TopHudProps {
   onCopyShareLink: () => void;
   onOpenExport: () => void;
   onOpenSetup: () => void;
+  onOpenRoutes: () => void;
+  savedCount: number;
+  isCloudSynced: boolean;
   hasWaypoints: boolean;
   isRouting: boolean;
 }
@@ -42,6 +45,9 @@ export function TopHud({
   onCopyShareLink,
   onOpenExport,
   onOpenSetup,
+  onOpenRoutes,
+  savedCount,
+  isCloudSynced,
   hasWaypoints,
   isRouting,
 }: TopHudProps) {
@@ -91,11 +97,23 @@ export function TopHud({
 
   return (
     <header className="top-hud">
-      {/* Left: Brand, Sport & Course Name */}
+      {/* Left: My Routes button, Course Name & Sport */}
       <div className="hud-pill hud-left">
-        <div className="brand-mark hide-xs" title="Wayline — Multiplayer Route Studio">
-          <Route size={16} strokeWidth={2.4} />
-        </div>
+        <button
+          id="open-routes-btn"
+          type="button"
+          className="brand-mark brand-mark-btn"
+          onClick={onOpenRoutes}
+          title={
+            savedCount > 0
+              ? `My Routes (${savedCount})${isCloudSynced ? ' · Cloud synced' : ''}`
+              : 'My Routes & Sync'
+          }
+          aria-label="Open My Routes"
+        >
+          <Route size={15.5} strokeWidth={2.4} />
+          {isCloudSynced && <span className="brand-sync-pip" aria-hidden="true" />}
+        </button>
 
         <input
           id="course-title-input"
