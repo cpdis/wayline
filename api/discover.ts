@@ -24,9 +24,9 @@ interface CandidateFeature {
 
 const OVERPASS_PRIMARY_MIRRORS = [
   'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
 ];
-const OVERPASS_FALLBACK_MIRROR = 'https://overpass-api.de/api/interpreter';
 
 function buildOverpassQuery(kind: DiscoverKind, bbox: [number, number, number, number]): string {
   const [s, w, n, e] = bbox.map((v) => v.toFixed(5));
@@ -99,17 +99,23 @@ async function queryMirror(
     const upstream = await fetch(endpoint, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
         'User-Agent': 'WaylineRouteStudio/1.0 (+https://wayline.run)',
       },
-      body: `data=${encodeURIComponent(query)}`,
+      body: new URLSearchParams({ data: query }).toString(),
       signal: controller.signal,
     });
     if (!upstream.ok) {
-      throw new Error(`${endpoint} HTTP ${upstream.status}`);
+      throw new Error(`HTTP ${upstream.status}`);
     }
 
-    const json = (await upstream.json()) as { elements?: OverpassElement[] };
+    const text = await upstream.text();
+    if (!text.trimStart().startsWith('{')) {
+      throw new Error(`Non-JSON response: ${text.slice(0, 140)}`);
+    }
+
+    const json = JSON.parse(text) as { elements?: OverpassElement[] };
     const elements = json.elements ?? [];
     const candidates: CandidateFeature[] = [];
 
@@ -172,9 +178,9 @@ export async function POST(request: Request): Promise<Response> {
   const query = buildOverpassQuery(kind, [south, west, north, east]);
 
   try {
-    // Race two fast independent Overpass mirrors that don't throttle cloud egress IPs
+    // Race three independent Overpass mirrors so a single busy/502 node never stalls discovery
     const candidates = await Promise.any(
-      OVERPASS_PRIMARY_MIRRORS.map((mirror) => queryMirror(mirror, query, kind, 7500))
+      OVERPASS_PRIMARY_MIRRORS.map((mirror) => queryMirror(mirror, query, kind, 8000))
     );
     return Response.json(
       { candidates },
@@ -186,20 +192,6 @@ export async function POST(request: Request): Promise<Response> {
       }
     );
   } catch {
-    // Try overpass-api.de fallback before returning empty fallback (browser will retry directly)
-    try {
-      const candidates = await queryMirror(OVERPASS_FALLBACK_MIRROR, query, kind, 6000);
-      return Response.json(
-        { candidates },
-        {
-          status: 200,
-          headers: {
-            'Cache-Control': 'public, max-age=300',
-          },
-        }
-      );
-    } catch {
-      return Response.json({ candidates: [], fallback: true }, { status: 200 });
-    }
+    return Response.json({ candidates: [], fallback: true }, { status: 200 });
   }
 }
