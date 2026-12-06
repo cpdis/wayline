@@ -444,7 +444,11 @@ export function LiveblocksRoomShell({
   );
 
   return (
-    <LiveblocksProvider publicApiKey={publicKey} throttle={32}>
+    <LiveblocksProvider
+      publicApiKey={publicKey}
+      throttle={32}
+      badgeLocation="bottom-left"
+    >
       <RoomProvider
         id={`wayline:${roomId}`}
         initialPresence={initialPresence}
