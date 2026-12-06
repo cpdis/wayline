@@ -70,17 +70,6 @@ export function resolveMapStyle(
   }
 
   if (basemap === 'topo') {
-    if (mapboxToken) {
-      return rasterStyle(
-        'mapbox-outdoors',
-        [
-          `https://api.mapbox.com/styles/v1/mapbox/outdoors-v12/tiles/512/{z}/{x}/{y}@2x?access_token=${encodeURIComponent(mapboxToken)}`,
-        ],
-        '© Mapbox © OpenStreetMap',
-        512,
-        20
-      );
-    }
     if (stadiaApiKey) {
       return `https://tiles.stadiamaps.com/styles/stamen_terrain.json?api_key=${encodeURIComponent(stadiaApiKey)}`;
     }
@@ -97,7 +86,7 @@ export function resolveMapStyle(
     );
   }
 
-  // Default: 'outdoors' (crisp trails, parks, roads, elevation labels)
+  // Default: 'outdoors' (crisp trails, parks, roads, elevation contours)
   if (stadiaApiKey) {
     return `https://tiles.stadiamaps.com/styles/outdoors.json?api_key=${encodeURIComponent(stadiaApiKey)}`;
   }
@@ -126,7 +115,6 @@ export function getActiveMapProviderLabel(
     return 'Esri Imagery';
   }
   if (basemap === 'topo') {
-    if (keys.mapboxToken) return 'Mapbox Outdoors';
     if (keys.stadiaApiKey) return 'Stadia Terrain';
     return 'OpenTopoMap';
   }

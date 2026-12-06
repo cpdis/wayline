@@ -93,7 +93,7 @@ export function TopHud({
     <header className="top-hud">
       {/* Left: Brand, Sport & Course Name */}
       <div className="hud-pill hud-left">
-        <div className="brand-mark" title="Wayline — Multiplayer Route Studio">
+        <div className="brand-mark hide-xs" title="Wayline — Multiplayer Route Studio">
           <Route size={16} strokeWidth={2.4} />
         </div>
 
@@ -113,7 +113,7 @@ export function TopHud({
           placeholder="Course name"
         />
 
-        <div className="hud-divider" />
+        <div className="hud-divider hide-xs" />
 
         <div className="segmented" role="group" aria-label="Sport">
           <button
@@ -283,7 +283,7 @@ export function TopHud({
           title="Export GPX for Garmin / Strava"
         >
           <Download size={14.5} />
-          <span>GPX</span>
+          <span className="hide-xs">GPX</span>
         </button>
       </div>
     </header>

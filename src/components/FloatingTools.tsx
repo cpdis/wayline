@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Compass,
@@ -5,6 +6,7 @@ import {
   LocateFixed,
   Maximize2,
   Minus,
+  MoreHorizontal,
   Plus,
   Redo2,
   Repeat,
@@ -53,6 +55,20 @@ export function FloatingTools({
     clearRoute,
   } = useRoomSync();
 
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(false);
+
+  // Close mobile popovers when tapping elsewhere on the page
+  useEffect(() => {
+    if (!moreOpen && !layersOpen) return;
+    const onPointerDown = () => {
+      setMoreOpen(false);
+      setLayersOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [moreOpen, layersOpen]);
+
   const hasRoute = waypoints.length >= 2;
   const hasAny = waypoints.length >= 1;
 
@@ -84,10 +100,11 @@ export function FloatingTools({
 
           <div className="hud-h-divider" />
 
+          {/* Desktop: show all secondary route actions inline */}
           <button
             id="action-reverse-btn"
             type="button"
-            className="hud-btn icon-only"
+            className="hud-btn icon-only hide-mobile-stack"
             disabled={!hasRoute}
             onClick={reverseRoute}
             title="Reverse route direction"
@@ -97,7 +114,7 @@ export function FloatingTools({
           <button
             id="action-outback-btn"
             type="button"
-            className="hud-btn icon-only"
+            className="hud-btn icon-only hide-mobile-stack"
             disabled={!hasRoute}
             onClick={makeOutAndBack}
             title="Make Out & Back"
@@ -107,13 +124,14 @@ export function FloatingTools({
           <button
             id="action-loop-btn"
             type="button"
-            className="hud-btn icon-only"
+            className="hud-btn icon-only hide-mobile-stack"
             disabled={!hasRoute}
             onClick={closeLoop}
             title="Close loop back to start"
           >
             <RotateCcw size={15.5} />
           </button>
+
           <button
             id="action-fit-btn"
             type="button"
@@ -125,19 +143,92 @@ export function FloatingTools({
             <Maximize2 size={15} />
           </button>
 
-          <div className="hud-h-divider" />
+          <div className="hud-h-divider hide-mobile-stack" />
 
           <button
             id="action-clear-btn"
             type="button"
-            className="hud-btn icon-only danger"
+            className="hud-btn icon-only danger hide-mobile-stack"
             disabled={!hasAny}
             onClick={clearRoute}
             title="Clear all waypoints"
           >
             <Trash2 size={15} />
           </button>
+
+          {/* Mobile: compact More menu containing Reverse / Out & Back / Loop / Clear */}
+          <button
+            id="action-more-mobile-btn"
+            type="button"
+            className={`hud-btn icon-only show-mobile-stack ${moreOpen ? 'active' : ''}`}
+            disabled={!hasAny}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              setLayersOpen(false);
+              setMoreOpen((v) => !v);
+            }}
+            title="More route actions"
+          >
+            <MoreHorizontal size={16} />
+          </button>
         </div>
+
+        {moreOpen && (
+          <div
+            className="mobile-tool-popover mobile-tool-popover-left"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="hud-btn"
+              disabled={!hasRoute}
+              onClick={() => {
+                reverseRoute();
+                setMoreOpen(false);
+              }}
+            >
+              <ArrowLeftRight size={14.5} />
+              <span>Reverse</span>
+            </button>
+            <button
+              type="button"
+              className="hud-btn"
+              disabled={!hasRoute}
+              onClick={() => {
+                makeOutAndBack();
+                setMoreOpen(false);
+              }}
+            >
+              <Repeat size={14.5} />
+              <span>Out &amp; Back</span>
+            </button>
+            <button
+              type="button"
+              className="hud-btn"
+              disabled={!hasRoute}
+              onClick={() => {
+                closeLoop();
+                setMoreOpen(false);
+              }}
+            >
+              <RotateCcw size={14.5} />
+              <span>Close Loop</span>
+            </button>
+            <div className="hud-h-divider" style={{ width: '100%', margin: '2px 0' }} />
+            <button
+              type="button"
+              className="hud-btn danger"
+              disabled={!hasAny}
+              onClick={() => {
+                clearRoute();
+                setMoreOpen(false);
+              }}
+            >
+              <Trash2 size={14.5} />
+              <span>Clear Route</span>
+            </button>
+          </div>
+        )}
       </aside>
 
       {/* Bottom-right map style & zoom controls */}
@@ -183,10 +274,47 @@ export function FloatingTools({
           >
             <Compass size={15.5} />
           </button>
+          {/* Mobile: compact Layers button inside the zoom stack */}
+          <button
+            id="basemap-mobile-btn"
+            type="button"
+            className={`hud-btn icon-only show-mobile-stack ${layersOpen ? 'active' : ''}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              setMoreOpen(false);
+              setLayersOpen((v) => !v);
+            }}
+            title={`Basemap: ${getActiveMapProviderLabel(basemap, apiKeys)}`}
+          >
+            <Layers size={15} />
+          </button>
         </div>
 
+        {/* Mobile basemap popover */}
+        {layersOpen && (
+          <div
+            className="mobile-tool-popover mobile-tool-popover-right"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {(['outdoors', 'topo', 'satellite'] as BasemapId[]).map((id) => (
+              <button
+                key={id}
+                type="button"
+                className={`hud-btn ${basemap === id ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeBasemap(id);
+                  setLayersOpen(false);
+                }}
+              >
+                <span>{id === 'outdoors' ? 'Outdoors' : id === 'topo' ? 'Topo' : 'Satellite'}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Desktop: inline basemap pill */}
         <div
-          className="hud-pill"
+          className="hud-pill hide-mobile-stack"
           title={`Basemap source: ${getActiveMapProviderLabel(basemap, apiKeys)}`}
         >
           <Layers size={13.5} style={{ marginLeft: 6, color: 'var(--ink-500)' }} />

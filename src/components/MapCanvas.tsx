@@ -626,7 +626,11 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       attributionControl: false,
     });
 
-    map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
+    const isMobileViewport = window.innerWidth <= 600;
+    map.addControl(
+      new maplibregl.AttributionControl({ compact: true }),
+      isMobileViewport ? 'bottom-right' : 'bottom-left'
+    );
 
     mapRef.current = map;
 
@@ -638,6 +642,13 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       ensureRouteLayers(map, activeColorRef.current);
       syncRouteToMap();
       syncUserLocationToMap();
+
+      // Keep compact attribution collapsed to the clean (i) button on phones
+      if (window.innerWidth <= 600) {
+        const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
+        attribEl?.classList.remove('maplibregl-compact-show');
+        attribEl?.removeAttribute('open');
+      }
 
       if (!initialViewportResolved) {
         initialViewportResolved = true;

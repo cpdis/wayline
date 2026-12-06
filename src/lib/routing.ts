@@ -233,6 +233,57 @@ function buildValhallaRunPayload(
   };
 }
 
+let serverProxyUnavailable = false;
+
+async function postValhallaJson(
+  proxyPath: '/api/route' | '/api/elevation',
+  directStadiaUrl: string,
+  directPublicUrl: string,
+  body: unknown,
+  keys: ApiKeysConfig,
+  useDirectStadia: boolean,
+  signal?: AbortSignal
+): Promise<{ res: Response; provider: 'stadia-valhalla' | 'public-valhalla' }> {
+  const payload = JSON.stringify(body);
+
+  // Prefer server-side Vercel Function proxy so STADIA_API_KEY never touches the browser
+  if (!serverProxyUnavailable) {
+    try {
+      const proxyRes = await fetch(proxyPath, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        signal,
+      });
+      if (proxyRes.status === 404 || proxyRes.status === 405) {
+        // Local vite dev without Vercel Functions
+        serverProxyUnavailable = true;
+      } else {
+        const headerProv = proxyRes.headers.get('X-Wayline-Provider');
+        const provider =
+          headerProv === 'public-valhalla' ? 'public-valhalla' : 'stadia-valhalla';
+        return { res: proxyRes, provider };
+      }
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      // Network/dev fallback
+    }
+  }
+
+  const useStadia = useDirectStadia && Boolean(keys.stadiaApiKey);
+  const endpoint = useStadia
+    ? `${directStadiaUrl}?api_key=${encodeURIComponent(keys.stadiaApiKey)}`
+    : directPublicUrl;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload,
+    signal,
+  });
+  return { res, provider: useStadia ? 'stadia-valhalla' : 'public-valhalla' };
+}
+
 async function fetchElevations(
   coords: [number, number][],
   keys: ApiKeysConfig,
@@ -255,21 +306,21 @@ async function fetchElevations(
   }
 
   const encoded = encodePolyline6(samplePts);
-  const endpoint = keys.stadiaApiKey
-    ? `https://api.stadiamaps.com/elevation/v1?api_key=${encodeURIComponent(keys.stadiaApiKey)}`
-    : 'https://valhalla1.openstreetmap.de/height';
 
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const { res } = await postValhallaJson(
+      '/api/elevation',
+      'https://api.stadiamaps.com/elevation/v1',
+      'https://valhalla1.openstreetmap.de/height',
+      {
         encoded_polyline: encoded,
         shape_format: 'polyline6',
         range: false,
-      }),
-      signal,
-    });
+      },
+      keys,
+      Boolean(keys.stadiaApiKey),
+      signal
+    );
 
     if (!res.ok) throw new Error(`Elevation HTTP ${res.status}`);
     const data = (await res.json()) as { height?: (number | null)[] };
@@ -322,19 +373,16 @@ async function routeRunWithValhalla(
   initialHeading?: number,
   signal?: AbortSignal,
   allowLowReachability = false
-): Promise<RawRoutedLeg[]> {
-  const endpoint = useStadia
-    ? `https://api.stadiamaps.com/route/v1?api_key=${encodeURIComponent(keys.stadiaApiKey)}`
-    : 'https://valhalla1.openstreetmap.de/route';
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(
-      buildValhallaRunPayload(runWaypoints, mode, sport, initialHeading, allowLowReachability)
-    ),
-    signal,
-  });
+): Promise<{ legs: RawRoutedLeg[]; provider: 'stadia-valhalla' | 'public-valhalla' }> {
+  const { res, provider } = await postValhallaJson(
+    '/api/route',
+    'https://api.stadiamaps.com/route/v1',
+    'https://valhalla1.openstreetmap.de/route',
+    buildValhallaRunPayload(runWaypoints, mode, sport, initialHeading, allowLowReachability),
+    keys,
+    useStadia,
+    signal
+  );
 
   if (!res.ok) {
     throw new Error(`Valhalla HTTP ${res.status}`);
@@ -360,7 +408,7 @@ async function routeRunWithValhalla(
     throw new Error(`Valhalla returned ${legs?.length ?? 0} legs, expected ${expectedLegs}`);
   }
 
-  return legs.map((leg) => {
+  const parsedLegs = legs.map((leg) => {
     if (!leg.shape) throw new Error('Valhalla returned empty leg');
     const coords = decodePolyline(leg.shape, 6);
     const maneuvers: RouteManeuver[] = (leg.maneuvers ?? [])
@@ -381,6 +429,8 @@ async function routeRunWithValhalla(
       maneuvers,
     };
   });
+
+  return { legs: parsedLegs, provider };
 }
 
 async function routeRunWithMapbox(
@@ -572,7 +622,6 @@ async function routeSingleLeg(
     };
 
     const tryValhallaLeg = async (useStadia: boolean): Promise<boolean> => {
-      const prov: RouteSegment['provider'] = useStadia ? 'stadia-valhalla' : 'public-valhalla';
       const first = await routeRunWithValhalla(
         [from, to],
         mode,
@@ -583,7 +632,7 @@ async function routeSingleLeg(
         signal,
         false
       ).catch(() => null);
-      if (acceptLegIfSnapped(first?.[0], prov)) return true;
+      if (first && acceptLegIfSnapped(first.legs[0], first.provider)) return true;
 
       // Retry with minimum_reachability=0 so small park/singletrack trail islands can still snap
       const island = await routeRunWithValhalla(
@@ -596,24 +645,25 @@ async function routeSingleLeg(
         signal,
         true
       ).catch(() => null);
-      return acceptLegIfSnapped(island?.[0], prov);
+      return Boolean(island && acceptLegIfSnapped(island.legs[0], island.provider));
     };
 
     if (mode === 'manual') {
       rawCoords = interpolateLine([from.lng, from.lat], [to.lng, to.lat]);
       distanceMeters = Math.round(haversineMeters(from.lng, from.lat, to.lng, to.lat));
       provider = 'manual';
-    } else if (keys.stadiaApiKey) {
-      const ok = (await tryValhallaLeg(true)) || (await tryValhallaLeg(false));
-      if (!ok) effectiveMode = 'manual';
-    } else if (keys.mapboxToken) {
-      const mb = await routeRunWithMapbox([from, to], sport, keys.mapboxToken, signal).catch(
-        () => null
-      );
-      const ok = acceptLegIfSnapped(mb?.[0], 'mapbox') || (await tryValhallaLeg(false));
-      if (!ok) effectiveMode = 'manual';
     } else {
-      const ok = await tryValhallaLeg(false);
+      // Always prefer Valhalla (/api/route -> Stadia/FOSSGIS) for trail-aware costing
+      let ok = await tryValhallaLeg(true);
+      if (!ok && serverProxyUnavailable && keys.stadiaApiKey) {
+        ok = await tryValhallaLeg(false);
+      }
+      if (!ok && keys.mapboxToken) {
+        const mb = await routeRunWithMapbox([from, to], sport, keys.mapboxToken, signal).catch(
+          () => null
+        );
+        ok = acceptLegIfSnapped(mb?.[0], 'mapbox');
+      }
       if (!ok) effectiveMode = 'manual';
     }
 
@@ -689,11 +739,11 @@ async function routeContiguousRun(
     return out;
   }
 
-  // Try multi-waypoint routing with break_through (Valhalla) or continue_straight (Mapbox)
-  // to maintain smooth travel direction across intermediate waypoints without U-turns.
+  // Try multi-waypoint routing with break_through (Valhalla) to maintain smooth travel
+  // direction across intermediate waypoints without U-turns.
   const tryValhalla = async (useStadia: boolean): Promise<RouteSegment[] | null> => {
     try {
-      const rawLegs = await routeRunWithValhalla(
+      const { legs: rawLegs, provider } = await routeRunWithValhalla(
         runWaypoints,
         mode,
         sport,
@@ -716,7 +766,7 @@ async function routeContiguousRun(
         legKeys,
         mode,
         sport,
-        useStadia ? 'stadia-valhalla' : 'public-valhalla',
+        provider,
         keys,
         signal
       );
@@ -725,29 +775,32 @@ async function routeContiguousRun(
     }
   };
 
-  if (keys.stadiaApiKey) {
-    const res = (await tryValhalla(true)) ?? (await tryValhalla(false));
-    if (res) return res;
-  } else if (keys.mapboxToken) {
+  const primary =
+    (await tryValhalla(true)) ??
+    (serverProxyUnavailable && keys.stadiaApiKey ? await tryValhalla(false) : null);
+  if (primary) return primary;
+
+  if (keys.mapboxToken) {
     try {
       const rawLegs = await routeRunWithMapbox(runWaypoints, sport, keys.mapboxToken, signal);
-      return await attachBatchedElevations(
-        rawLegs,
-        runWaypoints,
-        legKeys,
-        mode,
-        sport,
-        'mapbox',
-        keys,
-        signal
+      const anyOverSnapped = rawLegs.some((leg, idx) =>
+        isLegOverSnapped(runWaypoints[idx], runWaypoints[idx + 1], leg)
       );
+      if (!anyOverSnapped) {
+        return await attachBatchedElevations(
+          rawLegs,
+          runWaypoints,
+          legKeys,
+          mode,
+          sport,
+          'mapbox',
+          keys,
+          signal
+        );
+      }
     } catch {
-      const fallback = await tryValhalla(false);
-      if (fallback) return fallback;
+      // Fall through to per-leg routing
     }
-  } else {
-    const res = await tryValhalla(false);
-    if (res) return res;
   }
 
   // Graceful per-leg fallback if one off-road waypoint prevents multi-leg snapping

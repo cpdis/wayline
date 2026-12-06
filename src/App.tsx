@@ -106,7 +106,9 @@ function RouteStudioWorkspace({
   const [activeTool, setActiveTool] = useState<ActiveTool>('draw');
   const [basemap, setBasemap] = useState<BasemapId>('outdoors');
   const [unit, setUnit] = useState<DistanceUnit>(() => loadDistanceUnit());
-  const [drawerExpanded, setDrawerExpanded] = useState(true);
+  const [drawerExpanded, setDrawerExpanded] = useState(
+    () => (typeof window !== 'undefined' ? window.innerWidth > 600 : true)
+  );
   const [followingId, setFollowingId] = useState<string | number | null>(null);
   const [hoverSample, setHoverSample] = useState<ElevationSample | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
