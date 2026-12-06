@@ -1,8 +1,15 @@
-import { useState } from 'react';
-import { Download, ExternalLink, Watch, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Download, ExternalLink, Share2, Watch, X } from 'lucide-react';
 import type { DistanceUnit, MapComment, RouteMeta, RouteSegment } from '../types/route';
 import { formatDistance, formatElevation } from '../lib/geo';
-import { GARMIN_CONNECT_IMPORT_URL, gpxExportProvider, slugifyFilename } from '../lib/gpx';
+import {
+  canNativeShareRouteFile,
+  downloadRouteFile,
+  GARMIN_CONNECT_IMPORT_URL,
+  shareRouteFile,
+  slugifyFilename,
+  type ExportFormat,
+} from '../lib/gpx';
 
 interface ExportModalProps {
   open: boolean;
@@ -11,7 +18,7 @@ interface ExportModalProps {
   segments: RouteSegment[];
   comments: MapComment[];
   unit: DistanceUnit;
-  onExported: (filename: string) => void;
+  onExported: (message: string) => void;
 }
 
 export function ExportModal({
@@ -23,8 +30,12 @@ export function ExportModal({
   unit,
   onExported,
 }: ExportModalProps) {
+  const [format, setFormat] = useState<ExportFormat>('gpx');
   const [includeTurnCues, setIncludeTurnCues] = useState(true);
   const [includeCommentPins, setIncludeCommentPins] = useState(true);
+  const [isSharing, setIsSharing] = useState(false);
+
+  const canShare = useMemo(() => canNativeShareRouteFile(format), [format]);
 
   if (!open) return null;
 
@@ -33,18 +44,37 @@ export function ExportModal({
   const totalPts = segments.reduce((acc, s) => acc + s.coords.length, 0);
   const cueCount = segments.reduce((acc, s) => acc + s.maneuvers.length, 0);
   const openComments = comments.filter((c) => !c.resolved).length;
-  const filename = `${slugifyFilename(meta.title)}.gpx`;
+  const filename = `${slugifyFilename(meta.title)}.${format}`;
 
-  const handleDownload = async () => {
-    await gpxExportProvider.exportRoute({
-      meta,
-      segments,
-      comments,
-      includeTurnCues,
-      includeCommentPins,
-    });
-    onExported(filename);
+  const payload = {
+    meta,
+    segments,
+    comments,
+    includeTurnCues,
+    includeCommentPins,
+  };
+
+  const handleDownload = () => {
+    const savedName = downloadRouteFile(payload, format);
+    onExported(`Downloaded ${savedName}`);
     onClose();
+  };
+
+  const handleShareToGarmin = async () => {
+    setIsSharing(true);
+    try {
+      const res = await shareRouteFile(payload, format);
+      if (res.status === 'shared') {
+        onExported(`Shared ${res.filename}`);
+        onClose();
+      } else if (res.status === 'unsupported') {
+        const savedName = downloadRouteFile(payload, format);
+        onExported(`Downloaded ${savedName}`);
+        onClose();
+      }
+    } finally {
+      setIsSharing(false);
+    }
   };
 
   return (
@@ -69,19 +99,63 @@ export function ExportModal({
         </div>
 
         <div className="modal-body">
-          <div className="info-box" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div
+            className="info-box"
+            style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
+          >
             <div>
               <div style={{ fontWeight: 600, color: 'var(--ink-950)', marginBottom: 2 }}>
                 {meta.title}
               </div>
               <div className="mono" style={{ fontSize: 12 }}>
                 {formatDistance(totalDist, unit)} · ↗ {formatElevation(totalAscent, unit)} ·{' '}
-                {totalPts.toLocaleString()} trackpoints
+                {totalPts.toLocaleString()} pts
               </div>
             </div>
             <span className="status-pill ok" style={{ alignSelf: 'center' }}>
-              GPX 1.1 + Elevation
+              {format === 'tcx' ? 'TCX + CoursePoints' : 'GPX 1.1 + Elevation'}
             </span>
+          </div>
+
+          {/* Format selector: GPX vs Garmin TCX */}
+          <div className="field-group">
+            <div className="field-label">
+              <span>File Format</span>
+              <span className="field-hint">
+                {format === 'tcx'
+                  ? 'Native Garmin CoursePoint watch alerts'
+                  : 'Universal (Garmin, Wahoo, COROS, Suunto)'}
+              </span>
+            </div>
+            <div
+              className="segmented"
+              role="radiogroup"
+              aria-label="Export format"
+              style={{ width: '100%' }}
+            >
+              <button
+                id="format-gpx-btn"
+                type="button"
+                role="radio"
+                aria-checked={format === 'gpx'}
+                className={`seg-item ${format === 'gpx' ? 'active' : ''}`}
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={() => setFormat('gpx')}
+              >
+                GPX 1.1
+              </button>
+              <button
+                id="format-tcx-btn"
+                type="button"
+                role="radio"
+                aria-checked={format === 'tcx'}
+                className={`seg-item ${format === 'tcx' ? 'active' : ''}`}
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={() => setFormat('tcx')}
+              >
+                TCX (Garmin Alerts)
+              </button>
+            </div>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -89,7 +163,8 @@ export function ExportModal({
               <div>
                 <div style={{ fontWeight: 500 }}>Embed turn-by-turn cues</div>
                 <div className="field-hint">
-                  Includes {cueCount} navigation prompts as GPX waypoints
+                  Includes {cueCount} navigation prompts as{' '}
+                  {format === 'tcx' ? 'TCX CoursePoints' : 'GPX waypoints'}
                 </div>
               </div>
               <input
@@ -104,8 +179,10 @@ export function ExportModal({
               <div>
                 <div style={{ fontWeight: 500 }}>Include unresolved map comments</div>
                 <div className="field-hint">
-                  Exports {openComments} active comment {openComments === 1 ? 'pin' : 'pins'} as
-                  course notes (e.g., water stops)
+                  Exports {openComments} active comment {openComments === 1 ? 'pin' : 'pins'} as{' '}
+                  {format === 'tcx'
+                    ? 'typed watch alerts (Water, Food, Caution)'
+                    : 'course notes (e.g., water stops)'}
                 </div>
               </div>
               <input
@@ -129,40 +206,79 @@ export function ExportModal({
               }}
             >
               <Watch size={14.5} />
-              <span>Garmin Connect Direct Sync</span>
+              <span>Send to Garmin Watch</span>
             </div>
-            Garmin&apos;s Personal API is read-only; pushing courses directly requires approval for
-            Garmin&apos;s Courses API (Starter tier). Download <code>{filename}</code> below and
-            drop it straight into Garmin Connect Import—your watch syncs automatically.
+            {canShare ? (
+              <>
+                Tap <strong>Send to Garmin</strong> below, pick <strong>Garmin Connect</strong> in
+                the share sheet, then tap <strong>Save → Send to Device</strong>.
+              </>
+            ) : (
+              <>
+                Download <code>{filename}</code> and drop it into{' '}
+                <strong>Garmin Connect Import</strong> — your watch syncs automatically on next
+                Bluetooth/Wi-Fi sync.
+              </>
+            )}
           </div>
         </div>
 
-        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-          <a
-            href={GARMIN_CONNECT_IMPORT_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="hud-btn"
-            style={{ textDecoration: 'none' }}
-          >
-            <ExternalLink size={14} />
-            <span>Garmin Connect Import</span>
-          </a>
+        <div
+          className="modal-footer"
+          style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+        >
+          {canShare ? (
+            <button
+              id="confirm-download-gpx-btn"
+              type="button"
+              className="hud-btn"
+              onClick={handleDownload}
+              disabled={segments.length === 0}
+            >
+              <Download size={14.5} />
+              <span>Save {format.toUpperCase()}</span>
+            </button>
+          ) : (
+            <a
+              href={GARMIN_CONNECT_IMPORT_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="hud-btn"
+              style={{ textDecoration: 'none' }}
+            >
+              <ExternalLink size={14} />
+              <span>Garmin Connect</span>
+            </a>
+          )}
 
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="hud-btn" onClick={onClose}>
               Cancel
             </button>
-            <button
-              id="confirm-download-gpx-btn"
-              type="button"
-              className="hud-btn primary"
-              onClick={handleDownload}
-              disabled={segments.length === 0}
-            >
-              <Download size={14.5} />
-              <span>Download GPX</span>
-            </button>
+
+            {canShare ? (
+              <button
+                id="share-to-garmin-btn"
+                type="button"
+                className="hud-btn primary"
+                onClick={handleShareToGarmin}
+                disabled={segments.length === 0 || isSharing}
+              >
+                <Share2 size={14.5} />
+                <span>Send to Garmin</span>
+              </button>
+            ) : (
+              <button
+                id="confirm-download-gpx-btn"
+                type="button"
+                className="hud-btn primary"
+                onClick={handleDownload}
+                disabled={segments.length === 0}
+              >
+                <Download size={14.5} />
+                <span>Download {format.toUpperCase()}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

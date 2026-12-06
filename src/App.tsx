@@ -18,7 +18,8 @@ import {
   saveUserProfile,
 } from './lib/config';
 import { getImmediateSegments, routeWaypoints } from './lib/routing';
-import { useTheme } from './lib/theme';
+import { getBasemapChromeColor } from './lib/mapStyles';
+import { setBrowserChromeColor, useTheme } from './lib/theme';
 import { MAIN_ROUTE_COLOR, MAIN_VARIANT_ID, useRoomSync } from './sync/RoomContext';
 import { LiveblocksRoomShell } from './sync/LiveblocksAdapter';
 import { LocalRoomShell } from './sync/LocalAdapter';
@@ -33,6 +34,7 @@ import {
 } from './components/MapCanvas';
 import { SetupModal } from './components/SetupModal';
 import { ExportModal } from './components/ExportModal';
+import { PrivacyPage } from './components/PrivacyPage';
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -127,6 +129,35 @@ function RouteStudioWorkspace({
   const showToast = useCallback((message: string) => {
     setToast(message);
   }, []);
+
+  // Enable edge-to-edge full-bleed map mode on mobile Safari (status bar + bottom Liquid Glass bar)
+  useEffect(() => {
+    const html = document.documentElement;
+    html.classList.add('map-mode');
+
+    const syncSafariRunway = () => {
+      window.dispatchEvent(new Event('resize'));
+      if (!window.matchMedia('(max-width: 600px)').matches) return;
+      const offset =
+        Number.parseFloat(getComputedStyle(html).getPropertyValue('--safari-scroll-offset')) || 0;
+      if (offset > 0 && window.scrollY < offset) {
+        window.scrollTo({ top: offset, left: 0, behavior: 'instant' });
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(syncSafariRunway);
+    window.addEventListener('orientationchange', syncSafariRunway);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('orientationchange', syncSafariRunway);
+      html.classList.remove('map-mode');
+    };
+  }, []);
+
+  // Let the mobile status bar and browser chrome inherit the active basemap's color
+  useEffect(() => {
+    setBrowserChromeColor(getBasemapChromeColor(basemap, theme.isDark));
+  }, [basemap, theme.isDark]);
 
   useEffect(() => {
     if (!toast) return;
@@ -498,7 +529,7 @@ function RouteStudioWorkspace({
         segments={activeSegments}
         comments={comments}
         unit={unit}
-        onExported={(filename) => showToast(`Exported ${filename}`)}
+        onExported={(message) => showToast(message)}
       />
 
       {toast && (
@@ -511,7 +542,10 @@ function RouteStudioWorkspace({
 }
 
 export default function App() {
-  const [roomId] = useState<string>(() => resolveRoomIdFromUrl());
+  const isPrivacyRoute =
+    typeof window !== 'undefined' &&
+    window.location.pathname.replace(/\/+$/, '') === '/privacy';
+  const [roomId] = useState<string>(() => (isPrivacyRoute ? '' : resolveRoomIdFromUrl()));
   const [profile, setProfile] = useState<UserProfile>(() => loadUserProfile());
   const [apiKeys, setApiKeys] = useState<ApiKeysConfig>(() => loadApiKeys());
   const theme = useTheme();
@@ -520,6 +554,10 @@ export default function App() {
     saveUserProfile(next);
     setProfile(next);
   }, []);
+
+  if (isPrivacyRoute) {
+    return <PrivacyPage />;
+  }
 
   const hasValidLiveblocksKey =
     apiKeys.liveblocksPublicKey.startsWith('pk_dev_') ||

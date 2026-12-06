@@ -4,8 +4,8 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 export type EffectiveTheme = 'light' | 'dark';
 
 const STORAGE_KEY = 'color-scheme';
-const DARK_THEME_COLOR = '#0b1120';
-const LIGHT_THEME_COLOR = '#ffffff';
+const DARK_THEME_COLOR = '#26383c';
+const LIGHT_THEME_COLOR = '#e4ebe1';
 
 function getSystemTheme(): EffectiveTheme {
   if (typeof window === 'undefined' || !window.matchMedia) return 'light';
@@ -22,6 +22,18 @@ export function loadThemePreference(): ThemePreference {
   return 'system';
 }
 
+export function setBrowserChromeColor(color: string): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.style.setProperty('--map-chrome-bg', color);
+  let tcMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!tcMeta) {
+    tcMeta = document.createElement('meta');
+    tcMeta.name = 'theme-color';
+    document.head.appendChild(tcMeta);
+  }
+  tcMeta.content = color;
+}
+
 function applyThemeToDocument(pref: ThemePreference, systemTheme: EffectiveTheme): void {
   if (typeof document === 'undefined') return;
 
@@ -35,13 +47,7 @@ function applyThemeToDocument(pref: ThemePreference, systemTheme: EffectiveTheme
   csMeta.content = metaContent;
 
   const effective: EffectiveTheme = pref === 'system' ? systemTheme : pref;
-  let tcMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (!tcMeta) {
-    tcMeta = document.createElement('meta');
-    tcMeta.name = 'theme-color';
-    document.head.appendChild(tcMeta);
-  }
-  tcMeta.content = effective === 'dark' ? DARK_THEME_COLOR : LIGHT_THEME_COLOR;
+  setBrowserChromeColor(effective === 'dark' ? DARK_THEME_COLOR : LIGHT_THEME_COLOR);
 }
 
 export function useTheme() {

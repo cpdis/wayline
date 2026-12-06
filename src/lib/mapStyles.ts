@@ -158,3 +158,13 @@ export function getActiveMapProviderLabel(
   if (keys.mapboxToken) return 'Mapbox Outdoors';
   return 'OpenFreeMap Vector';
 }
+
+/**
+ * Returns a base color matching the active basemap so mobile Safari's translucent
+ * status bar and bottom Liquid Glass toolbar blend seamlessly with the map.
+ */
+export function getBasemapChromeColor(basemap: BasemapId, isDark: boolean): string {
+  if (basemap === 'satellite') return '#141d26';
+  if (basemap === 'topo') return '#e4e8dc';
+  return isDark ? '#26383c' : '#e4ebe1';
+}

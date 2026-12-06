@@ -177,7 +177,14 @@
     --warning-soft: light-dark(rgba(217, 119, 6, 0.12), rgba(245, 158, 11, 0.18));
     --danger: light-dark(#dc2626, #f87171);
     --danger-soft: light-dark(rgba(220, 38, 38, 0.1), rgba(248, 113, 113, 0.16));
+    --map-chrome-bg: light-dark(#e4ebe1, #26383c);
   }
+}
+
+:root {
+  --safari-top-bleed: 0px;
+  --safari-bottom-bleed: 0px;
+  --safari-scroll-offset: 0px;
 }
 
 *,
@@ -192,13 +199,20 @@ body,
   margin: 0;
   padding: 0;
   width: 100%;
-  height: 100%;
-  overflow: hidden;
+  min-height: 100%;
   font-family: var(--font-sans);
   color: var(--ink-950);
   background: var(--canvas-bg);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+html.map-mode,
+html.map-mode body,
+html.map-mode #root {
+  height: 100%;
+  overflow: hidden;
+  background: var(--map-chrome-bg, var(--canvas-bg));
 }
 
 button,
@@ -1531,6 +1545,52 @@ textarea {
 }
 
 @media (max-width: 600px) {
+  :root {
+    --safari-top-bleed: 64px;
+    --safari-bottom-bleed: 140px;
+    --safari-scroll-offset: 64px;
+  }
+
+  /* Allow iOS 26 Safari Liquid Glass to composite live map pixels behind both status bar & bottom toolbar */
+  html.map-mode {
+    height: auto;
+    min-height: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: none;
+    background-color: var(--map-chrome-bg, var(--canvas-bg));
+  }
+  html.map-mode body {
+    height: auto;
+    min-height: calc(100dvh + var(--safari-scroll-offset));
+    overflow: visible;
+    overscroll-behavior: none;
+    background-color: var(--map-chrome-bg, var(--canvas-bg));
+  }
+  html.map-mode #root {
+    height: auto;
+    overflow: visible;
+    background: transparent;
+  }
+  .app-shell {
+    margin-top: var(--safari-scroll-offset);
+    overflow: visible;
+    touch-action: none;
+  }
+  .map-root {
+    top: calc(-1 * var(--safari-top-bleed));
+    bottom: calc(-1 * var(--safari-bottom-bleed));
+    height: auto;
+    touch-action: none;
+  }
+  .variant-bar {
+    touch-action: pan-x;
+  }
+  .modal-card,
+  .comment-messages {
+    touch-action: pan-y;
+  }
+
   .hide-xs,
   .hide-mobile-stack {
     display: none !important;
@@ -1626,10 +1686,10 @@ textarea {
     display: none !important;
   }
 
-  /* Attribution tucked cleanly in bottom-right corner opposite the bottom-left Liveblocks badge */
+  /* Attribution tucked cleanly in bottom-right corner above the bled bottom Safari toolbar */
   .maplibregl-ctrl-bottom-right {
     right: 10px !important;
-    bottom: calc(14px + env(safe-area-inset-bottom)) !important;
+    bottom: calc(var(--safari-bottom-bleed) + 14px + env(safe-area-inset-bottom)) !important;
     z-index: 14 !important;
   }
 
@@ -1640,4 +1700,97 @@ textarea {
     transform: translateX(50%);
     max-width: calc(100vw - 28px);
   }
+}
+
+/* ---------- Privacy Policy Page (/privacy) ---------- */
+
+.privacy-page {
+  min-height: 100dvh;
+  background: var(--canvas-bg);
+  color: var(--ink-950);
+  padding: max(20px, env(safe-area-inset-top)) 16px max(48px, env(safe-area-inset-bottom));
+}
+
+.privacy-container {
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.privacy-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.privacy-card {
+  background: var(--surface-solid);
+  border: 1px solid var(--border-hairline);
+  border-radius: 18px;
+  box-shadow: var(--shadow-hud);
+  padding: 28px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.privacy-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.privacy-title-row h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.privacy-updated {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-500);
+}
+
+.privacy-section h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--ink-950);
+}
+
+.privacy-section p,
+.privacy-section li {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-600);
+}
+
+.privacy-section ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.privacy-section strong {
+  color: var(--ink-950);
+}
+
+.privacy-section a {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.privacy-section a:hover {
+  text-decoration: underline;
 }

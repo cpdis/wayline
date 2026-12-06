@@ -202,14 +202,23 @@ export function SetupModal({
           </div>
         </div>
 
-        <div className="modal-footer">
-          <button type="button" className="hud-btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button id="save-setup-btn" type="submit" className="hud-btn primary">
-            <Check size={14.5} />
-            <span>Save</span>
-          </button>
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <a
+            href="/privacy"
+            className="field-hint"
+            style={{ textDecoration: 'none', color: 'var(--ink-500)', fontWeight: 500 }}
+          >
+            Privacy
+          </a>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button type="button" className="hud-btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button id="save-setup-btn" type="submit" className="hud-btn primary">
+              <Check size={14.5} />
+              <span>Save</span>
+            </button>
+          </div>
         </div>
       </form>
     </div>

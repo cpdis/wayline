@@ -3,8 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#e4ebe1" />
     <script>
       try {
         var saved = localStorage.getItem('color-scheme');
@@ -16,8 +18,9 @@
           (scheme === 'light dark' &&
             window.matchMedia &&
             window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var bg = dark ? '#26383c' : '#e4ebe1';
         var tc = document.querySelector('meta[name="theme-color"]');
-        if (tc) tc.setAttribute('content', dark ? '#0b1120' : '#ffffff');
+        if (tc) tc.setAttribute('content', bg);
       } catch (e) {}
     </script>
     <title>Wayline — Multiplayer Running & Cycling Route Studio</title>
