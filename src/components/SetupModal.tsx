@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Check, User, X } from 'lucide-react';
+import { Check, Monitor, Moon, Sun, User, X } from 'lucide-react';
 import type { UserProfile } from '../types/route';
 import { COLLABORATOR_COLORS } from '../lib/config';
+import type { EffectiveTheme, ThemePreference } from '../lib/theme';
 import type { ConnectionState, SyncTransportMode } from '../sync/RoomContext';
 
 interface SetupModalProps {
   open: boolean;
   onClose: () => void;
   profile: UserProfile;
+  themePreference: ThemePreference;
+  systemTheme: EffectiveTheme;
+  onChangeTheme: (pref: ThemePreference) => void;
   transportMode: SyncTransportMode;
   connectionState: ConnectionState;
   onSaveProfile: (profile: UserProfile) => void;
@@ -17,6 +21,9 @@ export function SetupModal({
   open,
   onClose,
   profile,
+  themePreference,
+  systemTheme,
+  onChangeTheme,
   transportMode,
   connectionState,
   onSaveProfile,
@@ -72,12 +79,12 @@ export function SetupModal({
         style={{ maxWidth: 400 }}
         role="dialog"
         aria-modal="true"
-        aria-label="Your Profile"
+        aria-label="Profile & Settings"
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSave}
       >
         <div className="modal-header">
-          <h2>Profile</h2>
+          <h2>Profile &amp; Settings</h2>
           <button
             type="button"
             className="hud-btn icon-only"
@@ -114,6 +121,49 @@ export function SetupModal({
                   aria-label={`Select cursor color ${swatch}`}
                 />
               ))}
+            </div>
+          </div>
+
+          {/* Appearance (3-state: System / Light / Dark) */}
+          <div className="field-group">
+            <div className="field-label">
+              <span>Appearance</span>
+              {themePreference === 'system' && (
+                <span className="field-hint">
+                  System ({systemTheme === 'dark' ? 'Dark' : 'Light'})
+                </span>
+              )}
+            </div>
+            <div
+              className="segmented"
+              role="radiogroup"
+              aria-label="Color theme"
+              style={{ width: '100%' }}
+            >
+              {(
+                [
+                  { id: 'system', label: 'System', icon: Monitor },
+                  { id: 'light', label: 'Light', icon: Sun },
+                  { id: 'dark', label: 'Dark', icon: Moon },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => {
+                const selected = themePreference === id;
+                return (
+                  <button
+                    key={id}
+                    id={`theme-${id}-btn`}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`seg-item ${selected ? 'active' : ''}`}
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    onClick={() => onChangeTheme(id)}
+                  >
+                    <Icon size={13.5} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

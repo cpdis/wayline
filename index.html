@@ -3,7 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#ffffff" />
+    <script>
+      try {
+        var saved = localStorage.getItem('color-scheme');
+        var scheme = saved === 'light' || saved === 'dark' ? saved : 'light dark';
+        var cs = document.querySelector('meta[name="color-scheme"]');
+        if (cs) cs.setAttribute('content', scheme);
+        var dark =
+          scheme === 'dark' ||
+          (scheme === 'light dark' &&
+            window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var tc = document.querySelector('meta[name="theme-color"]');
+        if (tc) tc.setAttribute('content', dark ? '#0b1120' : '#ffffff');
+      } catch (e) {}
+    </script>
     <title>Wayline — Multiplayer Running & Cycling Route Studio</title>
     <meta
       name="description"

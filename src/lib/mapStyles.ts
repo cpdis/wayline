@@ -32,14 +32,15 @@ function rasterStyle(
 }
 
 /**
- * Resolves the best MapLibre style URL or StyleSpecification based on configured API keys.
- * - Uses Mapbox Outdoors v12 / Satellite Streets v12 when a Mapbox token is set.
- * - Uses Stadia Maps Outdoors / Alidade Satellite when a Stadia API key is set.
- * - Falls back seamlessly to zero-key OpenFreeMap Liberty, OpenTopoMap, and Esri Satellite.
+ * Resolves the best MapLibre style URL or StyleSpecification based on configured API keys and theme.
+ * - Uses Mapbox Outdoors v12 / Navigation Night v1 / Satellite Streets v12 when a Mapbox token is set.
+ * - Uses Stadia Maps Outdoors / Alidade Smooth Dark / Alidade Satellite when a Stadia API key is set.
+ * - Falls back seamlessly to zero-key OpenFreeMap Liberty, CARTO Dark Matter, OpenTopoMap, and Esri Satellite.
  */
 export function resolveMapStyle(
   basemap: BasemapId,
-  keys: ApiKeysConfig
+  keys: ApiKeysConfig,
+  isDark = false
 ): string | StyleSpecification {
   const { mapboxToken, stadiaApiKey } = keys;
 
@@ -86,7 +87,36 @@ export function resolveMapStyle(
     );
   }
 
-  // Default: 'outdoors' (crisp trails, parks, roads, elevation contours)
+  // Default: 'outdoors' — adapts cleanly to dark mode with Mapbox Navigation Night / CARTO Dark Matter
+  if (isDark) {
+    if (stadiaApiKey) {
+      return `https://tiles.stadiamaps.com/styles/alidade_smooth_dark.json?api_key=${encodeURIComponent(stadiaApiKey)}`;
+    }
+    if (mapboxToken) {
+      return rasterStyle(
+        'mapbox-night',
+        [
+          `https://api.mapbox.com/styles/v1/mapbox/navigation-night-v1/tiles/512/{z}/{x}/{y}@2x?access_token=${encodeURIComponent(mapboxToken)}`,
+        ],
+        '© Mapbox © OpenStreetMap',
+        512,
+        20
+      );
+    }
+    return rasterStyle(
+      'carto-dark',
+      [
+        'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+      ],
+      '© OpenStreetMap contributors © CARTO',
+      256,
+      20
+    );
+  }
+
   if (stadiaApiKey) {
     return `https://tiles.stadiamaps.com/styles/outdoors.json?api_key=${encodeURIComponent(stadiaApiKey)}`;
   }
@@ -107,7 +137,8 @@ export function resolveMapStyle(
 
 export function getActiveMapProviderLabel(
   basemap: BasemapId,
-  keys: ApiKeysConfig
+  keys: ApiKeysConfig,
+  isDark = false
 ): string {
   if (basemap === 'satellite') {
     if (keys.mapboxToken) return 'Mapbox Satellite';
@@ -117,6 +148,11 @@ export function getActiveMapProviderLabel(
   if (basemap === 'topo') {
     if (keys.stadiaApiKey) return 'Stadia Terrain';
     return 'OpenTopoMap';
+  }
+  if (isDark) {
+    if (keys.stadiaApiKey) return 'Stadia Dark';
+    if (keys.mapboxToken) return 'Mapbox Night';
+    return 'CARTO Dark';
   }
   if (keys.stadiaApiKey) return 'Stadia Outdoors';
   if (keys.mapboxToken) return 'Mapbox Outdoors';

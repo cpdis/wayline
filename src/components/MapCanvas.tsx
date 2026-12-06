@@ -43,6 +43,7 @@ export interface BackgroundVariantOverlay {
 interface MapCanvasProps {
   activeTool: ActiveTool;
   basemap: BasemapId;
+  isDark?: boolean;
   apiKeys: ApiKeysConfig;
   segments: RouteSegment[];
   activeColor?: string;
@@ -176,7 +177,12 @@ function buildRouteGeoJson(segments: RouteSegment[], waypoints: Waypoint[]) {
   };
 }
 
-function ensureRouteLayers(map: maplibregl.Map, activeColor: string) {
+function ensureRouteLayers(map: maplibregl.Map, activeColor: string, isDarkMap: boolean) {
+  const casingColor = isDarkMap ? '#0b1120' : '#ffffff';
+  const dragLineColor = isDarkMap ? '#f8fafc' : '#0f172a';
+  const hoverFillColor = isDarkMap ? '#0f172a' : '#ffffff';
+  const hoverStrokeColor = isDarkMap ? '#f8fafc' : '#0f172a';
+
   if (!map.getSource('variants-bg')) {
     map.addSource('variants-bg', { type: 'geojson', data: emptyFeatureCollection() });
   }
@@ -213,7 +219,7 @@ function ensureRouteLayers(map: maplibregl.Map, activeColor: string) {
       source: 'variants-bg',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#ffffff',
+        'line-color': casingColor,
         'line-width': 6,
         'line-opacity': 0.72,
       },
@@ -256,7 +262,7 @@ function ensureRouteLayers(map: maplibregl.Map, activeColor: string) {
       source: 'route-all',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#ffffff',
+        'line-color': casingColor,
         'line-width': 7.5,
         'line-opacity': 0.94,
       },
@@ -344,7 +350,7 @@ function ensureRouteLayers(map: maplibregl.Map, activeColor: string) {
       source: 'drag-preview',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#0f172a',
+        'line-color': dragLineColor,
         'line-width': 2.6,
         'line-dasharray': [2, 2],
         'line-opacity': 0.72,
@@ -359,8 +365,8 @@ function ensureRouteLayers(map: maplibregl.Map, activeColor: string) {
       source: 'hover-dot',
       paint: {
         'circle-radius': 8.5,
-        'circle-color': '#ffffff',
-        'circle-stroke-color': '#0f172a',
+        'circle-color': hoverFillColor,
+        'circle-stroke-color': hoverStrokeColor,
         'circle-stroke-width': 2.5,
       },
     });
@@ -410,6 +416,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   {
     activeTool,
     basemap,
+    isDark = false,
     apiKeys,
     segments,
     activeColor = MAIN_ROUTE_COLOR,
@@ -451,6 +458,9 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   // Refs for latest state inside MapLibre DOM callbacks without re-binding listeners
   const activeToolRef = useRef(activeTool);
   activeToolRef.current = activeTool;
+  const isDarkMap = isDark && basemap === 'outdoors';
+  const isDarkMapRef = useRef(isDarkMap);
+  isDarkMapRef.current = isDarkMap;
   const waypointsRef = useRef(waypoints);
   waypointsRef.current = waypoints;
   const segmentsRef = useRef(segments);
@@ -494,14 +504,33 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   const syncRouteToMap = useCallback(() => {
     const map = mapRef.current;
     if (!map || !styleLoadedRef.current) return;
-    ensureRouteLayers(map, activeColorRef.current);
+    const darkMap = isDarkMapRef.current;
+    ensureRouteLayers(map, activeColorRef.current, darkMap);
 
     const color = activeColorRef.current;
+    const casingColor = darkMap ? '#0b1120' : '#ffffff';
+    const dragLineColor = darkMap ? '#f8fafc' : '#0f172a';
+    const hoverFillColor = darkMap ? '#0f172a' : '#ffffff';
+    const hoverStrokeColor = darkMap ? '#f8fafc' : '#0f172a';
+
+    if (map.getLayer('variants-bg-casing')) {
+      map.setPaintProperty('variants-bg-casing', 'line-color', casingColor);
+    }
+    if (map.getLayer('route-casing')) {
+      map.setPaintProperty('route-casing', 'line-color', casingColor);
+    }
     if (map.getLayer('route-snapped')) {
       map.setPaintProperty('route-snapped', 'line-color', color);
     }
     if (map.getLayer('route-manual')) {
       map.setPaintProperty('route-manual', 'line-color', color);
+    }
+    if (map.getLayer('drag-preview-layer')) {
+      map.setPaintProperty('drag-preview-layer', 'line-color', dragLineColor);
+    }
+    if (map.getLayer('hover-dot-outer')) {
+      map.setPaintProperty('hover-dot-outer', 'circle-color', hoverFillColor);
+      map.setPaintProperty('hover-dot-outer', 'circle-stroke-color', hoverStrokeColor);
     }
     if (map.getLayer('hover-dot-inner')) {
       map.setPaintProperty('hover-dot-inner', 'circle-color', color);
@@ -620,7 +649,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: resolveMapStyle(basemap, apiKeys),
+      style: resolveMapStyle(basemap, apiKeys, isDark),
       center: initialCenter,
       zoom: DEFAULT_ZOOM,
       attributionControl: false,
@@ -639,7 +668,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
 
     const onStyleReady = () => {
       styleLoadedRef.current = true;
-      ensureRouteLayers(map, activeColorRef.current);
+      ensureRouteLayers(map, activeColorRef.current, isDarkMapRef.current);
       syncRouteToMap();
       syncUserLocationToMap();
 
@@ -809,8 +838,8 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Update basemap style dynamically when user switches Outdoors/Topo/Satellite or updates keys
-  const styleKey = `${basemap}|${apiKeys.mapboxToken}|${apiKeys.stadiaApiKey}`;
+  // Update basemap style dynamically when user switches Outdoors/Topo/Satellite, toggles dark mode, or updates keys
+  const styleKey = `${basemap}|${isDarkMap ? 'dark' : 'light'}|${apiKeys.mapboxToken}|${apiKeys.stadiaApiKey}`;
   const prevStyleKeyRef = useRef(styleKey);
   useEffect(() => {
     if (prevStyleKeyRef.current === styleKey) return;
@@ -818,13 +847,13 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     const map = mapRef.current;
     if (!map) return;
     styleLoadedRef.current = false;
-    map.setStyle(resolveMapStyle(basemap, apiKeys));
-  }, [styleKey, basemap, apiKeys]);
+    map.setStyle(resolveMapStyle(basemap, apiKeys, isDark));
+  }, [styleKey, basemap, apiKeys, isDark]);
 
   // Sync active + inactive route geometry onto MapLibre WebGL sources
   useEffect(() => {
     syncRouteToMap();
-  }, [segments, waypoints, activeColor, inactiveVariants, syncRouteToMap]);
+  }, [segments, waypoints, activeColor, inactiveVariants, isDarkMap, syncRouteToMap]);
 
   // Sync live remote peer drag rubber-band previews
   useEffect(() => {

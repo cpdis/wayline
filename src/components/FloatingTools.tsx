@@ -22,6 +22,7 @@ interface FloatingToolsProps {
   basemap: BasemapId;
   onChangeBasemap: (id: BasemapId) => void;
   apiKeys: ApiKeysConfig;
+  isDark?: boolean;
   drawerExpanded: boolean;
   isLocating?: boolean;
   onZoomIn: () => void;
@@ -35,6 +36,7 @@ export function FloatingTools({
   basemap,
   onChangeBasemap,
   apiKeys,
+  isDark = false,
   drawerExpanded,
   isLocating = false,
   onZoomIn,
@@ -284,7 +286,7 @@ export function FloatingTools({
               setMoreOpen(false);
               setLayersOpen((v) => !v);
             }}
-            title={`Basemap: ${getActiveMapProviderLabel(basemap, apiKeys)}`}
+            title={`Basemap: ${getActiveMapProviderLabel(basemap, apiKeys, isDark)}`}
           >
             <Layers size={15} />
           </button>
@@ -315,7 +317,7 @@ export function FloatingTools({
         {/* Desktop: inline basemap pill */}
         <div
           className="hud-pill hide-mobile-stack"
-          title={`Basemap source: ${getActiveMapProviderLabel(basemap, apiKeys)}`}
+          title={`Basemap source: ${getActiveMapProviderLabel(basemap, apiKeys, isDark)}`}
         >
           <Layers size={13.5} style={{ marginLeft: 6, color: 'var(--ink-500)' }} />
           <div className="segmented">

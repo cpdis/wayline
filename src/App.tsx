@@ -18,6 +18,7 @@ import {
   saveUserProfile,
 } from './lib/config';
 import { getImmediateSegments, routeWaypoints } from './lib/routing';
+import { useTheme } from './lib/theme';
 import { MAIN_ROUTE_COLOR, MAIN_VARIANT_ID, useRoomSync } from './sync/RoomContext';
 import { LiveblocksRoomShell } from './sync/LiveblocksAdapter';
 import { LocalRoomShell } from './sync/LocalAdapter';
@@ -78,10 +79,12 @@ function RouteStudioWorkspace({
   profile,
   apiKeys,
   onSaveProfile,
+  theme,
 }: {
   profile: UserProfile;
   apiKeys: ApiKeysConfig;
   onSaveProfile: (profile: UserProfile) => void;
+  theme: ReturnType<typeof useTheme>;
 }) {
   const {
     meta,
@@ -389,6 +392,7 @@ function RouteStudioWorkspace({
         ref={mapRef}
         activeTool={activeTool}
         basemap={basemap}
+        isDark={theme.isDark}
         apiKeys={apiKeys}
         segments={activeSegments}
         activeColor={activeColor}
@@ -448,6 +452,7 @@ function RouteStudioWorkspace({
         basemap={basemap}
         onChangeBasemap={setBasemap}
         apiKeys={apiKeys}
+        isDark={theme.isDark}
         drawerExpanded={drawerExpanded}
         isLocating={isLocating}
         onZoomIn={() => mapRef.current?.zoomIn()}
@@ -475,6 +480,9 @@ function RouteStudioWorkspace({
         open={setupOpen}
         onClose={() => setSetupOpen(false)}
         profile={profile}
+        themePreference={theme.preference}
+        systemTheme={theme.systemTheme}
+        onChangeTheme={theme.setPreference}
         transportMode={transportMode}
         connectionState={connectionState}
         onSaveProfile={(p) => {
@@ -506,6 +514,7 @@ export default function App() {
   const [roomId] = useState<string>(() => resolveRoomIdFromUrl());
   const [profile, setProfile] = useState<UserProfile>(() => loadUserProfile());
   const [apiKeys, setApiKeys] = useState<ApiKeysConfig>(() => loadApiKeys());
+  const theme = useTheme();
 
   const handleSaveProfile = useCallback((next: UserProfile) => {
     saveUserProfile(next);
@@ -534,6 +543,7 @@ export default function App() {
             profile={profile}
             apiKeys={apiKeys}
             onSaveProfile={handleSaveProfile}
+            theme={theme}
           />
         </LiveblocksRoomShell>
       </SyncErrorBoundary>
@@ -546,6 +556,7 @@ export default function App() {
         profile={profile}
         apiKeys={apiKeys}
         onSaveProfile={handleSaveProfile}
+        theme={theme}
       />
     </LocalRoomShell>
   );

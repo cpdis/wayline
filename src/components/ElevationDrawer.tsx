@@ -272,7 +272,7 @@ export function ElevationDrawer({
                       y1={0}
                       x2={hoveredPoint.x}
                       y2={svgData.height}
-                      stroke="#0F172A"
+                      stroke="var(--ink-950)"
                       strokeWidth="1.2"
                       strokeDasharray="3 3"
                       vectorEffect="non-scaling-stroke"
@@ -282,7 +282,7 @@ export function ElevationDrawer({
                       cy={hoveredPoint.y}
                       r="4"
                       fill={accentColor}
-                      stroke="#FFFFFF"
+                      stroke="var(--surface-solid)"
                       strokeWidth="2"
                       vectorEffect="non-scaling-stroke"
                     />
