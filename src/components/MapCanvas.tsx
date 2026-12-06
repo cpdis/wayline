@@ -455,7 +455,17 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   const waypointMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const commentMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
 
-  // Refs for latest state inside MapLibre DOM callbacks without re-binding listeners
+  // Drag protection refs: never let background re-renders yank a marker while dragging or settling
+  const activeDragWpIdRef = useRef<string | null>(null);
+  const pendingDragTargetRef = useRef<{
+    id: string;
+    lng: number;
+    lat: number;
+    ts: number;
+  } | null>(null);
+  const suppressNextMapClickUntilRef = useRef(0);
+
+  // Refs for latest state & callbacks inside MapLibre DOM listeners without re-binding
   const activeToolRef = useRef(activeTool);
   activeToolRef.current = activeTool;
   const isDarkMap = isDark && basemap === 'outdoors';
@@ -479,6 +489,19 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   followingIdRef.current = followingId;
   const isProgrammaticMoveRef = useRef(false);
 
+  const moveWaypointRef = useRef(moveWaypoint);
+  moveWaypointRef.current = moveWaypoint;
+  const addWaypointRef = useRef(addWaypoint);
+  addWaypointRef.current = addWaypoint;
+  const insertWaypointAtRef = useRef(insertWaypointAt);
+  insertWaypointAtRef.current = insertWaypointAt;
+  const setActiveVariantIdRef = useRef(setActiveVariantId);
+  setActiveVariantIdRef.current = setActiveVariantId;
+  const updatePresenceRef = useRef(updatePresence);
+  updatePresenceRef.current = updatePresence;
+  const onStopFollowingRef = useRef(onStopFollowing);
+  onStopFollowingRef.current = onStopFollowing;
+
   // Interactive popovers anchored to map coordinates
   const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
   const [draftCommentCoord, setDraftCommentCoord] = useState<{ lng: number; lat: number } | null>(
@@ -491,7 +514,10 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     lat: number;
     modeFromPrev: RoutingMode;
   } | null>(null);
-  const [, setProjectionTick] = useState(0);
+  const [projectionTick, setProjectionTick] = useState(0);
+  const hasOpenPopoverRef = useRef(false);
+  hasOpenPopoverRef.current =
+    selectedCommentId !== null || draftCommentCoord !== null || selectedWpMenu !== null;
 
   // Smooth interpolated cursor positions (keyed by connectionId)
   const cursorElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -653,6 +679,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       center: initialCenter,
       zoom: DEFAULT_ZOOM,
       attributionControl: false,
+      fadeDuration: 100,
     });
 
     const isMobileViewport = window.innerWidth <= 600;
@@ -723,28 +750,41 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     map.on('load', onStyleReady);
     map.on('style.load', onStyleReady);
 
-    // Broadcast geo-anchored cursor position
+    // Broadcast geo-anchored cursor position (throttled ~30fps, skipped completely when solo)
+    let lastCursorBroadcast = 0;
     map.on('mousemove', (e) => {
-      updatePresence({
+      if (othersRef.current.length === 0 && !chaosModeRef.current) return;
+      const now = performance.now();
+      if (now - lastCursorBroadcast < 33) return;
+      lastCursorBroadcast = now;
+      updatePresenceRef.current({
         cursor: { lng: e.lngLat.lng, lat: e.lngLat.lat },
       });
     });
 
     const containerEl = containerRef.current;
     const onPointerLeave = () => {
-      updatePresence({ cursor: null });
+      if (othersRef.current.length === 0 && !chaosModeRef.current) return;
+      updatePresenceRef.current({ cursor: null });
     };
     containerEl.addEventListener('pointerleave', onPointerLeave);
 
-    // Sync viewport for Follow Mode + keep anchored popovers positioned during pan/zoom
+    // Zero-render pan/zoom when no popover is open; rAF-coalesced projection tick when open
     let lastViewportBroadcast = 0;
+    let pendingProjectionRaf = 0;
     map.on('move', () => {
-      setProjectionTick((t) => (t + 1) % 100000);
+      if (hasOpenPopoverRef.current && !pendingProjectionRaf) {
+        pendingProjectionRaf = window.requestAnimationFrame(() => {
+          pendingProjectionRaf = 0;
+          setProjectionTick((t) => (t + 1) % 100000);
+        });
+      }
+      if (othersRef.current.length === 0) return;
       const now = performance.now();
-      if (now - lastViewportBroadcast > 120) {
+      if (now - lastViewportBroadcast > 150) {
         lastViewportBroadcast = now;
         const c = map.getCenter();
-        updatePresence({
+        updatePresenceRef.current({
           viewport: {
             lng: c.lng,
             lat: c.lat,
@@ -760,7 +800,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       if (e.originalEvent) {
         userHasInteracted = true;
         if (followingIdRef.current !== null && !isProgrammaticMoveRef.current) {
-          onStopFollowing();
+          onStopFollowingRef.current();
         }
       }
     });
@@ -783,6 +823,8 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
 
     // Main map click handler: draw waypoint, insert on route line, switch variant, or drop comment pin
     map.on('click', (e) => {
+      if (performance.now() < suppressNextMapClickUntilRef.current) return;
+
       setSelectedWpMenu(null);
 
       if (activeToolRef.current === 'comment') {
@@ -805,7 +847,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
           segmentsRef.current
         );
         if (closest) {
-          insertWaypointAt(closest.segmentIndex + 1, e.lngLat.lng, e.lngLat.lat);
+          insertWaypointAtRef.current(closest.segmentIndex + 1, e.lngLat.lng, e.lngLat.lat);
           return;
         }
       }
@@ -815,17 +857,18 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         const bgHits = map.queryRenderedFeatures(e.point, { layers: ['variants-bg-hit'] });
         const targetVarId = bgHits[0]?.properties?.variantId;
         if (typeof targetVarId === 'string' && targetVarId !== activeVariantIdRef.current) {
-          setActiveVariantId(targetVarId);
+          setActiveVariantIdRef.current(targetVarId);
           return;
         }
       }
 
       if (activeToolRef.current !== 'draw') return;
 
-      addWaypoint(e.lngLat.lng, e.lngLat.lat);
+      addWaypointRef.current(e.lngLat.lng, e.lngLat.lat);
     });
 
     return () => {
+      if (pendingProjectionRaf) window.cancelAnimationFrame(pendingProjectionRaf);
       containerEl.removeEventListener('pointerleave', onPointerLeave);
       waypointMarkersRef.current.forEach((m) => m.remove());
       waypointMarkersRef.current.clear();
@@ -948,22 +991,25 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     followedUser?.presence.viewport?.pitch,
   ]);
 
-  // Track which waypoints are currently soft-locked by another peer (disabled in Chaos Mode)
+  // Track which waypoints are currently soft-locked by another peer (disabled in Chaos Mode).
+  // Reuse a stable empty map when no locks exist so solo dragging never churns marker reconciliation.
+  const emptyLocksRef = useRef(new Map<string, { name: string; color: string }>());
   const peerLocksByWpId = useMemo(() => {
-    const map = new Map<string, { name: string; color: string }>();
-    if (meta.chaosMode) return map;
+    if (meta.chaosMode || others.length === 0) return emptyLocksRef.current;
+    let map: Map<string, { name: string; color: string }> | null = null;
     for (const peer of others) {
       if (
         peer.presence.draggingWaypointId &&
         peer.presence.activeVariantId === activeVariantId
       ) {
+        if (!map) map = new Map();
         map.set(peer.presence.draggingWaypointId, {
           name: peer.presence.name,
           color: peer.presence.color,
         });
       }
     }
-    return map;
+    return map ?? emptyLocksRef.current;
   }, [others, activeVariantId, meta.chaosMode]);
 
   // Reconcile draggable Waypoint markers
@@ -985,6 +1031,20 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       const isStart = idx === 0;
       const isEnd = idx === waypoints.length - 1 && waypoints.length > 1;
       const peerLock = peerLocksByWpId.get(wp.id);
+
+      // Clear pending drag lock once the committed waypoint matches (or after safety timeout)
+      const pending = pendingDragTargetRef.current;
+      let isPendingDrop = false;
+      if (pending && pending.id === wp.id) {
+        const settled =
+          haversineMeters(wp.lng, wp.lat, pending.lng, pending.lat) <= 2 ||
+          performance.now() - pending.ts > 1500;
+        if (settled) {
+          pendingDragTargetRef.current = null;
+        } else {
+          isPendingDrop = true;
+        }
+      }
 
       // Visually snap marker onto the routed street/trail vertex so pins don't float off-line
       let displayLng = wp.lng;
@@ -1048,21 +1108,28 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
           .addTo(map);
 
         let didDrag = false;
+        let lastDraggedPos: { lng: number; lat: number } | null = null;
         let lastDragBroadcast = 0;
 
         marker.on('dragstart', () => {
           didDrag = false;
+          lastDraggedPos = null;
+          activeDragWpIdRef.current = wp.id;
           setSelectedWpMenu(null);
           const pos = marker!.getLngLat();
-          updatePresence({
-            draggingWaypointId: wp.id,
-            draggingCoord: { lng: pos.lng, lat: pos.lat },
-          });
+          if (othersRef.current.length > 0) {
+            updatePresenceRef.current({
+              draggingWaypointId: wp.id,
+              draggingCoord: { lng: pos.lng, lat: pos.lat },
+            });
+          }
         });
 
         marker.on('drag', () => {
           didDrag = true;
           const pos = marker!.getLngLat();
+          lastDraggedPos = { lng: pos.lng, lat: pos.lat };
+
           const curList = waypointsRef.current;
           const curIdx = curList.findIndex((item) => item.id === wp.id);
           if (curIdx === -1) return;
@@ -1074,27 +1141,41 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
           }
           setDragPreviewLine(preview);
 
-          const now = performance.now();
-          if (now - lastDragBroadcast > 45) {
-            lastDragBroadcast = now;
-            updatePresence({
-              draggingWaypointId: wp.id,
-              draggingCoord: { lng: pos.lng, lat: pos.lat },
-            });
+          if (othersRef.current.length > 0) {
+            const now = performance.now();
+            if (now - lastDragBroadcast > 45) {
+              lastDragBroadcast = now;
+              updatePresenceRef.current({
+                draggingWaypointId: wp.id,
+                draggingCoord: { lng: pos.lng, lat: pos.lat },
+              });
+            }
           }
         });
 
         marker.on('dragend', () => {
-          const pos = marker!.getLngLat();
+          const finalPos = lastDraggedPos ?? marker!.getLngLat();
+          activeDragWpIdRef.current = null;
           setDragPreviewLine(null);
-          updatePresence({ draggingWaypointId: null, draggingCoord: null });
+          if (othersRef.current.length > 0) {
+            updatePresenceRef.current({ draggingWaypointId: null, draggingCoord: null });
+          }
           if (didDrag) {
-            moveWaypoint(wp.id, pos.lng, pos.lat);
+            suppressNextMapClickUntilRef.current = performance.now() + 200;
+            pendingDragTargetRef.current = {
+              id: wp.id,
+              lng: finalPos.lng,
+              lat: finalPos.lat,
+              ts: performance.now(),
+            };
+            marker!.setLngLat([finalPos.lng, finalPos.lat]);
+            moveWaypointRef.current(wp.id, finalPos.lng, finalPos.lat);
             // Swallow the trailing synthetic click fired after dragend
             window.setTimeout(() => {
               didDrag = false;
-            }, 60);
+            }, 80);
           }
+          lastDraggedPos = null;
         });
 
         const openWpMenu = () => {
@@ -1129,6 +1210,12 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       } else {
         const dotEl = marker.getElement().firstElementChild as HTMLElement | null;
         if (dotEl) applyMarkerStyle(dotEl);
+
+        // Never disturb a marker currently being dragged or awaiting its drop commit
+        if (activeDragWpIdRef.current === wp.id || isPendingDrop) {
+          return;
+        }
+
         marker.setDraggable(!peerLock);
         const curPos = marker.getLngLat();
         if (
@@ -1139,7 +1226,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
         }
       }
     });
-  }, [waypoints, segments, activeColor, peerLocksByWpId, moveWaypoint, setDragPreviewLine, updatePresence]);
+  }, [waypoints, segments, activeColor, peerLocksByWpId, setDragPreviewLine]);
 
   // Reconcile Comment Pin markers
   useEffect(() => {
@@ -1197,14 +1284,27 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
     });
   }, [comments, selectedCommentId]);
 
-  // 60fps requestAnimationFrame loop to smoothly interpolate remote geo-anchored cursors
-  // and render live colored Chaos Mode tether lines from the route tail to each peer's cursor
+  // Smooth 60fps cursor interpolation + Chaos Mode tethers.
+  // Completely idle (zero rAF / zero WebGL GeoJSON worker updates) when solo in normal mode.
+  const shouldAnimateCursors = others.length > 0 || meta.chaosMode;
   useEffect(() => {
+    const map = mapRef.current;
+    if (!shouldAnimateCursors) {
+      if (map && styleLoadedRef.current) {
+        const tetherSrc = map.getSource('chaos-tethers') as
+          | maplibregl.GeoJSONSource
+          | undefined;
+        tetherSrc?.setData(emptyFeatureCollection());
+      }
+      return;
+    }
+
     let rafId = 0;
+    let hadTethers = false;
 
     const tick = () => {
-      const map = mapRef.current;
-      if (map) {
+      const m = mapRef.current;
+      if (m) {
         const activePeers = othersRef.current;
         const activeKeys = new Set<string>();
         const tetherFeatures: GeoFeature[] = [];
@@ -1240,7 +1340,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
             state.curLat += (state.targetLat - state.curLat) * 0.32;
           }
 
-          const pt = map.project([state.curLng, state.curLat]);
+          const pt = m.project([state.curLng, state.curLat]);
           el.style.opacity = '1';
           el.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0)`;
 
@@ -1286,12 +1386,13 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
           });
         }
 
-        if (styleLoadedRef.current) {
-          const tetherSrc = map.getSource('chaos-tethers') as
+        if (styleLoadedRef.current && (isChaos || hadTethers)) {
+          const tetherSrc = m.getSource('chaos-tethers') as
             | maplibregl.GeoJSONSource
             | undefined;
           if (tetherSrc) {
             tetherSrc.setData({ type: 'FeatureCollection', features: tetherFeatures });
+            hadTethers = tetherFeatures.length > 0;
           }
         }
 
@@ -1304,7 +1405,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, []);
+  }, [shouldAnimateCursors]);
 
   const selectedComment: MapComment | null = useMemo(
     () => comments.find((c) => c.id === selectedCommentId) ?? null,
@@ -1312,6 +1413,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
   );
 
   const commentAnchorScreen = useMemo(() => {
+    void projectionTick;
     const map = mapRef.current;
     if (!map) return { x: 240, y: 180 };
     if (selectedComment) {
@@ -1323,10 +1425,10 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       return { x: p.x, y: p.y };
     }
     return { x: 240, y: 180 };
-    // Re-evaluate as projection ticks
-  }, [selectedComment, draftCommentCoord, waypoints.length, comments.length, mapRef.current?.getCenter().lng, mapRef.current?.getZoom()]);
+  }, [selectedComment, draftCommentCoord, projectionTick]);
 
   const wpMenuScreen = useMemo(() => {
+    void projectionTick;
     const map = mapRef.current;
     if (!map || !selectedWpMenu) return null;
     const p = map.project([selectedWpMenu.lng, selectedWpMenu.lat]);
@@ -1334,7 +1436,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function Ma
       left: Math.max(14, Math.min(window.innerWidth - 240, p.x + 14)),
       top: Math.max(110, Math.min(window.innerHeight - 170, p.y - 16)),
     };
-  }, [selectedWpMenu, mapRef.current?.getCenter().lng, mapRef.current?.getZoom()]);
+  }, [selectedWpMenu, projectionTick]);
 
   return (
     <div

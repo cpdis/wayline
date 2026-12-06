@@ -18,7 +18,7 @@ import {
   saveDistanceUnit,
   saveUserProfile,
 } from './lib/config';
-import { getImmediateSegments, routeWaypoints } from './lib/routing';
+import { buildOptimisticSegments, getImmediateSegments, routeWaypoints } from './lib/routing';
 import { getBasemapChromeColor } from './lib/mapStyles';
 import { setBrowserChromeColor, useTheme } from './lib/theme';
 import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
@@ -275,32 +275,41 @@ function RouteStudioWorkspace({
       ...variants.map((v) => ({ id: v.id, waypoints: v.waypoints })),
     ];
 
-    const immediateMap: Record<string, RouteSegment[]> = {};
+    const cachedMap: Record<string, RouteSegment[]> = {};
+    const optimisticMap: Record<string, RouteSegment[]> = {};
     const allExpectedKeys: string[] = [];
     let allCached = true;
 
     for (const entry of routeEntries) {
       if (entry.waypoints.length < 2) {
-        immediateMap[entry.id] = [];
+        cachedMap[entry.id] = [];
+        optimisticMap[entry.id] = [];
         continue;
       }
       const imm = getImmediateSegments(entry.waypoints, meta.sport, sharedSegments);
       allExpectedKeys.push(...imm.expectedKeys);
       if (imm.allCached) {
-        immediateMap[entry.id] = imm.segments as RouteSegment[];
+        cachedMap[entry.id] = imm.segments as RouteSegment[];
+        optimisticMap[entry.id] = cachedMap[entry.id];
       } else {
         allCached = false;
+        optimisticMap[entry.id] = buildOptimisticSegments(
+          entry.waypoints,
+          meta.sport,
+          imm.segments,
+          imm.expectedKeys
+        );
       }
     }
 
     if (allCached) {
-      setSegmentsByVariantId(immediateMap);
+      setSegmentsByVariantId(cachedMap);
       setIsRouting(false);
       return;
     }
 
-    // Apply already-cached variants right away without clearing in-flight ones
-    setSegmentsByVariantId((prev) => ({ ...prev, ...immediateMap }));
+    // Show unchanged cached legs + instant dashed bridge for dirty legs on frame 0
+    setSegmentsByVariantId(optimisticMap);
     const controller = new AbortController();
     setIsRouting(true);
 
@@ -309,8 +318,8 @@ function RouteStudioWorkspace({
         if (entry.waypoints.length < 2) {
           return { id: entry.id, segments: [] as RouteSegment[], newlyComputed: [] as RouteSegment[] };
         }
-        if (immediateMap[entry.id]) {
-          return { id: entry.id, segments: immediateMap[entry.id], newlyComputed: [] as RouteSegment[] };
+        if (cachedMap[entry.id]) {
+          return { id: entry.id, segments: cachedMap[entry.id], newlyComputed: [] as RouteSegment[] };
         }
         const res = await routeWaypoints(entry.waypoints, meta.sport, apiKeys, {
           sharedCache: sharedSegments,

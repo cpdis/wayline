@@ -220,6 +220,15 @@ input,
 textarea {
   font-family: inherit;
   color: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+[role='button'],
+[role='tab'] {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 .mono {
@@ -481,7 +490,12 @@ textarea {
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 120ms var(--ease);
+  transition: background-color 120ms var(--ease), color 120ms var(--ease),
+    transform 100ms var(--ease);
+}
+
+.segmented .seg-item:active {
+  transform: scale(0.96);
 }
 
 .segmented .seg-item:hover {
@@ -1922,4 +1936,47 @@ textarea {
 
 .spin-icon {
   animation: spin 0.9s linear infinite;
+}
+
+/* ---------- Mobile-Native Touch & Reduced-Motion Polish (aiforui.dev) ---------- */
+
+@media (pointer: coarse) {
+  /* Prevent iOS Safari viewport auto-zoom when focusing modal/comment inputs */
+  .text-input,
+  .comment-reply-input,
+  .variant-rename-input {
+    font-size: 16px;
+  }
+}
+
+@media (hover: none) {
+  /* Prevent sticky :hover states after releasing a tap on touch devices */
+  .hud-btn:hover:not(:disabled):not(.active):not(.active-accent):not(.primary),
+  .variant-chip:hover:not(.active),
+  .checkbox-row:hover {
+    background: transparent;
+  }
+  .saved-route-row:hover:not(.current) {
+    background: var(--surface-solid);
+    border-color: var(--border-hairline);
+  }
+  .avatar-chip:hover,
+  .waypoint-marker:hover,
+  .color-swatch:hover {
+    transform: none;
+  }
+  .saved-route-row:active {
+    background: var(--ink-50);
+    transform: scale(0.99);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -860,6 +860,49 @@ export function getImmediateSegments(
 }
 
 /**
+ * Builds an instant zero-latency preview list by preserving all cached snapped legs
+ * and bridging only the newly added/moved legs with temporary dashed segments while
+ * network routing runs in the background.
+ */
+export function buildOptimisticSegments(
+  waypoints: Waypoint[],
+  sport: Sport,
+  immediate: (RouteSegment | null)[],
+  expectedKeys: string[]
+): RouteSegment[] {
+  const out: RouteSegment[] = [];
+  for (let i = 0; i < immediate.length; i++) {
+    const cached = immediate[i];
+    if (cached) {
+      out.push(cached);
+      continue;
+    }
+    const from = waypoints[i];
+    const to = waypoints[i + 1];
+    if (!from || !to) continue;
+    const dist = haversineMeters(from.lng, from.lat, to.lng, to.lat);
+    out.push({
+      key: `pending:${expectedKeys[i]}`,
+      fromId: from.id,
+      toId: to.id,
+      mode: 'manual',
+      sport,
+      coords: [
+        [from.lng, from.lat, 0],
+        [to.lng, to.lat, 0],
+      ],
+      distanceMeters: dist,
+      ascentMeters: 0,
+      descentMeters: 0,
+      durationSeconds: estimateMovingTimeSeconds(dist, 0, sport),
+      provider: 'manual',
+      maneuvers: [],
+    });
+  }
+  return out;
+}
+
+/**
  * Routes an ordered list of waypoints cleanly:
  * - Reuses shared Liveblocks + local cached legs wherever endpoints & continuity are unchanged
  * - Batches contiguous dirty non-manual legs into break_through Valhalla (or continue_straight
