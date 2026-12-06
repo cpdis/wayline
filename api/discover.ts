@@ -33,13 +33,12 @@ function buildOverpassQuery(kind: DiscoverKind, bbox: [number, number, number, n
   const box = `${s},${w},${n},${e}`;
 
   if (kind === 'laneways') {
-    // Indexed positive/absence filters (much faster in Overpass than != scans; private access filtered in JS)
+    // Suburban laneways, alleys, PAWs/cut-through footpaths, steps & pedestrian passages
     return `[out:json][timeout:8];
 (
   way["highway"="service"]["service"="alley"](${box});
-  way["highway"="footway"][!"footway"](${box});
-  way["highway"="steps"](${box});
-  way["highway"="pedestrian"](${box});
+  way["highway"="footway"]["footway"!~"^(sidewalk|crossing|traffic_island)$"](${box});
+  way["highway"~"^(steps|pedestrian)$"](${box});
 );
 out center 180;`;
   }
