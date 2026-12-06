@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { LiveMap } from '@liveblocks/client';
+import { LiveList, LiveMap, type LiveObject, type Lson } from '@liveblocks/client';
 import {
   ClientSideSuspense,
   LiveblocksProvider,
@@ -19,14 +19,50 @@ import type {
   Collaborator,
   MapComment,
   RouteMeta,
+  RouteSegment,
   RoutingMode,
   Sport,
+  SyncedRouteSegment,
   UserPresence,
   UserProfile,
   Waypoint,
 } from '../types/route';
 import { createId } from '../lib/config';
+import { deserializeSegment, serializeSegment } from '../lib/routing';
 import { RoomSyncContext, type ConnectionState, type RoomSyncContextValue } from './RoomContext';
+
+const MAX_SYNCED_SEGMENTS = 80;
+const PRUNE_TARGET_SEGMENTS = 60;
+
+/**
+ * Ensures waypointOrder is a CRDT LiveList, transparently migrating
+ * any legacy rooms that stored waypointOrder as a plain JSON array.
+ */
+function ensureWaypointOrderList(
+  storage: LiveObject<Liveblocks['Storage']>
+): LiveList<Lson> {
+  const current = storage.get('waypointOrder') as unknown;
+  if (current instanceof LiveList) return current as LiveList<Lson>;
+  const items: Lson[] = Array.isArray(current)
+    ? current.filter((v): v is string => typeof v === 'string')
+    : [];
+  const migrated = new LiveList<Lson>(items);
+  storage.set('waypointOrder', migrated);
+  return migrated;
+}
+
+/**
+ * Ensures segmentCache exists as a LiveMap even for rooms created before shared caching.
+ */
+function ensureSegmentCacheMap(
+  storage: LiveObject<Liveblocks['Storage']>
+): LiveMap<string, SyncedRouteSegment> {
+  const current = storage.get('segmentCache') as unknown;
+  if (current instanceof LiveMap) return current;
+  const created = new LiveMap<string, SyncedRouteSegment>();
+  storage.set('segmentCache', created);
+  return created;
+}
 
 interface LiveblocksRoomShellProps {
   roomId: string;
@@ -85,7 +121,9 @@ function LiveblocksBridge({
   const waypoints = useStorage((root): Waypoint[] => {
     const out: Waypoint[] = [];
     const byId = root.waypointsById;
-    for (const id of root.waypointOrder) {
+    const order = root.waypointOrder ?? [];
+    for (const id of order) {
+      if (typeof id !== 'string') continue;
       const wp = byId instanceof Map ? byId.get(id) : byId[id];
       if (wp) {
         out.push({
@@ -98,6 +136,34 @@ function LiveblocksBridge({
     }
     return out;
   });
+
+  const rawSegmentCache = useStorage((root) => root.segmentCache);
+  const decodedCacheRef = useRef<Map<string, RouteSegment>>(new Map());
+
+  const sharedSegments: Record<string, RouteSegment> = useMemo(() => {
+    const out: Record<string, RouteSegment> = {};
+    if (!rawSegmentCache) return out;
+    const entries: [string, SyncedRouteSegment][] =
+      rawSegmentCache instanceof Map
+        ? Array.from(rawSegmentCache.entries())
+        : Object.entries(rawSegmentCache as Record<string, SyncedRouteSegment>);
+
+    const decoded = decodedCacheRef.current;
+    for (const [key, raw] of entries) {
+      if (!raw || typeof raw.encodedPath !== 'string') continue;
+      let seg = decoded.get(key);
+      if (!seg) {
+        seg = deserializeSegment(raw);
+        if (decoded.size > 300) {
+          const oldest = decoded.keys().next().value;
+          if (oldest) decoded.delete(oldest);
+        }
+        decoded.set(key, seg);
+      }
+      out[key] = seg;
+    }
+    return out;
+  }, [rawSegmentCache]);
 
   const comments = useStorage((root): MapComment[] => {
     const arr: MapComment[] = [];
@@ -149,8 +215,8 @@ function LiveblocksBridge({
         lat,
         modeFromPrev: activeMode,
       });
-      const order = storage.get('waypointOrder');
-      storage.set('waypointOrder', [...order, id]);
+      const order = ensureWaypointOrderList(storage);
+      order.push(id);
     },
     []
   );
@@ -165,10 +231,9 @@ function LiveblocksBridge({
         lat,
         modeFromPrev: activeMode,
       });
-      const order = [...storage.get('waypointOrder')];
+      const order = ensureWaypointOrderList(storage);
       const clamped = Math.max(0, Math.min(order.length, index));
-      order.splice(clamped, 0, id);
-      storage.set('waypointOrder', order);
+      order.insert(id, clamped);
     },
     []
   );
@@ -182,8 +247,13 @@ function LiveblocksBridge({
 
   const removeWaypoint = useMutation(({ storage }, id: string) => {
     storage.get('waypointsById').delete(id);
-    const order = storage.get('waypointOrder').filter((item) => item !== id);
-    storage.set('waypointOrder', order);
+    const order = ensureWaypointOrderList(storage);
+    // Delete all matching occurrences from the end so indices stay valid
+    for (let i = order.length - 1; i >= 0; i--) {
+      if (order.get(i) === id) {
+        order.delete(i);
+      }
+    }
   }, []);
 
   const setWaypointMode = useMutation(({ storage }, id: string, mode: RoutingMode) => {
@@ -194,21 +264,23 @@ function LiveblocksBridge({
   }, []);
 
   const reverseRoute = useMutation(({ storage }) => {
-    const order = [...storage.get('waypointOrder')];
+    const order = ensureWaypointOrderList(storage);
     if (order.length < 2) return;
-    order.reverse();
-    storage.set('waypointOrder', order);
+    // In-place CRDT reverse via LiveList.move
+    for (let i = 0; i < order.length - 1; i++) {
+      order.move(order.length - 1, i);
+    }
   }, []);
 
   const makeOutAndBack = useMutation(({ storage }) => {
-    const order = storage.get('waypointOrder');
-    if (order.length < 2) return;
+    const order = ensureWaypointOrderList(storage);
+    const snapshot = [...order].filter((v): v is string => typeof v === 'string');
+    if (snapshot.length < 2) return;
     const map = storage.get('waypointsById');
-    const nextOrder = [...order];
 
-    for (let i = order.length - 2; i >= 0; i--) {
-      const src = map.get(order[i]);
-      const next = map.get(order[i + 1]);
+    for (let i = snapshot.length - 2; i >= 0; i--) {
+      const src = map.get(snapshot[i]);
+      const next = map.get(snapshot[i + 1]);
       if (!src) continue;
       const newId = createId('wp');
       map.set(newId, {
@@ -217,16 +289,17 @@ function LiveblocksBridge({
         lat: src.lat,
         modeFromPrev: next?.modeFromPrev ?? src.modeFromPrev,
       });
-      nextOrder.push(newId);
+      order.push(newId);
     }
-    storage.set('waypointOrder', nextOrder);
   }, []);
 
   const closeLoop = useMutation(({ storage }) => {
-    const order = storage.get('waypointOrder');
+    const order = ensureWaypointOrderList(storage);
     if (order.length < 2) return;
+    const firstId = order.get(0);
+    if (typeof firstId !== 'string') return;
     const map = storage.get('waypointsById');
-    const first = map.get(order[0]);
+    const first = map.get(firstId);
     if (!first) return;
     const newId = createId('wp');
     map.set(newId, {
@@ -235,16 +308,53 @@ function LiveblocksBridge({
       lat: first.lat,
       modeFromPrev: storage.get('defaultMode'),
     });
-    storage.set('waypointOrder', [...order, newId]);
+    order.push(newId);
   }, []);
 
   const clearRoute = useMutation(({ storage }) => {
+    const order = ensureWaypointOrderList(storage);
     const map = storage.get('waypointsById');
-    for (const id of storage.get('waypointOrder')) {
-      map.delete(id);
+    for (const id of [...order]) {
+      if (typeof id === 'string') map.delete(id);
     }
-    storage.set('waypointOrder', []);
+    order.clear();
   }, []);
+
+  const cacheSegmentsMut = useMutation(
+    ({ storage }, serialized: SyncedRouteSegment[], activeKeys?: string[]) => {
+      const cache = ensureSegmentCacheMap(storage);
+      for (const seg of serialized) {
+        if (!cache.has(seg.key)) {
+          cache.set(seg.key, seg);
+        }
+      }
+      if (cache.size > MAX_SYNCED_SEGMENTS) {
+        const activeSet = new Set(activeKeys ?? []);
+        for (const key of Array.from(cache.keys())) {
+          if (cache.size <= PRUNE_TARGET_SEGMENTS) break;
+          if (!activeSet.has(key)) {
+            cache.delete(key);
+          }
+        }
+      }
+    },
+    []
+  );
+
+  const cacheSegments = useCallback(
+    (segments: RouteSegment[], activeKeys?: string[]) => {
+      if (segments.length === 0) return;
+      const serialized = segments.map(serializeSegment);
+      // Pause history so writing cached geometry never pollutes Undo/Redo
+      history.pause();
+      try {
+        cacheSegmentsMut(serialized, activeKeys);
+      } finally {
+        history.resume();
+      }
+    },
+    [cacheSegmentsMut, history]
+  );
 
   const addCommentMut = useMutation(({ storage }, comment: MapComment) => {
     storage.get('comments').set(comment.id, comment);
@@ -362,6 +472,7 @@ function LiveblocksBridge({
       meta,
       waypoints,
       comments,
+      sharedSegments,
       myPresence,
       collaborators,
       others,
@@ -380,6 +491,7 @@ function LiveblocksBridge({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      cacheSegments,
       addComment,
       replyComment,
       toggleResolveComment,
@@ -393,6 +505,7 @@ function LiveblocksBridge({
       meta,
       waypoints,
       comments,
+      sharedSegments,
       myPresence,
       collaborators,
       others,
@@ -411,6 +524,7 @@ function LiveblocksBridge({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      cacheSegments,
       addComment,
       replyComment,
       toggleResolveComment,
@@ -456,9 +570,10 @@ export function LiveblocksRoomShell({
           title: 'Untitled Course',
           sport: 'run' as Sport,
           defaultMode: 'trail' as RoutingMode,
-          waypointOrder: [],
+          waypointOrder: new LiveList<Lson>([]),
           waypointsById: new LiveMap<string, Waypoint>(),
           comments: new LiveMap<string, MapComment>(),
+          segmentCache: new LiveMap<string, SyncedRouteSegment>(),
         })}
       >
         <ClientSideSuspense

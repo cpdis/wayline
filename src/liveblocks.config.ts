@@ -1,9 +1,10 @@
-import type { LiveMap } from '@liveblocks/client';
+import type { LiveList, LiveMap, Lson } from '@liveblocks/client';
 import type {
   ActiveTool,
   MapComment,
   RoutingMode,
   Sport,
+  SyncedRouteSegment,
   Waypoint,
 } from './types/route';
 
@@ -28,9 +29,10 @@ declare global {
       title: string;
       sport: Sport;
       defaultMode: RoutingMode;
-      waypointOrder: string[];
+      waypointOrder: LiveList<Lson>;
       waypointsById: LiveMap<string, Waypoint>;
       comments: LiveMap<string, MapComment>;
+      segmentCache: LiveMap<string, SyncedRouteSegment>;
     };
     UserMeta: {
       id: string;

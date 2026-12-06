@@ -3,6 +3,7 @@ import type {
   Collaborator,
   MapComment,
   RouteMeta,
+  RouteSegment,
   RoutingMode,
   Sport,
   UserPresence,
@@ -21,6 +22,7 @@ interface LocalDocState {
 
 type BroadcastPayload =
   | { type: 'doc'; sender: string; doc: LocalDocState }
+  | { type: 'segments'; sender: string; segments: RouteSegment[] }
   | { type: 'presence'; sender: string; presence: UserPresence; ts: number }
   | { type: 'hello'; sender: string; presence: UserPresence }
   | { type: 'bye'; sender: string };
@@ -80,6 +82,7 @@ export function LocalRoomShell({
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   const [doc, setDoc] = useState<LocalDocState>(() => loadRoomDoc(roomId));
+  const [sharedSegments, setSharedSegments] = useState<Record<string, RouteSegment>>({});
   const [past, setPast] = useState<LocalDocState[]>([]);
   const [future, setFuture] = useState<LocalDocState[]>([]);
 
@@ -105,6 +108,7 @@ export function LocalRoomShell({
   // Reload document if roomId changes
   useEffect(() => {
     setDoc(loadRoomDoc(roomId));
+    setSharedSegments({});
     setPast([]);
     setFuture([]);
     setRemotePeers({});
@@ -144,6 +148,14 @@ export function LocalRoomShell({
       if (msg.type === 'doc') {
         setDoc(msg.doc);
         saveRoomDoc(roomId, msg.doc);
+      } else if (msg.type === 'segments') {
+        setSharedSegments((prev) => {
+          const next = { ...prev };
+          for (const seg of msg.segments) {
+            next[seg.key] = seg;
+          }
+          return next;
+        });
       } else if (msg.type === 'presence') {
         setRemotePeers((prev) => ({
           ...prev,
@@ -547,6 +559,30 @@ export function LocalRoomShell({
     [myPresence, others]
   );
 
+  const cacheSegments = useCallback((segments: RouteSegment[], activeKeys?: string[]) => {
+    if (segments.length === 0) return;
+    setSharedSegments((prev) => {
+      const next = { ...prev };
+      for (const seg of segments) {
+        next[seg.key] = seg;
+      }
+      const keys = Object.keys(next);
+      if (keys.length > 100) {
+        const activeSet = new Set(activeKeys ?? []);
+        for (const k of keys) {
+          if (Object.keys(next).length <= 70) break;
+          if (!activeSet.has(k)) delete next[k];
+        }
+      }
+      return next;
+    });
+    channelRef.current?.postMessage({
+      type: 'segments',
+      sender: tabIdRef.current,
+      segments,
+    } satisfies BroadcastPayload);
+  }, []);
+
   const value: RoomSyncContextValue = useMemo(
     () => ({
       roomId,
@@ -555,6 +591,7 @@ export function LocalRoomShell({
       meta: doc.meta,
       waypoints: doc.waypoints,
       comments: doc.comments,
+      sharedSegments,
       myPresence,
       collaborators,
       others,
@@ -573,6 +610,7 @@ export function LocalRoomShell({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      cacheSegments,
       addComment,
       replyComment,
       toggleResolveComment,
@@ -583,6 +621,7 @@ export function LocalRoomShell({
     [
       roomId,
       doc,
+      sharedSegments,
       myPresence,
       collaborators,
       others,
@@ -601,6 +640,7 @@ export function LocalRoomShell({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      cacheSegments,
       addComment,
       replyComment,
       toggleResolveComment,

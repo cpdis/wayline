@@ -38,6 +38,28 @@ export interface RouteSegment {
   maneuvers: RouteManeuver[];
 }
 
+/**
+ * Compact synced representation stored in Liveblocks Storage so all peers
+ * see pixel-identical geometry & elevation without redundant routing API calls.
+ */
+export type SyncedRouteSegment = {
+  key: string;
+  fromId: string;
+  toId: string;
+  mode: RoutingMode;
+  sport: Sport;
+  /** Polyline6 encoded [lng, lat] coordinates */
+  encodedPath: string;
+  /** VLQ delta-encoded elevations in decimeters (0.1m precision) */
+  encodedElevations: string;
+  distanceMeters: number;
+  ascentMeters: number;
+  descentMeters: number;
+  durationSeconds: number;
+  provider: 'stadia-valhalla' | 'mapbox' | 'public-valhalla' | 'manual';
+  maneuvers: RouteManeuver[];
+};
+
 export type CommentMessage = {
   id: string;
   authorId: string;

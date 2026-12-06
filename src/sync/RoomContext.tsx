@@ -3,6 +3,7 @@ import type {
   Collaborator,
   MapComment,
   RouteMeta,
+  RouteSegment,
   RoutingMode,
   Sport,
   UserPresence,
@@ -19,6 +20,7 @@ export interface RoomSyncContextValue {
   meta: RouteMeta;
   waypoints: Waypoint[];
   comments: MapComment[];
+  sharedSegments: Record<string, RouteSegment>;
   myPresence: UserPresence;
   collaborators: Collaborator[];
   others: Collaborator[];
@@ -39,6 +41,8 @@ export interface RoomSyncContextValue {
   makeOutAndBack: () => void;
   closeLoop: () => void;
   clearRoute: () => void;
+
+  cacheSegments: (segments: RouteSegment[], activeKeys?: string[]) => void;
 
   addComment: (lng: number, lat: number, text: string) => string;
   replyComment: (commentId: string, text: string) => void;

@@ -18,7 +18,7 @@ import {
   saveDistanceUnit,
   saveUserProfile,
 } from './lib/config';
-import { getCachedSegment, routeSegment } from './lib/routing';
+import { getImmediateSegments, routeWaypoints } from './lib/routing';
 import { useRoomSync } from './sync/RoomContext';
 import { LiveblocksRoomShell } from './sync/LiveblocksAdapter';
 import { LocalRoomShell } from './sync/LocalAdapter';
@@ -85,9 +85,11 @@ function RouteStudioWorkspace({
     meta,
     waypoints,
     comments,
+    sharedSegments,
     others,
     transportMode,
     updatePresence,
+    cacheSegments,
     undo,
     redo,
   } = useRoomSync();
@@ -168,7 +170,7 @@ function RouteStudioWorkspace({
     if (!stillHere) setFollowingId(null);
   }, [others, followingId]);
 
-  // Hydrate routed segments whenever waypoints, sport, or routing keys change
+  // Hydrate routed segments whenever waypoints, sport, shared cache, or routing keys change
   useEffect(() => {
     if (waypoints.length < 2) {
       setSegments([]);
@@ -176,45 +178,27 @@ function RouteStudioWorkspace({
       return;
     }
 
-    const controller = new AbortController();
-    const pairs = waypoints.slice(1).map((to, idx) => ({
-      from: waypoints[idx],
-      to,
-      mode: to.modeFromPrev,
-    }));
-
-    // Paint cached legs immediately for instant responsiveness
-    const immediate: RouteSegment[] = [];
-    let allCached = true;
-    for (const pair of pairs) {
-      const hit = getCachedSegment(pair.from, pair.to, pair.mode, meta.sport, apiKeys);
-      if (hit) immediate.push(hit);
-      else allCached = false;
-    }
-    if (immediate.length === pairs.length) {
-      setSegments(immediate);
+    const immediate = getImmediateSegments(waypoints, meta.sport, sharedSegments);
+    if (immediate.allCached) {
+      setSegments(immediate.segments as RouteSegment[]);
       setIsRouting(false);
       return;
     }
 
-    setIsRouting(!allCached);
+    const controller = new AbortController();
+    setIsRouting(true);
 
-    Promise.all(
-      pairs.map((pair) =>
-        routeSegment(
-          pair.from,
-          pair.to,
-          pair.mode,
-          meta.sport,
-          apiKeys,
-          controller.signal
-        )
-      )
-    )
-      .then((resolved) => {
+    routeWaypoints(waypoints, meta.sport, apiKeys, {
+      sharedCache: sharedSegments,
+      signal: controller.signal,
+    })
+      .then((result) => {
         if (!controller.signal.aborted) {
-          setSegments(resolved);
+          setSegments(result.segments);
           setIsRouting(false);
+          if (result.newlyComputed.length > 0) {
+            cacheSegments(result.newlyComputed, result.expectedKeys);
+          }
         }
       })
       .catch(() => {
@@ -224,7 +208,7 @@ function RouteStudioWorkspace({
       });
 
     return () => controller.abort();
-  }, [waypoints, meta.sport, apiKeys]);
+  }, [waypoints, meta.sport, apiKeys, sharedSegments, cacheSegments]);
 
   const handleCopyShareLink = async () => {
     try {

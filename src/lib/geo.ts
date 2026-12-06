@@ -85,6 +85,77 @@ export function encodePolyline6(coords: [number, number][]): string {
   return out;
 }
 
+/**
+ * Encodes an array of elevations (in meters) using VLQ delta encoding at 0.1m resolution.
+ * Keeps synced Liveblocks segment storage compact alongside polyline6 coordinates.
+ */
+export function encodeElevations(elevations: number[]): string {
+  let prev = 0;
+  let out = '';
+
+  const encodeValue = (v: number) => {
+    let n = v < 0 ? ~(v << 1) : v << 1;
+    while (n >= 0x20) {
+      out += String.fromCharCode((0x20 | (n & 0x1f)) + 63);
+      n >>= 5;
+    }
+    out += String.fromCharCode(n + 63);
+  };
+
+  for (const ele of elevations) {
+    const dm = Math.round((Number.isFinite(ele) ? ele : 0) * 10);
+    encodeValue(dm - prev);
+    prev = dm;
+  }
+  return out;
+}
+
+/**
+ * Decodes VLQ delta-encoded elevations produced by encodeElevations (meters).
+ */
+export function decodeElevations(encoded: string): number[] {
+  let index = 0;
+  let dm = 0;
+  const out: number[] = [];
+
+  while (index < encoded.length) {
+    let shift = 0;
+    let result = 0;
+    let byte: number;
+    do {
+      byte = encoded.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    const delta = result & 1 ? ~(result >> 1) : result >> 1;
+    dm += delta;
+    out.push(dm / 10);
+  }
+
+  return out;
+}
+
+/**
+ * Computes initial compass bearing in degrees [0, 360) from [lng1, lat1] to [lng2, lat2].
+ */
+export function computeBearingDegrees(
+  lng1: number,
+  lat1: number,
+  lng2: number,
+  lat2: number
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const dLambda = toRad(lng2 - lng1);
+  const y = Math.sin(dLambda) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
+  const deg = (Math.atan2(y, x) * 180) / Math.PI;
+  return (Math.round(deg) + 360) % 360;
+}
+
 export function computeElevationGainLoss(coords: [number, number, number][]): {
   ascent: number;
   descent: number;

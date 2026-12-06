@@ -4,11 +4,15 @@ import type {
   RouteSegment,
   RoutingMode,
   Sport,
+  SyncedRouteSegment,
   Waypoint,
 } from '../types/route';
 import {
+  computeBearingDegrees,
   computeElevationGainLoss,
+  decodeElevations,
   decodePolyline,
+  encodeElevations,
   encodePolyline6,
   estimateMovingTimeSeconds,
   haversineMeters,
@@ -17,26 +21,90 @@ import {
 const segmentCache = new Map<string, RouteSegment>();
 const inFlightRequests = new Map<string, Promise<RouteSegment>>();
 
+const MAX_VALHALLA_LEGS_PER_RUN = 18;
+const MAX_MAPBOX_LEGS_PER_RUN = 20;
+
+export function serializeSegment(seg: RouteSegment): SyncedRouteSegment {
+  const path2d: [number, number][] = seg.coords.map(([lng, lat]) => [lng, lat]);
+  const elevations = seg.coords.map(([, , ele]) => ele);
+  return {
+    key: seg.key,
+    fromId: seg.fromId,
+    toId: seg.toId,
+    mode: seg.mode,
+    sport: seg.sport,
+    encodedPath: encodePolyline6(path2d),
+    encodedElevations: encodeElevations(elevations),
+    distanceMeters: seg.distanceMeters,
+    ascentMeters: seg.ascentMeters,
+    descentMeters: seg.descentMeters,
+    durationSeconds: seg.durationSeconds,
+    provider: seg.provider,
+    maneuvers: seg.maneuvers,
+  };
+}
+
+export function deserializeSegment(raw: SyncedRouteSegment): RouteSegment {
+  const path2d = decodePolyline(raw.encodedPath, 6);
+  const elevations = raw.encodedElevations ? decodeElevations(raw.encodedElevations) : [];
+  const coords: [number, number, number][] = path2d.map(([lng, lat], idx) => [
+    lng,
+    lat,
+    elevations[idx] ?? 0,
+  ]);
+  return {
+    key: raw.key,
+    fromId: raw.fromId,
+    toId: raw.toId,
+    mode: raw.mode,
+    sport: raw.sport,
+    coords,
+    distanceMeters: raw.distanceMeters,
+    ascentMeters: raw.ascentMeters,
+    descentMeters: raw.descentMeters,
+    durationSeconds: raw.durationSeconds,
+    provider: raw.provider,
+    maneuvers: raw.maneuvers ?? [],
+  };
+}
+
+function fmtCoord(wp: Waypoint): string {
+  return `${wp.lng.toFixed(5)},${wp.lat.toFixed(5)}`;
+}
+
+/**
+ * Provider-agnostic canonical key for a leg so all peers in a room share
+ * the exact same cached segment regardless of individual API keys.
+ * Includes adjacent continuity neighbors for non-manual legs so moving an
+ * adjacent waypoint cleanly invalidates break_through heading transitions.
+ */
+export function buildLegKey(waypoints: Waypoint[], legIndex: number, sport: Sport): string {
+  const from = waypoints[legIndex];
+  const to = waypoints[legIndex + 1];
+  const mode = to.modeFromPrev;
+
+  if (mode === 'manual') {
+    return `v2|${from.id}:${fmtCoord(from)}->${to.id}:${fmtCoord(to)}|manual|${sport}`;
+  }
+
+  // Only include prev/next neighbor coords when they belong to the same continuous non-manual run
+  const prev =
+    legIndex > 0 && from.modeFromPrev === mode ? fmtCoord(waypoints[legIndex - 1]) : '_';
+  const next =
+    legIndex + 2 < waypoints.length && waypoints[legIndex + 2].modeFromPrev === mode
+      ? fmtCoord(waypoints[legIndex + 2])
+      : '_';
+
+  return `v2|${prev}|${from.id}:${fmtCoord(from)}->${to.id}:${fmtCoord(to)}|${next}|${mode}|${sport}`;
+}
+
 export function buildSegmentKey(
   from: Waypoint,
   to: Waypoint,
   mode: RoutingMode,
-  sport: Sport,
-  providerHint: string
+  sport: Sport
 ): string {
-  // Include rounded coordinates so dragging a waypoint invalidates only adjacent legs
-  const fLng = from.lng.toFixed(5);
-  const fLat = from.lat.toFixed(5);
-  const tLng = to.lng.toFixed(5);
-  const tLat = to.lat.toFixed(5);
-  return `${from.id}:${fLng},${fLat}->${to.id}:${tLng},${tLat}|${mode}|${sport}|${providerHint}`;
-}
-
-function getProviderHint(keys: ApiKeysConfig, mode: RoutingMode): string {
-  if (mode === 'manual') return 'manual';
-  if (keys.stadiaApiKey) return 'stadia';
-  if (keys.mapboxToken) return 'mapbox';
-  return 'fossgis';
+  return `v2|_|${from.id}:${fmtCoord(from)}->${to.id}:${fmtCoord(to)}|_|${mode}|${sport}`;
 }
 
 function interpolateLine(
@@ -54,16 +122,49 @@ function interpolateLine(
   return pts;
 }
 
-function buildValhallaPayload(
-  from: Waypoint,
-  to: Waypoint,
+function getExitBearing(segment?: RouteSegment): number | undefined {
+  if (!segment || segment.coords.length < 2) return undefined;
+  const coords = segment.coords;
+  const end = coords[coords.length - 1];
+  // Walk back at least ~15m to get a stable exit heading rather than noisy 1m jitter
+  for (let i = coords.length - 2; i >= 0; i--) {
+    const pt = coords[i];
+    if (haversineMeters(pt[0], pt[1], end[0], end[1]) >= 15 || i === 0) {
+      return computeBearingDegrees(pt[0], pt[1], end[0], end[1]);
+    }
+  }
+  return undefined;
+}
+
+type ValhallaLocation = {
+  lon: number;
+  lat: number;
+  type: 'break' | 'break_through';
+  heading?: number;
+  heading_tolerance?: number;
+};
+
+function buildValhallaRunPayload(
+  runWaypoints: Waypoint[],
   mode: RoutingMode,
-  sport: Sport
+  sport: Sport,
+  initialHeading?: number
 ) {
-  const locations = [
-    { lon: from.lng, lat: from.lat },
-    { lon: to.lng, lat: to.lat },
-  ];
+  const locations: ValhallaLocation[] = runWaypoints.map((wp, idx) => {
+    const isEnd = idx === 0 || idx === runWaypoints.length - 1;
+    const loc: ValhallaLocation = {
+      lon: wp.lng,
+      lat: wp.lat,
+      // break_through preserves travel direction across intermediate waypoints
+      // (eliminating mid-trail U-turns) while still emitting distinct trip.legs[].
+      type: isEnd ? 'break' : 'break_through',
+    };
+    if (idx === 0 && typeof initialHeading === 'number') {
+      loc.heading = initialHeading;
+      loc.heading_tolerance = 60;
+    }
+    return loc;
+  });
 
   if (sport === 'bike') {
     const isTrailPopular = mode === 'trail';
@@ -112,7 +213,7 @@ async function fetchElevations(
   if (coords.length === 0) return [];
 
   // Sample down if path is very dense, then linearly interpolate back
-  const maxSample = 140;
+  const maxSample = 180;
   const stride = Math.max(1, Math.ceil(coords.length / maxSample));
   const sampleIndices: number[] = [];
   const samplePts: [number, number][] = [];
@@ -177,20 +278,22 @@ async function fetchElevations(
   }
 }
 
-async function routeWithValhalla(
-  from: Waypoint,
-  to: Waypoint,
-  mode: RoutingMode,
-  sport: Sport,
-  keys: ApiKeysConfig,
-  useStadia: boolean,
-  signal?: AbortSignal
-): Promise<{
+interface RawRoutedLeg {
   coords: [number, number][];
   distanceMeters: number;
   durationSeconds: number;
   maneuvers: RouteManeuver[];
-}> {
+}
+
+async function routeRunWithValhalla(
+  runWaypoints: Waypoint[],
+  mode: RoutingMode,
+  sport: Sport,
+  keys: ApiKeysConfig,
+  useStadia: boolean,
+  initialHeading?: number,
+  signal?: AbortSignal
+): Promise<RawRoutedLeg[]> {
   const endpoint = useStadia
     ? `https://api.stadiamaps.com/route/v1?api_key=${encodeURIComponent(keys.stadiaApiKey)}`
     : 'https://valhalla1.openstreetmap.de/route';
@@ -198,7 +301,7 @@ async function routeWithValhalla(
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildValhallaPayload(from, to, mode, sport)),
+    body: JSON.stringify(buildValhallaRunPayload(runWaypoints, mode, sport, initialHeading)),
     signal,
   });
 
@@ -220,47 +323,46 @@ async function routeWithValhalla(
     };
   };
 
-  const leg = data.trip?.legs?.[0];
-  if (!leg?.shape) throw new Error('Valhalla returned empty leg');
+  const legs = data.trip?.legs;
+  const expectedLegs = runWaypoints.length - 1;
+  if (!legs || legs.length !== expectedLegs) {
+    throw new Error(`Valhalla returned ${legs?.length ?? 0} legs, expected ${expectedLegs}`);
+  }
 
-  const coords = decodePolyline(leg.shape, 6);
-  const maneuvers: RouteManeuver[] = (leg.maneuvers ?? [])
-    .filter((m) => m.instruction && coords[m.begin_shape_index])
-    .map((m) => {
-      const pt = coords[m.begin_shape_index];
-      return {
-        lng: pt[0],
-        lat: pt[1],
-        instruction: m.instruction,
-        type: m.type,
-      };
-    });
-
-  return {
-    coords,
-    distanceMeters: Math.round((leg.summary?.length ?? 0) * 1000),
-    durationSeconds: Math.round(leg.summary?.time ?? 0),
-    maneuvers,
-  };
+  return legs.map((leg) => {
+    if (!leg.shape) throw new Error('Valhalla returned empty leg');
+    const coords = decodePolyline(leg.shape, 6);
+    const maneuvers: RouteManeuver[] = (leg.maneuvers ?? [])
+      .filter((m) => m.instruction && coords[m.begin_shape_index])
+      .map((m) => {
+        const pt = coords[m.begin_shape_index];
+        return {
+          lng: pt[0],
+          lat: pt[1],
+          instruction: m.instruction,
+          type: m.type,
+        };
+      });
+    return {
+      coords,
+      distanceMeters: Math.round((leg.summary?.length ?? 0) * 1000),
+      durationSeconds: Math.round(leg.summary?.time ?? 0),
+      maneuvers,
+    };
+  });
 }
 
-async function routeWithMapbox(
-  from: Waypoint,
-  to: Waypoint,
+async function routeRunWithMapbox(
+  runWaypoints: Waypoint[],
   sport: Sport,
   mapboxToken: string,
   signal?: AbortSignal
-): Promise<{
-  coords: [number, number][];
-  distanceMeters: number;
-  durationSeconds: number;
-  maneuvers: RouteManeuver[];
-}> {
+): Promise<RawRoutedLeg[]> {
   const profile = sport === 'bike' ? 'cycling' : 'walking';
+  const coordStr = runWaypoints.map((w) => `${w.lng},${w.lat}`).join(';');
   const url =
-    `https://api.mapbox.com/directions/v5/mapbox/${profile}/` +
-    `${from.lng},${from.lat};${to.lng},${to.lat}` +
-    `?geometries=geojson&overview=full&steps=true&access_token=${encodeURIComponent(mapboxToken)}`;
+    `https://api.mapbox.com/directions/v5/mapbox/${profile}/${coordStr}` +
+    `?geometries=geojson&overview=full&steps=true&continue_straight=true&access_token=${encodeURIComponent(mapboxToken)}`;
 
   const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`Mapbox Directions HTTP ${res.status}`);
@@ -271,7 +373,10 @@ async function routeWithMapbox(
       duration: number;
       geometry: { coordinates: [number, number][] };
       legs?: Array<{
+        distance: number;
+        duration: number;
         steps?: Array<{
+          geometry?: { coordinates: [number, number][] };
           maneuver?: { location: [number, number]; instruction: string };
         }>;
       }>;
@@ -279,38 +384,135 @@ async function routeWithMapbox(
   };
 
   const route = data.routes?.[0];
-  if (!route?.geometry?.coordinates?.length) {
-    throw new Error('Mapbox returned empty route');
+  const expectedLegs = runWaypoints.length - 1;
+  if (!route?.legs || route.legs.length !== expectedLegs) {
+    throw new Error('Mapbox returned unexpected leg count');
   }
 
-  const maneuvers: RouteManeuver[] = (route.legs?.[0]?.steps ?? [])
-    .filter((s) => s.maneuver?.instruction && s.maneuver.location)
-    .map((s) => ({
-      lng: s.maneuver!.location[0],
-      lat: s.maneuver!.location[1],
-      instruction: s.maneuver!.instruction,
-      type: 1,
-    }));
+  // Single-leg shortcut uses full overview geometry directly
+  if (expectedLegs === 1) {
+    const leg = route.legs[0];
+    const coords = route.geometry?.coordinates ?? [];
+    if (coords.length < 2) throw new Error('Mapbox returned empty route');
+    const maneuvers: RouteManeuver[] = (leg.steps ?? [])
+      .filter((s) => s.maneuver?.instruction && s.maneuver.location)
+      .map((s) => ({
+        lng: s.maneuver!.location[0],
+        lat: s.maneuver!.location[1],
+        instruction: s.maneuver!.instruction,
+        type: 1,
+      }));
+    return [
+      {
+        coords,
+        distanceMeters: Math.round(leg.distance ?? route.distance),
+        durationSeconds: Math.round(leg.duration ?? route.duration),
+        maneuvers,
+      },
+    ];
+  }
 
-  return {
-    coords: route.geometry.coordinates,
-    distanceMeters: Math.round(route.distance),
-    durationSeconds: Math.round(route.duration),
-    maneuvers,
-  };
+  return route.legs.map((leg) => {
+    const coords: [number, number][] = [];
+    for (const step of leg.steps ?? []) {
+      const stepCoords = step.geometry?.coordinates ?? [];
+      for (let i = 0; i < stepCoords.length; i++) {
+        if (coords.length > 0 && i === 0) {
+          const last = coords[coords.length - 1];
+          if (last[0] === stepCoords[0][0] && last[1] === stepCoords[0][1]) continue;
+        }
+        coords.push(stepCoords[i]);
+      }
+    }
+    if (coords.length < 2) throw new Error('Mapbox returned empty leg geometry');
+    const maneuvers: RouteManeuver[] = (leg.steps ?? [])
+      .filter((s) => s.maneuver?.instruction && s.maneuver.location)
+      .map((s) => ({
+        lng: s.maneuver!.location[0],
+        lat: s.maneuver!.location[1],
+        instruction: s.maneuver!.instruction,
+        type: 1,
+      }));
+    return {
+      coords,
+      distanceMeters: Math.round(leg.distance),
+      durationSeconds: Math.round(leg.duration),
+      maneuvers,
+    };
+  });
 }
 
-export async function routeSegment(
+function storeLocalSegment(segment: RouteSegment): void {
+  if (segmentCache.size > 500) {
+    const oldest = segmentCache.keys().next().value;
+    if (oldest) segmentCache.delete(oldest);
+  }
+  segmentCache.set(segment.key, segment);
+}
+
+/**
+ * Hydrate elevation in a single batched API call across multiple consecutive legs.
+ */
+async function attachBatchedElevations(
+  rawLegs: RawRoutedLeg[],
+  runWaypoints: Waypoint[],
+  legKeys: string[],
+  mode: RoutingMode,
+  sport: Sport,
+  provider: RouteSegment['provider'],
+  keys: ApiKeysConfig,
+  signal?: AbortSignal
+): Promise<RouteSegment[]> {
+  // Concatenate all leg coordinates into one elevation query, tracking slice offsets
+  const flatCoords: [number, number][] = [];
+  const spans: Array<{ start: number; length: number }> = [];
+  for (const leg of rawLegs) {
+    spans.push({ start: flatCoords.length, length: leg.coords.length });
+    for (const pt of leg.coords) flatCoords.push(pt);
+  }
+
+  const elevated = await fetchElevations(flatCoords, keys, signal);
+
+  return rawLegs.map((leg, i) => {
+    const from = runWaypoints[i];
+    const to = runWaypoints[i + 1];
+    const span = spans[i];
+    const coordsWithEle = elevated.slice(span.start, span.start + span.length);
+    const { ascent, descent } = computeElevationGainLoss(coordsWithEle);
+    const durationSeconds =
+      leg.durationSeconds > 0
+        ? leg.durationSeconds
+        : estimateMovingTimeSeconds(leg.distanceMeters, ascent, sport);
+
+    const segment: RouteSegment = {
+      key: legKeys[i],
+      fromId: from.id,
+      toId: to.id,
+      mode,
+      sport,
+      coords: coordsWithEle,
+      distanceMeters: leg.distanceMeters,
+      ascentMeters: ascent,
+      descentMeters: descent,
+      durationSeconds,
+      provider,
+      maneuvers: leg.maneuvers,
+    };
+    storeLocalSegment(segment);
+    return segment;
+  });
+}
+
+async function routeSingleLeg(
   from: Waypoint,
   to: Waypoint,
   mode: RoutingMode,
   sport: Sport,
+  key: string,
   keys: ApiKeysConfig,
+  initialHeading?: number,
   signal?: AbortSignal
 ): Promise<RouteSegment> {
-  const providerHint = getProviderHint(keys, mode);
-  const key = buildSegmentKey(from, to, mode, sport, providerHint);
-
   const cached = segmentCache.get(key);
   if (cached) return cached;
 
@@ -330,52 +532,79 @@ export async function routeSegment(
       provider = 'manual';
     } else if (keys.stadiaApiKey) {
       try {
-        const res = await routeWithValhalla(from, to, mode, sport, keys, true, signal);
-        rawCoords = res.coords;
-        distanceMeters = res.distanceMeters;
-        durationSeconds = res.durationSeconds;
-        maneuvers = res.maneuvers;
+        const [leg] = await routeRunWithValhalla(
+          [from, to],
+          mode,
+          sport,
+          keys,
+          true,
+          initialHeading,
+          signal
+        );
+        rawCoords = leg.coords;
+        distanceMeters = leg.distanceMeters;
+        durationSeconds = leg.durationSeconds;
+        maneuvers = leg.maneuvers;
         provider = 'stadia-valhalla';
       } catch {
-        // Fallback to public Valhalla if Stadia key fails
-        const res = await routeWithValhalla(from, to, mode, sport, keys, false, signal).catch(
-          () => null
-        );
-        if (res) {
-          rawCoords = res.coords;
-          distanceMeters = res.distanceMeters;
-          durationSeconds = res.durationSeconds;
-          maneuvers = res.maneuvers;
+        const legs = await routeRunWithValhalla(
+          [from, to],
+          mode,
+          sport,
+          keys,
+          false,
+          initialHeading,
+          signal
+        ).catch(() => null);
+        if (legs?.[0]) {
+          rawCoords = legs[0].coords;
+          distanceMeters = legs[0].distanceMeters;
+          durationSeconds = legs[0].durationSeconds;
+          maneuvers = legs[0].maneuvers;
           provider = 'public-valhalla';
         }
       }
     } else if (keys.mapboxToken) {
       try {
-        const res = await routeWithMapbox(from, to, sport, keys.mapboxToken, signal);
-        rawCoords = res.coords;
-        distanceMeters = res.distanceMeters;
-        durationSeconds = res.durationSeconds;
-        maneuvers = res.maneuvers;
+        const [leg] = await routeRunWithMapbox([from, to], sport, keys.mapboxToken, signal);
+        rawCoords = leg.coords;
+        distanceMeters = leg.distanceMeters;
+        durationSeconds = leg.durationSeconds;
+        maneuvers = leg.maneuvers;
         provider = 'mapbox';
       } catch {
-        const res = await routeWithValhalla(from, to, mode, sport, keys, false, signal).catch(
-          () => null
-        );
-        if (res) {
-          rawCoords = res.coords;
-          distanceMeters = res.distanceMeters;
-          durationSeconds = res.durationSeconds;
-          maneuvers = res.maneuvers;
+        const legs = await routeRunWithValhalla(
+          [from, to],
+          mode,
+          sport,
+          keys,
+          false,
+          initialHeading,
+          signal
+        ).catch(() => null);
+        if (legs?.[0]) {
+          rawCoords = legs[0].coords;
+          distanceMeters = legs[0].distanceMeters;
+          durationSeconds = legs[0].durationSeconds;
+          maneuvers = legs[0].maneuvers;
           provider = 'public-valhalla';
         }
       }
     } else {
       try {
-        const res = await routeWithValhalla(from, to, mode, sport, keys, false, signal);
-        rawCoords = res.coords;
-        distanceMeters = res.distanceMeters;
-        durationSeconds = res.durationSeconds;
-        maneuvers = res.maneuvers;
+        const [leg] = await routeRunWithValhalla(
+          [from, to],
+          mode,
+          sport,
+          keys,
+          false,
+          initialHeading,
+          signal
+        );
+        rawCoords = leg.coords;
+        distanceMeters = leg.distanceMeters;
+        durationSeconds = leg.durationSeconds;
+        maneuvers = leg.maneuvers;
         provider = 'public-valhalla';
       } catch {
         // Offline or rate-limited fallback
@@ -410,12 +639,7 @@ export async function routeSegment(
       maneuvers,
     };
 
-    // Keep cache bounded
-    if (segmentCache.size > 400) {
-      const oldest = segmentCache.keys().next().value;
-      if (oldest) segmentCache.delete(oldest);
-    }
-    segmentCache.set(key, segment);
+    storeLocalSegment(segment);
     return segment;
   })();
 
@@ -427,13 +651,253 @@ export async function routeSegment(
   }
 }
 
-export function getCachedSegment(
+async function routeContiguousRun(
+  runWaypoints: Waypoint[],
+  legKeys: string[],
+  mode: RoutingMode,
+  sport: Sport,
+  keys: ApiKeysConfig,
+  initialHeading?: number,
+  signal?: AbortSignal
+): Promise<RouteSegment[]> {
+  const legCount = runWaypoints.length - 1;
+  if (legCount === 1 || mode === 'manual') {
+    const out: RouteSegment[] = [];
+    for (let i = 0; i < legCount; i++) {
+      out.push(
+        await routeSingleLeg(
+          runWaypoints[i],
+          runWaypoints[i + 1],
+          mode,
+          sport,
+          legKeys[i],
+          keys,
+          i === 0 ? initialHeading : undefined,
+          signal
+        )
+      );
+    }
+    return out;
+  }
+
+  // Try multi-waypoint routing with break_through (Valhalla) or continue_straight (Mapbox)
+  // to maintain smooth travel direction across intermediate waypoints without U-turns.
+  const tryValhalla = async (useStadia: boolean): Promise<RouteSegment[] | null> => {
+    try {
+      const rawLegs = await routeRunWithValhalla(
+        runWaypoints,
+        mode,
+        sport,
+        keys,
+        useStadia,
+        initialHeading,
+        signal
+      );
+      return await attachBatchedElevations(
+        rawLegs,
+        runWaypoints,
+        legKeys,
+        mode,
+        sport,
+        useStadia ? 'stadia-valhalla' : 'public-valhalla',
+        keys,
+        signal
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  if (keys.stadiaApiKey) {
+    const res = (await tryValhalla(true)) ?? (await tryValhalla(false));
+    if (res) return res;
+  } else if (keys.mapboxToken) {
+    try {
+      const rawLegs = await routeRunWithMapbox(runWaypoints, sport, keys.mapboxToken, signal);
+      return await attachBatchedElevations(
+        rawLegs,
+        runWaypoints,
+        legKeys,
+        mode,
+        sport,
+        'mapbox',
+        keys,
+        signal
+      );
+    } catch {
+      const fallback = await tryValhalla(false);
+      if (fallback) return fallback;
+    }
+  } else {
+    const res = await tryValhalla(false);
+    if (res) return res;
+  }
+
+  // Graceful per-leg fallback if one off-road waypoint prevents multi-leg snapping
+  const fallbackSegments: RouteSegment[] = [];
+  let prevHeading = initialHeading;
+  for (let i = 0; i < legCount; i++) {
+    const seg = await routeSingleLeg(
+      runWaypoints[i],
+      runWaypoints[i + 1],
+      mode,
+      sport,
+      legKeys[i],
+      keys,
+      prevHeading,
+      signal
+    );
+    fallbackSegments.push(seg);
+    prevHeading = getExitBearing(seg);
+  }
+  return fallbackSegments;
+}
+
+export interface RouteWaypointsResult {
+  segments: RouteSegment[];
+  newlyComputed: RouteSegment[];
+  expectedKeys: string[];
+}
+
+/**
+ * Inspects shared Liveblocks cache + local cache synchronously to see which legs
+ * are already available without waiting for network routing.
+ */
+export function getImmediateSegments(
+  waypoints: Waypoint[],
+  sport: Sport,
+  sharedCache?: Record<string, RouteSegment>
+): { segments: (RouteSegment | null)[]; allCached: boolean; expectedKeys: string[] } {
+  const legCount = Math.max(0, waypoints.length - 1);
+  const segments: (RouteSegment | null)[] = new Array(legCount);
+  const expectedKeys: string[] = new Array(legCount);
+  let allCached = true;
+
+  for (let i = 0; i < legCount; i++) {
+    const key = buildLegKey(waypoints, i, sport);
+    expectedKeys[i] = key;
+    const hit = sharedCache?.[key] ?? segmentCache.get(key) ?? null;
+    if (hit) {
+      storeLocalSegment(hit);
+      segments[i] = hit;
+    } else {
+      segments[i] = null;
+      allCached = false;
+    }
+  }
+
+  return { segments, allCached, expectedKeys };
+}
+
+/**
+ * Routes an ordered list of waypoints cleanly:
+ * - Reuses shared Liveblocks + local cached legs wherever endpoints & continuity are unchanged
+ * - Batches contiguous dirty non-manual legs into break_through Valhalla (or continue_straight
+ *   Mapbox) requests so mid-route waypoints flow smoothly without U-turns
+ * - Carries exit bearing from preceding cached legs into adjacent dirty runs
+ */
+export async function routeWaypoints(
+  waypoints: Waypoint[],
+  sport: Sport,
+  keys: ApiKeysConfig,
+  options?: {
+    sharedCache?: Record<string, RouteSegment>;
+    signal?: AbortSignal;
+  }
+): Promise<RouteWaypointsResult> {
+  const { segments: resolved, allCached, expectedKeys } = getImmediateSegments(
+    waypoints,
+    sport,
+    options?.sharedCache
+  );
+
+  if (allCached) {
+    return {
+      segments: resolved as RouteSegment[],
+      newlyComputed: [],
+      expectedKeys,
+    };
+  }
+
+  const legCount = waypoints.length - 1;
+  const newlyComputed: RouteSegment[] = [];
+  const maxChunk =
+    !keys.stadiaApiKey && keys.mapboxToken
+      ? MAX_MAPBOX_LEGS_PER_RUN
+      : MAX_VALHALLA_LEGS_PER_RUN;
+
+  // Group consecutive missing legs of the same routing mode into chunks
+  let i = 0;
+  while (i < legCount) {
+    if (resolved[i]) {
+      i++;
+      continue;
+    }
+
+    const mode = waypoints[i + 1].modeFromPrev;
+    let end = i;
+    while (
+      end + 1 < legCount &&
+      !resolved[end + 1] &&
+      waypoints[end + 2].modeFromPrev === mode &&
+      end + 1 - i + 1 <= maxChunk
+    ) {
+      end++;
+    }
+
+    const runWaypoints = waypoints.slice(i, end + 2);
+    const runKeys = expectedKeys.slice(i, end + 1);
+
+    // Carry exit bearing from the immediately preceding leg if it shares the same non-manual mode
+    const prevLeg = i > 0 ? resolved[i - 1] : null;
+    const initialHeading =
+      mode !== 'manual' && prevLeg && prevLeg.mode === mode
+        ? getExitBearing(prevLeg)
+        : undefined;
+
+    const computed = await routeContiguousRun(
+      runWaypoints,
+      runKeys,
+      mode,
+      sport,
+      keys,
+      initialHeading,
+      options?.signal
+    );
+
+    for (let k = 0; k < computed.length; k++) {
+      resolved[i + k] = computed[k];
+      newlyComputed.push(computed[k]);
+    }
+
+    i = end + 1;
+  }
+
+  return {
+    segments: resolved as RouteSegment[],
+    newlyComputed,
+    expectedKeys,
+  };
+}
+
+export async function routeSegment(
   from: Waypoint,
   to: Waypoint,
   mode: RoutingMode,
   sport: Sport,
-  keys: ApiKeysConfig
+  keys: ApiKeysConfig,
+  signal?: AbortSignal
+): Promise<RouteSegment> {
+  const key = buildSegmentKey(from, to, mode, sport);
+  return routeSingleLeg(from, to, mode, sport, key, keys, undefined, signal);
+}
+
+export function getCachedSegment(
+  from: Waypoint,
+  to: Waypoint,
+  mode: RoutingMode,
+  sport: Sport
 ): RouteSegment | undefined {
-  const key = buildSegmentKey(from, to, mode, sport, getProviderHint(keys, mode));
+  const key = buildSegmentKey(from, to, mode, sport);
   return segmentCache.get(key);
 }
