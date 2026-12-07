@@ -87,36 +87,51 @@ export function PrivacyPage() {
           <section className="privacy-section">
             <h2>4. Garmin Connect &amp; Fitness Device Integrations</h2>
             <p>
-              When exporting courses via GPX/TCX files or (where enabled) connecting your Garmin
-              Connect account via OAuth 2.0:
+              When exporting courses via GPX/TCX files or connecting your Garmin Connect account
+              via OAuth 2.0 (PKCE) for the Garmin Courses API:
             </p>
             <ul>
               <li>
-                Garmin Connect authorization is strictly opt-in and used solely to push routes you
-                explicitly send from Wayline to your Garmin Connect Courses list.
+                <strong>How Garmin data is used:</strong> Authorization is strictly opt-in and used
+                solely to push routes you explicitly send from Wayline (title, sport type, GPS
+                coordinates, elevation, turn cues, and optional notes) to your Garmin Connect
+                Courses list. Wayline does <strong>not</strong> request, retrieve, store, or process
+                your Garmin health metrics, wellness data, or recorded activity history.
               </li>
               <li>
-                Wayline does <strong>not</strong> sell, rent, or redistribute Garmin user data to
-                third parties, advertisers, or data brokers.
+                <strong>Third parties receiving Garmin data:</strong> Garmin OAuth tokens and
+                explicit course push payloads are handled exclusively by Wayline&apos;s serverless
+                functions hosted on <strong>Vercel</strong> in order to communicate directly with{' '}
+                <strong>Garmin International, Inc.</strong>&apos;s official APIs. No other
+                third-party vendor, integration partner, analytics provider, or AI service receives
+                Garmin user data.
               </li>
               <li>
-                Wayline does <strong>not</strong> use Garmin user data or connected fitness data to
-                train artificial intelligence or machine learning models.
+                <strong>No sale or sharing:</strong> Wayline does <strong>not</strong> sell, rent,
+                or share Garmin user data with third parties, advertisers, or data brokers.
               </li>
               <li>
-                You may disconnect your Garmin account at any time from Wayline or from your Garmin
-                Connect account settings, which immediately revokes access and clears stored OAuth
-                tokens.
+                <strong>No AI processing:</strong> Wayline does <strong>not</strong> send Garmin
+                user data to AI systems and never uses Garmin data or anything derived from it to
+                train, evaluate, or improve AI or machine learning models.
+              </li>
+              <li>
+                <strong>Withdrawing consent &amp; disconnecting:</strong> You may disconnect your
+                Garmin account at any time from Wayline&apos;s Export menu (which calls Garmin&apos;s
+                user deregistration endpoint and clears stored OAuth tokens) or directly in your
+                Garmin Connect account under <em>Account Information → Connected Apps</em>.
               </li>
             </ul>
           </section>
 
           <section className="privacy-section">
-            <h2>5. Data Retention &amp; Deletion</h2>
+            <h2>5. Access, Correction, Export &amp; Deletion</h2>
             <p>
-              Local browser preferences can be cleared at any time via your browser settings. You
-              can clear waypoints or comments directly in any route room. For privacy inquiries or
-              data deletion requests, contact us via the project repository at{' '}
+              You can access, edit, or delete your saved routes at any time from the{' '}
+              <em>My Routes</em> menu, export any route in standard GPX or TCX formats directly from
+              the workspace, clear local browser preferences via your browser settings, and withdraw
+              Garmin consent at any time as described above. For privacy inquiries or full account
+              deletion requests, contact us via the project repository at{' '}
               <a
                 href="https://github.com/cpdis/wayline"
                 target="_blank"
