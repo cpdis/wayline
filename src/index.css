@@ -261,9 +261,10 @@ a,
 }
 
 .maplibregl-ctrl-bottom-left {
-  left: 14px !important;
-  bottom: 64px !important;
+  left: calc(12px + var(--liveblocks-badge-offset, 0px)) !important;
+  bottom: 12px !important;
   z-index: 14 !important;
+  transition: left 200ms var(--ease);
 }
 
 /* Keep Liveblocks attribution on the map layer, behind modals (modal-backdrop is z-index 50) */
@@ -711,22 +712,29 @@ a,
 
 .metrics-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 16px;
   flex-wrap: wrap;
 }
 
 .metric {
-  display: flex;
-  align-items: center;
+  display: inline-flex;
+  align-items: baseline;
   gap: 5px;
+}
+
+.metric svg,
+.metric .variant-dot {
+  align-self: center;
+  flex-shrink: 0;
 }
 
 .metric-val {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1;
   color: var(--ink-950);
   letter-spacing: -0.02em;
 }
@@ -734,6 +742,7 @@ a,
 .metric-lbl {
   font-size: 11.5px;
   font-weight: 500;
+  line-height: 1;
   color: var(--ink-500);
 }
 
@@ -1846,10 +1855,6 @@ a,
   }
   .right-map-controls.drawer-collapsed {
     bottom: 120px;
-  }
-  .maplibregl-ctrl-bottom-left {
-    left: 14px !important;
-    bottom: 196px !important;
   }
   .empty-hint {
     bottom: 242px;

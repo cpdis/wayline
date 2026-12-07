@@ -767,12 +767,10 @@ export const MapCanvas = memo(
         syncBackgroundVariantsToMap();
         syncUserLocationToMap();
 
-        // Keep compact attribution collapsed to the clean (i) button on phones
-        if (window.innerWidth <= 600) {
-          const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
-          attribEl?.classList.remove('maplibregl-compact-show');
-          attribEl?.removeAttribute('open');
-        }
+        // Keep compact attribution collapsed to the clean (i) button by default on all viewports
+        const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
+        attribEl?.classList.remove('maplibregl-compact-show');
+        attribEl?.removeAttribute('open');
 
         if (!initialViewportResolved) {
           initialViewportResolved = true;
@@ -824,6 +822,17 @@ export const MapCanvas = memo(
 
       // Register on `style.load` only (avoid duplicate initial sync from `load` + `style.load`)
       map.on('style.load', onStyleReady);
+
+      // MapLibre's AttributionControl adds `maplibregl-compact-show` when the first source metadata
+      // arrives (`sourcedata`); collapse it once automatically so it starts minimized to (i).
+      const onInitialAttribution = () => {
+        const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
+        if (!attribEl || !attribEl.classList.contains('maplibregl-compact-show')) return;
+        attribEl.classList.remove('maplibregl-compact-show');
+        attribEl.removeAttribute('open');
+        map.off('sourcedata', onInitialAttribution);
+      };
+      map.on('sourcedata', onInitialAttribution);
 
       const broadcastViewport = () => {
         if (presenceStore.getOthers().length === 0) return;

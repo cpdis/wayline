@@ -259,9 +259,8 @@ export const ElevationDrawer = memo(function ElevationDrawer({
           </div>
 
           <div className="metric hide-sm">
-            <span className="metric-lbl">
-              {waypointCount} {waypointCount === 1 ? 'point' : 'points'}
-            </span>
+            <span className="metric-val">{waypointCount}</span>
+            <span className="metric-lbl">{waypointCount === 1 ? 'point' : 'points'}</span>
           </div>
         </div>
 

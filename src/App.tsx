@@ -292,6 +292,50 @@ function RouteStudioWorkspace({
     setBrowserChromeColor(getBasemapChromeColor(basemap, theme.isDark));
   }, [basemap, theme.isDark]);
 
+  // Keep desktop bottom-left (i) attribution neatly next to the Liveblocks badge,
+  // and slide it smoothly into the corner if the user closes the badge (or in Local mode).
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    let badgeObserver: MutationObserver | null = null;
+    let observedBadge: HTMLElement | null = null;
+
+    const syncBadgeOffset = () => {
+      const badge = document.getElementById('liveblocks-badge');
+      if (badge && badge !== observedBadge) {
+        badgeObserver?.disconnect();
+        observedBadge = badge;
+        badgeObserver = new MutationObserver(syncBadgeOffset);
+        badgeObserver.observe(badge, { attributes: true, attributeFilter: ['style', 'class'] });
+      }
+      if (!badge) {
+        root.style.setProperty('--liveblocks-badge-offset', '0px');
+        return;
+      }
+      const cs = window.getComputedStyle(badge);
+      const rect = badge.getBoundingClientRect();
+      const visible = cs.display !== 'none' && cs.visibility !== 'hidden' && rect.width > 0;
+      root.style.setProperty(
+        '--liveblocks-badge-offset',
+        visible ? `${Math.ceil(rect.width) + 8}px` : '0px'
+      );
+    };
+
+    syncBadgeOffset();
+    const rafId = window.requestAnimationFrame(syncBadgeOffset);
+    const bodyObserver = new MutationObserver(syncBadgeOffset);
+    bodyObserver.observe(document.body, { childList: true });
+    window.addEventListener('resize', syncBadgeOffset);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      bodyObserver.disconnect();
+      badgeObserver?.disconnect();
+      window.removeEventListener('resize', syncBadgeOffset);
+      root.style.removeProperty('--liveblocks-badge-offset');
+    };
+  }, []);
+
   useEffect(() => {
     if (!toast) return;
     const t = window.setTimeout(() => setToast(null), 2600);
