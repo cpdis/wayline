@@ -1945,39 +1945,51 @@ a,
     font-size: 10.5px;
   }
 
-  /* Single compact second strip right under Row 1 (saves 42px of map height) */
+  /* Compact second toolbar wraps vertically instead of clipping/scrolling horizontally */
   .variant-bar-wrap {
     top: calc(max(10px, env(safe-area-inset-top)) + 44px);
     max-width: calc(100vw - 20px);
   }
   .variant-bar {
-    padding: 3px;
-    border-radius: 12px;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    justify-content: center;
+    padding: 4px;
+    row-gap: 4px;
+    column-gap: 4px;
+    border-radius: 14px;
+    touch-action: manipulation;
+  }
+  .variant-bar .hud-divider {
+    display: none;
+  }
+  .variant-bar .variant-chip {
+    padding: 0 9px;
   }
   .status-banner-wrap {
-    top: calc(max(10px, env(safe-area-inset-top)) + 84px);
+    top: calc(max(10px, env(safe-area-inset-top)) + 124px);
   }
 
-  /* Tuck side rails into two minimal horizontal bottom corner pills above the summary drawer,
-     keeping the entire middle of the map 100% open and unobstructed */
+  /* Tuck side rails into two minimal horizontal bottom corner pills cleanly above the summary drawer */
   .left-tools {
     left: 10px;
     top: auto;
-    bottom: calc(226px + env(safe-area-inset-bottom));
+    bottom: calc(198px + env(safe-area-inset-bottom));
     transform: none;
     transition: bottom 200ms var(--ease);
   }
   .left-tools.drawer-collapsed {
-    bottom: calc(132px + env(safe-area-inset-bottom));
+    bottom: calc(118px + env(safe-area-inset-bottom));
   }
   .right-map-controls {
     right: 10px;
     top: auto;
-    bottom: calc(226px + env(safe-area-inset-bottom));
+    bottom: calc(198px + env(safe-area-inset-bottom));
     transform: none;
+    transition: bottom 200ms var(--ease);
   }
   .right-map-controls.drawer-collapsed {
-    bottom: calc(132px + env(safe-area-inset-bottom));
+    bottom: calc(118px + env(safe-area-inset-bottom));
   }
   .left-tools .hud-stack,
   .right-map-controls .hud-stack {
@@ -1992,21 +2004,43 @@ a,
     height: 32px;
   }
 
-  /* Float elevation drawer cleanly above the fixed bottom-left Liveblocks badge & attribution strip */
+  /* Single-row summary drawer floating cleanly above the aligned Liveblocks + OSM attribution row */
   .elevation-drawer {
-    bottom: calc(78px + env(safe-area-inset-bottom));
+    bottom: calc(64px + env(safe-area-inset-bottom));
     width: calc(100vw - 20px);
     border-radius: 14px;
   }
   .elevation-header {
-    padding: 8px 12px;
-    gap: 8px;
+    padding: 7px 10px;
+    gap: 6px;
+    min-height: 44px;
   }
   .metrics-row {
-    gap: 11px;
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .metric {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .variant-drawer-tag {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .variant-drawer-name {
+    max-width: 78px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .metric-val {
-    font-size: 13.5px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .metric-lbl {
+    display: none;
   }
 
   /* Hide redundant empty hint on mobile — elevation bar & map stay completely unobstructed */
@@ -2014,16 +2048,29 @@ a,
     display: none !important;
   }
 
-  /* Attribution tucked cleanly in bottom-right corner aligned with Liveblocks badge */
+  /* Pin both Liveblocks badge and MapLibre OSM attribution on the exact same fixed bottom baseline */
+  #liveblocks-badge {
+    left: 12px !important;
+    bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+    line-height: 0 !important;
+  }
+  #liveblocks-badge a,
+  #liveblocks-badge svg {
+    display: block !important;
+  }
   .maplibregl-ctrl-bottom-right {
-    right: 10px !important;
-    bottom: calc(var(--safari-bottom-bleed) + 18px + env(safe-area-inset-bottom)) !important;
+    position: fixed !important;
+    right: 12px !important;
+    bottom: calc(12px + env(safe-area-inset-bottom)) !important;
     z-index: 14 !important;
+  }
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+    margin: 0 !important;
   }
 
   .toast {
     top: auto;
-    bottom: calc(170px + env(safe-area-inset-bottom));
+    bottom: calc(164px + env(safe-area-inset-bottom));
     right: 50%;
     transform: translateX(50%);
     max-width: calc(100vw - 28px);

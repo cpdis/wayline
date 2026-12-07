@@ -303,7 +303,7 @@ export const VariantBar = memo(function VariantBar({
 
         <div className="hud-divider show-mobile-stack" />
 
-        {/* Main route pill — distance omitted when active (already shown in bottom summary bar) */}
+        {/* Main route pill — distance lives in bottom summary bar to avoid duplication */}
         <button
           id="variant-main-btn"
           type="button"
@@ -315,9 +315,6 @@ export const VariantBar = memo(function VariantBar({
         >
           <span className="variant-dot" style={{ backgroundColor: MAIN_ROUTE_COLOR }} />
           <span className="variant-name">Main</span>
-          {!isMainActive && mainStats.dist > 0 && (
-            <span className="variant-meta mono">{formatDistance(mainStats.dist, unit)}</span>
-          )}
           {peersOn(MAIN_VARIANT_ID).length > 0 && (
             <span className="variant-peers">
               {peersOn(MAIN_VARIANT_ID).map((p) => (
@@ -370,12 +367,10 @@ export const VariantBar = memo(function VariantBar({
                 <span className="variant-name">{v.name}</span>
               )}
 
-              {/* Show comparison distance/delta only on inactive tabs so we don't duplicate the bottom summary */}
-              {!isActive && stats.dist > 0 && (
-                <span className="variant-meta mono">
-                  {delta !== null && Math.abs(delta) >= 50
-                    ? formatDeltaDistance(delta, unit)
-                    : formatDistance(stats.dist, unit)}
+              {/* Desktop-only delta badge when inactive branch differs meaningfully from Main */}
+              {!isActive && delta !== null && Math.abs(delta) >= 50 && (
+                <span className="variant-meta mono hide-xs">
+                  {formatDeltaDistance(delta, unit)}
                 </span>
               )}
 
