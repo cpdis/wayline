@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
   Download,
   ExternalLink,
   Loader2,
@@ -331,29 +332,50 @@ export function ExportModal({
                       }}
                     >
                       <span>Activity:</span>
-                      <select
-                        aria-label="Garmin activity type"
-                        value={garminActivityType}
-                        onChange={(e) =>
-                          setSelectedActivityType(e.target.value as GarminActivityType)
-                        }
+                      <span
                         style={{
-                          height: 32,
-                          padding: '0 8px',
-                          borderRadius: 8,
-                          border: '1px solid var(--border-hairline)',
-                          background: 'var(--surface-solid)',
-                          color: 'var(--ink-950)',
-                          fontSize: 12.5,
-                          fontWeight: 500,
+                          position: 'relative',
+                          display: 'inline-flex',
+                          alignItems: 'center',
                         }}
                       >
-                        {GARMIN_ACTIVITY_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                        <select
+                          aria-label="Garmin activity type"
+                          value={garminActivityType}
+                          onChange={(e) =>
+                            setSelectedActivityType(e.target.value as GarminActivityType)
+                          }
+                          style={{
+                            appearance: 'none',
+                            WebkitAppearance: 'none',
+                            height: 32,
+                            padding: '0 30px 0 10px',
+                            borderRadius: 8,
+                            border: '1px solid var(--border-hairline)',
+                            background: 'var(--surface-solid)',
+                            color: 'var(--ink-950)',
+                            fontSize: 12.5,
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {GARMIN_ACTIVITY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          size={14}
+                          aria-hidden="true"
+                          style={{
+                            position: 'absolute',
+                            right: 9,
+                            pointerEvents: 'none',
+                            color: 'var(--ink-500)',
+                          }}
+                        />
+                      </span>
                     </label>
 
                     <button
