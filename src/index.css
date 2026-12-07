@@ -1038,6 +1038,7 @@ a,
   z-index: 50;
   background: var(--backdrop-scrim);
   backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1899,6 +1900,21 @@ a,
   }
   .variant-bar {
     touch-action: pan-x;
+  }
+  .modal-backdrop {
+    position: absolute;
+    top: calc(-1 * var(--safari-top-bleed));
+    bottom: calc(-1 * var(--safari-bottom-bleed));
+    left: 0;
+    right: 0;
+    padding: calc(var(--safari-top-bleed) + max(14px, env(safe-area-inset-top))) 14px
+      calc(var(--safari-bottom-bleed) + max(14px, env(safe-area-inset-bottom)));
+    touch-action: none;
+  }
+  .modal-card {
+    max-height: calc(
+      100dvh - max(14px, env(safe-area-inset-top)) - max(14px, env(safe-area-inset-bottom)) - 8px
+    );
   }
   .modal-card,
   .comment-messages {
