@@ -118,7 +118,8 @@ function normalizePresence(p: UserPresence): UserPresence {
 
 interface LiveblocksRoomShellProps {
   roomId: string;
-  publicKey: string;
+  publicKey?: string;
+  useAuthEndpoint?: boolean;
   profile: UserProfile;
   onAuthError?: (message: string) => void;
   children: React.ReactNode;
@@ -961,10 +962,16 @@ function LiveblocksBridge({
 export function LiveblocksRoomShell({
   roomId,
   publicKey,
+  useAuthEndpoint = false,
   profile,
   onAuthError,
   children,
 }: LiveblocksRoomShellProps) {
+  const profileRef = useRef(profile);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
   const [initialPresence] = useState<UserPresence>(() => ({
     userId: profile.userId,
     name: profile.name,
@@ -977,47 +984,85 @@ export function LiveblocksRoomShell({
     draggingCoord: null,
   }));
 
+  const authEndpoint = useCallback(
+    async (room?: string) => {
+      const res = await fetch('/api/liveblocks-auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          room: room || `wayline:${roomId}`,
+          userId: profileRef.current.userId,
+          name: profileRef.current.name,
+          color: sanitizeHexColor(profileRef.current.color),
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Unable to authorize live room (${res.status})`);
+      }
+      return res.json();
+    },
+    [roomId]
+  );
+
+  const innerRoom = (
+    <RoomProvider
+      id={`wayline:${roomId}`}
+      initialPresence={initialPresence}
+      initialStorage={() => ({
+        title: 'Untitled Course',
+        sport: 'run' as Sport,
+        defaultMode: 'trail' as RoutingMode,
+        chaosMode: false,
+        preferLaneways: false,
+        preferRoads: false,
+        waypointOrder: new LiveList<Lson>([]),
+        waypointsById: new LiveMap<string, Waypoint>(),
+        variants: new LiveMap<string, RouteVariant>(),
+        comments: new LiveMap<string, MapComment>(),
+        segmentCache: new LiveMap<string, SyncedRouteSegment>(),
+      })}
+    >
+      <ClientSideSuspense
+        fallback={
+          <div className="loading-screen">
+            <div className="loading-card">
+              <div className="spinner" />
+              <div>
+                <div className="loading-title">Connecting to Liveblocks Room…</div>
+                <div className="loading-sub">Room {roomId}</div>
+              </div>
+            </div>
+          </div>
+        }
+      >
+        <LiveblocksBridge roomId={roomId} profile={profile} onAuthError={onAuthError}>
+          {children}
+        </LiveblocksBridge>
+      </ClientSideSuspense>
+    </RoomProvider>
+  );
+
+  if (useAuthEndpoint) {
+    return (
+      <LiveblocksProvider
+        authEndpoint={authEndpoint}
+        throttle={32}
+        badgeLocation="bottom-left"
+      >
+        {innerRoom}
+      </LiveblocksProvider>
+    );
+  }
+
   return (
     <LiveblocksProvider
-      publicApiKey={publicKey}
+      publicApiKey={publicKey ?? ''}
       throttle={32}
       badgeLocation="bottom-left"
     >
-      <RoomProvider
-        id={`wayline:${roomId}`}
-        initialPresence={initialPresence}
-        initialStorage={() => ({
-          title: 'Untitled Course',
-          sport: 'run' as Sport,
-          defaultMode: 'trail' as RoutingMode,
-          chaosMode: false,
-          preferLaneways: false,
-          preferRoads: false,
-          waypointOrder: new LiveList<Lson>([]),
-          waypointsById: new LiveMap<string, Waypoint>(),
-          variants: new LiveMap<string, RouteVariant>(),
-          comments: new LiveMap<string, MapComment>(),
-          segmentCache: new LiveMap<string, SyncedRouteSegment>(),
-        })}
-      >
-        <ClientSideSuspense
-          fallback={
-            <div className="loading-screen">
-              <div className="loading-card">
-                <div className="spinner" />
-                <div>
-                  <div className="loading-title">Connecting to Liveblocks Room…</div>
-                  <div className="loading-sub">Room {roomId}</div>
-                </div>
-              </div>
-            </div>
-          }
-        >
-          <LiveblocksBridge roomId={roomId} profile={profile} onAuthError={onAuthError}>
-            {children}
-          </LiveblocksBridge>
-        </ClientSideSuspense>
-      </RoomProvider>
+      {innerRoom}
     </LiveblocksProvider>
   );
 }

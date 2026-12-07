@@ -13,6 +13,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/garmin/:action",
+      "destination": "/api/garmin?action=:action"
+    },
+    {
       "source": "/r/:roomId",
       "missing": [
         { "type": "header", "key": "sec-fetch-dest", "value": "document" }

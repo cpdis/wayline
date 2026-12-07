@@ -157,11 +157,51 @@ function RouteStudioWorkspace({
     () => (typeof window !== 'undefined' ? window.innerWidth > 600 : true)
   );
   const [followingId, setFollowingId] = useState<string | number | null>(null);
+  const [initialGarminReturn] = useState(() => {
+    if (typeof window === 'undefined') {
+      return { hasParam: false, openExport: false, toast: null as string | null };
+    }
+    const url = new URL(window.location.href);
+    const garminParam = url.searchParams.get('garmin');
+    if (!garminParam) {
+      return { hasParam: false, openExport: false, toast: null as string | null };
+    }
+    const reason = url.searchParams.get('garmin_reason');
+    if (garminParam === 'connected') {
+      return {
+        hasParam: true,
+        openExport: true,
+        toast: 'Garmin Connect linked — ready to send your course!',
+      };
+    }
+    if (garminParam === 'no_permission') {
+      return {
+        hasParam: true,
+        openExport: true,
+        toast: 'Garmin connected, but Course Import permission is disabled.',
+      };
+    }
+    if (garminParam === 'denied') {
+      return {
+        hasParam: true,
+        openExport: false,
+        toast: 'Garmin Connect authorization cancelled.',
+      };
+    }
+    const detail =
+      reason === 'invalid_state'
+        ? 'Session expired — please try connecting Garmin again.'
+        : reason === 'not_configured'
+          ? 'Garmin integration is not configured.'
+          : 'Could not complete Garmin Connect sign-in. Please try again.';
+    return { hasParam: true, openExport: false, toast: detail };
+  });
+
   const [setupOpen, setSetupOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(() => initialGarminReturn.openExport);
   const [routesOpen, setRoutesOpen] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(() => initialGarminReturn.toast);
 
   const [segmentsByVariantId, setSegmentsByVariantId] = useState<Record<string, RouteSegment[]>>(
     {}
@@ -172,6 +212,16 @@ function RouteStudioWorkspace({
   const showToast = useCallback((message: string) => {
     setToast(message);
   }, []);
+
+  // Strip ?garmin= OAuth callback query params from the URL once processed
+  useEffect(() => {
+    if (!initialGarminReturn.hasParam || typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('garmin') && !url.searchParams.has('garmin_reason')) return;
+    url.searchParams.delete('garmin');
+    url.searchParams.delete('garmin_reason');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  }, [initialGarminReturn.hasParam]);
 
   // Automatically keep the active route saved in local & cloud "My Routes" once edited
   const mainSegments = segmentsByVariantId[MAIN_VARIANT_ID] ?? EMPTY_SEGMENTS;
@@ -793,7 +843,10 @@ export default function App() {
     setProfile(next);
   }, []);
 
+  const [liveblocksDisabled, setLiveblocksDisabled] = useState(false);
+
   const handleResetToLocal = useCallback(() => {
+    setLiveblocksDisabled(true);
     setApiKeys((prev) => ({ ...prev, liveblocksPublicKey: '' }));
   }, []);
 
@@ -805,17 +858,21 @@ export default function App() {
     );
   }
 
-  const hasValidLiveblocksKey =
-    apiKeys.liveblocksPublicKey.startsWith('pk_dev_') ||
-    apiKeys.liveblocksPublicKey.startsWith('pk_prod_');
+  const useServerLiveblocksAuth = !import.meta.env.DEV && !liveblocksDisabled;
+  const hasValidDevLiveblocksKey =
+    import.meta.env.DEV &&
+    !liveblocksDisabled &&
+    (apiKeys.liveblocksPublicKey.startsWith('pk_dev_') ||
+      apiKeys.liveblocksPublicKey.startsWith('pk_prod_'));
 
-  if (hasValidLiveblocksKey) {
+  if (useServerLiveblocksAuth || hasValidDevLiveblocksKey) {
     return (
       <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
         <LiveblocksRoomShell
-          key={`${roomId}:${apiKeys.liveblocksPublicKey}`}
+          key={`${roomId}:${useServerLiveblocksAuth ? 'auth' : apiKeys.liveblocksPublicKey}`}
           roomId={roomId}
-          publicKey={apiKeys.liveblocksPublicKey}
+          useAuthEndpoint={useServerLiveblocksAuth}
+          publicKey={useServerLiveblocksAuth ? undefined : apiKeys.liveblocksPublicKey}
           profile={profile}
         >
           <RouteStudioWorkspace

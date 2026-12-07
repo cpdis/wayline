@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@liveblocks/client": "^3.25.2",
+    "@liveblocks/node": "^3.25.2",
     "@liveblocks/react": "^3.25.2",
     "@resvg/resvg-js": "^2.6.2",
     "@supabase/supabase-js": "^2.120.0",

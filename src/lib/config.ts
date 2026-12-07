@@ -86,7 +86,10 @@ export function getBuiltInKeyStatus(): {
   stadia: boolean;
 } {
   return {
-    liveblocks: Boolean((import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY || '').trim()),
+    // In production, Liveblocks connects via server-side /api/liveblocks-auth using LIVEBLOCKS_SECRET_KEY
+    liveblocks: import.meta.env.DEV
+      ? Boolean((import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY || '').trim())
+      : true,
     mapbox: Boolean((import.meta.env.VITE_MAPBOX_TOKEN || '').trim()),
     // In production, Stadia routing is served strictly via server-side /api/route & /api/elevation
     stadia: import.meta.env.DEV
@@ -99,8 +102,10 @@ export function loadApiKeys(): ApiKeysConfig {
   const custom = loadCustomApiKeys();
 
   return {
-    liveblocksPublicKey:
-      custom.liveblocksPublicKey || (import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY || '').trim(),
+    // Never ship or use a browser-side Liveblocks public key in production builds
+    liveblocksPublicKey: import.meta.env.DEV
+      ? custom.liveblocksPublicKey || (import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY || '').trim()
+      : '',
     mapboxToken: custom.mapboxToken || (import.meta.env.VITE_MAPBOX_TOKEN || '').trim(),
     // Never ship or use a browser-side Stadia key in production builds
     stadiaApiKey: import.meta.env.DEV
