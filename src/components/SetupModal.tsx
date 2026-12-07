@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Check, Monitor, Moon, Sun, User, X } from 'lucide-react';
 import type { UserProfile } from '../types/route';
 import { COLLABORATOR_COLORS } from '../lib/config';
@@ -30,12 +30,6 @@ export function SetupModal({
 }: SetupModalProps) {
   const [name, setName] = useState(profile.name);
   const [color, setColor] = useState(profile.color);
-
-  useEffect(() => {
-    if (!open) return;
-    setName(profile.name);
-    setColor(profile.color);
-  }, [open, profile.name, profile.color]);
 
   if (!open) return null;
 

@@ -103,6 +103,14 @@ export const VariantBar = memo(function VariantBar({
   }, [spiceOpen]);
 
   useEffect(() => {
+    if (spiceAbortRef.current) {
+      spiceAbortRef.current.abort();
+      spiceAbortRef.current = null;
+      setSpicingMode(null);
+    }
+  }, [activeVariantId]);
+
+  useEffect(() => {
     return () => {
       spiceAbortRef.current?.abort();
     };

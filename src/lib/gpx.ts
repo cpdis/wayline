@@ -43,12 +43,16 @@ function flattenTrackPoints(segments: RouteSegment[]): FlattenedPoint[] {
   let cumDist = 0;
 
   for (let s = 0; s < segments.length; s++) {
-    const pts = segments[s].coords;
+    const seg = segments[s];
+    if (!seg) continue;
+    const pts = seg.coords;
     for (let i = 0; i < pts.length; i++) {
       if (s > 0 && i === 0) continue;
-      const [lng, lat, ele] = pts[i];
-      if (result.length > 0) {
-        const prev = result[result.length - 1];
+      const pt = pts[i];
+      if (!pt) continue;
+      const [lng, lat, ele] = pt;
+      const prev = result[result.length - 1];
+      if (prev) {
         cumDist += haversineMeters(prev.lng, prev.lat, lng, lat);
       }
       result.push({ lng, lat, ele, distMeters: cumDist });
@@ -84,7 +88,9 @@ function findNearestTrackPointIndex(
   let bestIdx = 0;
   let bestDist = Infinity;
   for (let i = 0; i < pts.length; i++) {
-    const d = haversineMeters(pts[i].lng, pts[i].lat, lng, lat);
+    const pt = pts[i];
+    if (!pt) continue;
+    const d = haversineMeters(pt.lng, pt.lat, lng, lat);
     if (d < bestDist) {
       bestDist = d;
       bestIdx = i;
@@ -123,8 +129,8 @@ export function generateGpxString(payload: ExportPayload): string {
   // Optional map comments as course notes
   if (includeCommentPins) {
     for (const c of comments) {
-      if (c.resolved || c.messages.length === 0) continue;
       const first = c.messages[0];
+      if (c.resolved || !first) continue;
       lines.push(`  <wpt lat="${c.lat.toFixed(6)}" lon="${c.lng.toFixed(6)}">`);
       lines.push(`    <name>${escapeXml(first.text.slice(0, 40))}</name>`);
       lines.push(
@@ -161,7 +167,8 @@ export function generateTcxString(payload: ExportPayload): string {
   const { meta, segments, comments, includeTurnCues, includeCommentPins } = payload;
   const pts = flattenTrackPoints(segments);
   const safeName = escapeXml((meta.title.trim() || 'Wayline Course').slice(0, 48));
-  const totalDist = pts.length > 0 ? pts[pts.length - 1].distMeters : 0;
+  const lastPt = pts[pts.length - 1];
+  const totalDist = lastPt ? lastPt.distMeters : 0;
   const totalAscent = segments.reduce((acc, s) => acc + s.ascentMeters, 0);
   const totalSeconds = Math.max(
     1,
@@ -182,19 +189,18 @@ export function generateTcxString(payload: ExportPayload): string {
     `      <Name>${safeName}</Name>`,
   ];
 
-  if (pts.length >= 2) {
-    const first = pts[0];
-    const last = pts[pts.length - 1];
+  const firstPt = pts[0];
+  if (pts.length >= 2 && firstPt && lastPt) {
     lines.push('      <Lap>');
     lines.push(`        <TotalTimeSeconds>${totalSeconds.toFixed(1)}</TotalTimeSeconds>`);
     lines.push(`        <DistanceMeters>${totalDist.toFixed(1)}</DistanceMeters>`);
     lines.push('        <BeginPosition>');
-    lines.push(`          <LatitudeDegrees>${first.lat.toFixed(6)}</LatitudeDegrees>`);
-    lines.push(`          <LongitudeDegrees>${first.lng.toFixed(6)}</LongitudeDegrees>`);
+    lines.push(`          <LatitudeDegrees>${firstPt.lat.toFixed(6)}</LatitudeDegrees>`);
+    lines.push(`          <LongitudeDegrees>${firstPt.lng.toFixed(6)}</LongitudeDegrees>`);
     lines.push('        </BeginPosition>');
     lines.push('        <EndPosition>');
-    lines.push(`          <LatitudeDegrees>${last.lat.toFixed(6)}</LatitudeDegrees>`);
-    lines.push(`          <LongitudeDegrees>${last.lng.toFixed(6)}</LongitudeDegrees>`);
+    lines.push(`          <LatitudeDegrees>${lastPt.lat.toFixed(6)}</LatitudeDegrees>`);
+    lines.push(`          <LongitudeDegrees>${lastPt.lng.toFixed(6)}</LongitudeDegrees>`);
     lines.push('        </EndPosition>');
     lines.push('        <Intensity>Active</Intensity>');
     lines.push('      </Lap>');
@@ -228,8 +234,10 @@ export function generateTcxString(payload: ExportPayload): string {
     for (const seg of segments) {
       for (const m of seg.maneuvers) {
         const idx = findNearestTrackPointIndex(pts, m.lng, m.lat);
+        const nearest = pts[idx];
+        if (!nearest) continue;
         coursePoints.push({
-          dist: pts[idx].distMeters,
+          dist: nearest.distMeters,
           lat: m.lat,
           lng: m.lng,
           name: m.instruction.trim().slice(0, 15),
@@ -242,11 +250,13 @@ export function generateTcxString(payload: ExportPayload): string {
 
   if (pts.length > 0 && includeCommentPins) {
     for (const c of comments) {
-      if (c.resolved || c.messages.length === 0) continue;
       const first = c.messages[0];
+      if (c.resolved || !first) continue;
       const idx = findNearestTrackPointIndex(pts, c.lng, c.lat);
+      const nearest = pts[idx];
+      if (!nearest) continue;
       coursePoints.push({
-        dist: pts[idx].distMeters,
+        dist: nearest.distMeters,
         lat: c.lat,
         lng: c.lng,
         name: first.text.trim().slice(0, 15),

@@ -18,6 +18,7 @@ function sameLines(a: OverlayLine[], b: OverlayLine[]): boolean {
   for (let i = 0; i < a.length; i++) {
     const la = a[i];
     const lb = b[i];
+    if (!la || !lb) return false;
     if (
       la.color !== lb.color ||
       la.width !== lb.width ||
@@ -28,7 +29,9 @@ function sameLines(a: OverlayLine[], b: OverlayLine[]): boolean {
       return false;
     }
     for (let j = 0; j < la.coords.length; j++) {
-      if (la.coords[j][0] !== lb.coords[j][0] || la.coords[j][1] !== lb.coords[j][1]) {
+      const ca = la.coords[j];
+      const cb = lb.coords[j];
+      if (!ca || !cb || ca[0] !== cb[0] || ca[1] !== cb[1]) {
         return false;
       }
     }
@@ -210,9 +213,12 @@ export class MapOverlay {
       }
 
       const line = lines[i];
+      if (!line) continue;
       let pointsStr = '';
       for (let j = 0; j < line.coords.length; j++) {
-        const pt = this.map.project(line.coords[j]);
+        const coord = line.coords[j];
+        if (!coord) continue;
+        const pt = this.map.project(coord);
         if (j > 0) pointsStr += ' ';
         pointsStr += `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
       }

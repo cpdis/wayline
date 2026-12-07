@@ -287,22 +287,31 @@ function RouteStudioWorkspace({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTool, handleToolChange, undo, redo]);
 
-  // Clear Follow Mode if followed friend disconnects
-  useEffect(() => {
-    if (followingId === null) return;
-    const stillHere = slowOthers.some((o) => o.connectionId === followingId);
-    if (!stillHere) setFollowingId(null);
-  }, [slowOthers, followingId]);
+  // Derive active follow target without cascading setState-in-effect when a followed peer disconnects
+  const followedPeer = useMemo(
+    () => (followingId !== null ? slowOthers.find((o) => o.connectionId === followingId) ?? null : null),
+    [slowOthers, followingId]
+  );
+  const activeFollowingId = followedPeer ? followedPeer.connectionId : null;
 
   // RouteEngine orchestrator (Phase 1e): decoupled per-variant routing with debounce, smart abort & stale display
   const engineRef = useRef<RouteEngine | null>(null);
   const cacheSegmentsRef = useRef(cacheSegments);
-  cacheSegmentsRef.current = cacheSegments;
+  const apiKeysRef = useRef(apiKeys);
+  const metaTitleRef = useRef(meta.title);
+  const transportModeRef = useRef(transportMode);
+
+  useEffect(() => {
+    cacheSegmentsRef.current = cacheSegments;
+    apiKeysRef.current = apiKeys;
+    metaTitleRef.current = meta.title;
+    transportModeRef.current = transportMode;
+  });
 
   useEffect(() => {
     const routingFlags = routingByVariantRef.current;
     const engine = new RouteEngine({
-      keys: apiKeys,
+      keys: apiKeysRef.current,
       onSegments: (variantId, nextSegments, routing) => {
         routingFlags[variantId] = routing;
         const anyRouting = Object.values(routingFlags).some(Boolean);
@@ -325,7 +334,6 @@ function RouteStudioWorkspace({
       engineRef.current = null;
       routingByVariantRef.current = {};
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showToast]);
 
   useEffect(() => {
@@ -405,11 +413,6 @@ function RouteStudioWorkspace({
         : meta,
     [meta, activeVariant]
   );
-
-  const metaTitleRef = useRef(meta.title);
-  metaTitleRef.current = meta.title;
-  const transportModeRef = useRef(transportMode);
-  transportModeRef.current = transportMode;
 
   const handleCopyShareLink = useCallback(async () => {
     const shareUrl = window.location.href;
@@ -512,11 +515,6 @@ function RouteStudioWorkspace({
     [onSaveProfile, showToast]
   );
 
-  const followedPeer = useMemo(
-    () => slowOthers.find((o) => o.connectionId === followingId) ?? null,
-    [slowOthers, followingId]
-  );
-
   return (
     <main className="app-shell">
       <h1
@@ -540,7 +538,7 @@ function RouteStudioWorkspace({
         segments={activeSegments}
         activeColor={activeColor}
         inactiveVariants={inactiveVariants}
-        followingId={followingId}
+        followingId={activeFollowingId}
         onStopFollowing={handleStopFollowing}
         onToolUsed={handleToolUsed}
       />
@@ -548,7 +546,7 @@ function RouteStudioWorkspace({
       <TopHud
         activeTool={activeTool}
         onChangeTool={handleToolChange}
-        followingId={followingId}
+        followingId={activeFollowingId}
         onToggleFollow={handleToggleFollow}
         onCopyShareLink={handleCopyShareLink}
         onOpenExport={handleOpenExport}

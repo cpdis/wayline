@@ -1,3 +1,5 @@
+import { guardApiRequest } from './_guard.js';
+
 type DiscoverKind = 'laneways' | 'trails';
 
 interface DiscoverRequestBody {
@@ -249,6 +251,9 @@ async function queryOverpassFallback(
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const blocked = guardApiRequest(request, 'discover', 30);
+  if (blocked) return blocked;
+
   let body: DiscoverRequestBody;
   try {
     const rawBody = await request.text();
@@ -273,9 +278,18 @@ export async function POST(request: Request): Promise<Response> {
 
   // Clamp bbox span to prevent huge queries (max ~0.45 deg ≈ 50 km per axis)
   const [south, west, north, east] = bbox;
-  if (north <= south || east <= west || north - south > 0.45 || east - west > 0.45) {
+  if (
+    south < -90 ||
+    north > 90 ||
+    west < -180 ||
+    east > 180 ||
+    north <= south ||
+    east <= west ||
+    north - south > 0.45 ||
+    east - west > 0.45
+  ) {
     return Response.json(
-      { error: 'Route bounding box too large for local feature discovery' },
+      { error: 'Route bounding box invalid or too large for local feature discovery' },
       { status: 400 }
     );
   }

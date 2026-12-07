@@ -65,6 +65,8 @@ interface VariantState {
   debounceTimer: ReturnType<typeof setTimeout> | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
   retryAttempt: number;
+  retryExhausted: boolean;
+  transientToastShown: boolean;
 }
 
 function makePrefsKey(prefs: RoutingPreferences): string {
@@ -163,12 +165,17 @@ export class RouteEngine {
           debounceTimer: null,
           retryTimer: null,
           retryAttempt: 0,
+          retryExhausted: false,
+          transientToastShown: false,
         };
         this.variants.set(input.id, st);
       } else {
         const waypointsChanged =
           st.waypoints.length !== input.waypoints.length ||
-          st.waypoints.some((w, idx) => !sameWaypointCoord(w, input.waypoints[idx]));
+          st.waypoints.some((w, idx) => {
+            const incoming = input.waypoints[idx];
+            return !incoming || !sameWaypointCoord(w, incoming);
+          });
         const prefsChanged = st.prefsKey !== nextPrefsKey;
 
         st.waypoints = input.waypoints;
@@ -178,6 +185,8 @@ export class RouteEngine {
         if (sportChanged || prefsChanged || waypointsChanged) {
           // Reset transient backoff when the user makes a fresh edit
           st.retryAttempt = 0;
+          st.retryExhausted = false;
+          st.transientToastShown = false;
           if (st.retryTimer) {
             clearTimeout(st.retryTimer);
             st.retryTimer = null;
@@ -245,6 +254,7 @@ export class RouteEngine {
 
       for (let i = 0; i < run.runWaypoints.length; i++) {
         const snapWp = run.runWaypoints[i];
+        if (!snapWp) continue;
         const current = byId.get(snapWp.id);
         if (!current) {
           invalidated = true;
@@ -318,12 +328,18 @@ export class RouteEngine {
       const status = imm.statuses[i];
       const epKey = imm.endpointKeys[i];
       const ctxKey = imm.expectedKeys[i];
+      const wpFrom = wps[i];
+      const wpTo = wps[i + 1];
+      if (!status || !epKey || !ctxKey || !wpFrom || !wpTo) continue;
 
       if (status === 'fresh') {
         st.placeholders.delete(epKey);
         st.pendingGeometry.delete(epKey);
-        display[i] = imm.segments[i]!;
-        continue;
+        const freshSeg = imm.segments[i];
+        if (freshSeg) {
+          display[i] = freshSeg;
+          continue;
+        }
       }
 
       if (!coveredEndpoints.has(epKey)) {
@@ -337,24 +353,26 @@ export class RouteEngine {
         continue;
       }
 
-      if (status === 'stale' && imm.segments[i]) {
+      const staleSeg = imm.segments[i];
+      if (status === 'stale' && staleSeg) {
         st.placeholders.delete(epKey);
-        display[i] = imm.segments[i]!;
+        display[i] = staleSeg;
         continue;
       }
 
       // Reuse existing placeholder by endpointKey to keep object identity stable across appends
       let ph = st.placeholders.get(epKey);
       if (!ph) {
-        ph = buildPlaceholderSegment(wps[i], wps[i + 1], this.sport, ctxKey);
+        ph = buildPlaceholderSegment(wpFrom, wpTo, this.sport, ctxKey);
         st.placeholders.set(epKey, ph);
       }
       display[i] = ph;
     }
 
-    const isRouting = st.inFlight.size > 0 || (hasUncoveredDirty && st.retryTimer === null);
+    const canScheduleMore = hasUncoveredDirty && !st.retryExhausted;
+    const isRouting = st.inFlight.size > 0 || (canScheduleMore && st.retryTimer === null);
     this.emitIfChanged(st, display, isRouting);
-    return { needsNetwork: hasUncoveredDirty };
+    return { needsNetwork: canScheduleMore };
   }
 
   private emitIfChanged(st: VariantState, next: RouteSegment[], routing: boolean): void {
@@ -382,7 +400,7 @@ export class RouteEngine {
 
   private scheduleDebounce(st: VariantState): void {
     if (this.disposed) return;
-    if (st.retryTimer) return; // Waiting on transient backoff timer
+    if (st.retryTimer || st.retryExhausted) return; // Waiting on backoff timer or halted after exhaustion
     if (st.debounceTimer) {
       clearTimeout(st.debounceTimer);
     }
@@ -402,7 +420,7 @@ export class RouteEngine {
 
   private pumpVariant(st: VariantState): void {
     if (this.disposed) return;
-    if (st.retryTimer !== null) return;
+    if (st.retryTimer !== null || st.retryExhausted) return;
     if (st.waypoints.length < 2) return;
     if (st.inFlight.size >= this.maxConcurrentPerVariant) return;
     if (this.totalInFlight >= this.maxConcurrentTotal) return;
@@ -424,20 +442,28 @@ export class RouteEngine {
       st.inFlight.size < this.maxConcurrentPerVariant &&
       this.totalInFlight < this.maxConcurrentTotal
     ) {
-      if (imm.statuses[i] === 'fresh' || coveredEndpoints.has(imm.endpointKeys[i])) {
+      const epKey = imm.endpointKeys[i];
+      if (!epKey || imm.statuses[i] === 'fresh' || coveredEndpoints.has(epKey)) {
         i++;
         continue;
       }
 
-      const mode = wps[i + 1].modeFromPrev;
+      const destWp = wps[i + 1];
+      if (!destWp) break;
+      const mode = destWp.modeFromPrev;
       let end = i;
-      while (
-        end + 1 < legCount &&
-        imm.statuses[end + 1] !== 'fresh' &&
-        !coveredEndpoints.has(imm.endpointKeys[end + 1]) &&
-        wps[end + 2].modeFromPrev === mode &&
-        end + 1 - i + 1 <= maxChunk
-      ) {
+      while (end + 1 < legCount && end + 1 - i + 1 <= maxChunk) {
+        const nextEp = imm.endpointKeys[end + 1];
+        const nextDest = wps[end + 2];
+        if (
+          !nextEp ||
+          !nextDest ||
+          imm.statuses[end + 1] === 'fresh' ||
+          coveredEndpoints.has(nextEp) ||
+          nextDest.modeFromPrev !== mode
+        ) {
+          break;
+        }
         end++;
       }
 
@@ -495,8 +521,9 @@ export class RouteEngine {
         if (this.disposed || controller.signal.aborted) return;
         let changed = false;
         pendingSegments.forEach((seg, idx) => {
-          if (seg) {
-            st.pendingGeometry.set(endpointKeys[idx], seg);
+          const ep = endpointKeys[idx];
+          if (seg && ep) {
+            st.pendingGeometry.set(ep, seg);
             changed = true;
           }
         });
@@ -517,7 +544,14 @@ export class RouteEngine {
         for (const ep of endpointKeys) {
           st.pendingGeometry.delete(ep);
         }
+
+        // A succeeding run proves upstream is healthy: reset backoff and clear any stale retry timer
         st.retryAttempt = 0;
+        st.retryExhausted = false;
+        if (st.retryTimer) {
+          clearTimeout(st.retryTimer);
+          st.retryTimer = null;
+        }
 
         // Only forward segments that match the current context (avoid syncing stale keys if appended mid-flight)
         const activeKeys = this.getActiveKeysAcrossAllVariants();
@@ -529,14 +563,9 @@ export class RouteEngine {
           this.onComputed(toSync, activeKeys);
         }
 
-        const { needsNetwork } = this.reconcileAndEmit(st);
-        if (needsNetwork) {
-          // Follow-up immediately (e.g. an append arrived while this run was in flight)
-          this.pumpAll();
-        } else {
-          // Free slot may unblock another waiting variant
-          this.pumpAll();
-        }
+        this.reconcileAndEmit(st);
+        // Pump immediately: handles any append that arrived in flight or unblocks waiting variants
+        this.pumpAll();
       })
       .catch((err: unknown) => {
         if (this.disposed) return;
@@ -550,22 +579,39 @@ export class RouteEngine {
         }
 
         if (isTransientRoutingError(err)) {
+          if (st.retryExhausted) {
+            // Another concurrent run already exhausted retries & notified — just sync spinner state
+            this.reconcileAndEmit(st);
+            return;
+          }
           const delay = this.retryBackoffMs[st.retryAttempt];
           if (delay !== undefined) {
             st.retryAttempt++;
             if (st.retryTimer) clearTimeout(st.retryTimer);
-            // Clear spinner while waiting for backoff retry, keeping optimistic segments
-            this.reconcileAndEmit(st);
+            // Set retryTimer BEFORE reconcileAndEmit so the routing spinner clears during backoff
             st.retryTimer = setTimeout(() => {
               st.retryTimer = null;
               this.pumpAll();
             }, delay);
+            this.reconcileAndEmit(st);
           } else {
-            // Exhausted retries: keep optimistic segments, clear spinner, notify once
-            this.emitIfChanged(st, st.lastEmitted ?? [], false);
-            this.onTransientFailure?.(
-              'Routing service is temporarily busy — click or drag a waypoint to retry.'
-            );
+            // Exhausted retries: halt automatic retries until user edits, clear timers & spinner, notify once per edit
+            st.retryExhausted = true;
+            if (st.debounceTimer) {
+              clearTimeout(st.debounceTimer);
+              st.debounceTimer = null;
+            }
+            if (st.retryTimer) {
+              clearTimeout(st.retryTimer);
+              st.retryTimer = null;
+            }
+            this.reconcileAndEmit(st);
+            if (!st.transientToastShown) {
+              st.transientToastShown = true;
+              this.onTransientFailure?.(
+                'Routing service is temporarily busy — click or drag a waypoint to retry.'
+              );
+            }
           }
         } else {
           this.reconcileAndEmit(st);

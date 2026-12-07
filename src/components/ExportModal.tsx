@@ -40,7 +40,10 @@ export function ExportModal({
   if (!open) return null;
 
   const totalDist = segments.reduce((acc, s) => acc + s.distanceMeters, 0);
-  const totalAscent = segments.reduce((acc, s) => acc + s.ascentMeters, 0);
+  const totalAscent = segments.reduce(
+    (acc, s) => acc + (s.elevationPending ? 0 : s.ascentMeters),
+    0
+  );
   const totalPts = segments.reduce((acc, s) => acc + s.coords.length, 0);
   const cueCount = segments.reduce((acc, s) => acc + s.maneuvers.length, 0);
   const openComments = comments.filter((c) => !c.resolved).length;

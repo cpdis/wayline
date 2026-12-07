@@ -127,13 +127,15 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     const areaChunks: string[] = [];
     let run: typeof points = [];
     const flushRun = () => {
-      if (run.length >= 2) {
+      const firstPt = run[0];
+      const lastPt = run[run.length - 1];
+      if (run.length >= 2 && firstPt && lastPt) {
         const lp = run
           .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
           .join(' ');
         lineChunks.push(lp);
         areaChunks.push(
-          `${lp} L ${run[run.length - 1].x.toFixed(1)} ${height} L ${run[0].x.toFixed(1)} ${height} Z`
+          `${lp} L ${lastPt.x.toFixed(1)} ${height} L ${firstPt.x.toFixed(1)} ${height} Z`
         );
       }
       run = [];
@@ -192,7 +194,9 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     let best = 0;
     let bestDiff = Infinity;
     for (let i = 0; i < samples.length; i++) {
-      const diff = Math.abs(samples[i].distanceMeters - targetDist);
+      const sample = samples[i];
+      if (!sample) continue;
+      const diff = Math.abs(sample.distanceMeters - targetDist);
       if (diff < bestDiff) {
         bestDiff = diff;
         best = i;
@@ -202,10 +206,11 @@ export const ElevationDrawer = memo(function ElevationDrawer({
 
     // Trace the full-resolution route polyline smoothly instead of jumping between downsampled samples (Phase 2c)
     const exactPt = interpolatePointAtDistance(segments, targetDist);
+    const bestSample = samples[best];
     if (exactPt) {
       onHoverPoint(exactPt);
-    } else if (samples[best]) {
-      onHoverPoint([samples[best].lng, samples[best].lat]);
+    } else if (bestSample) {
+      onHoverPoint([bestSample.lng, bestSample.lat]);
     }
   };
 

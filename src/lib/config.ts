@@ -30,7 +30,7 @@ export function generateRoomId(): string {
   crypto.getRandomValues(bytes);
   let raw = '';
   for (let i = 0; i < 12; i++) {
-    raw += chars[bytes[i] % chars.length];
+    raw += chars[(bytes[i] ?? 0) % chars.length] ?? 'a';
   }
   return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
 }
@@ -41,12 +41,12 @@ export function generateRoomId(): string {
  */
 export function resolveRoomIdFromUrl(): string {
   const url = new URL(window.location.href);
-  const pathMatch = url.pathname.match(/^\/r\/([a-zA-Z0-9_-]{4,40})$/);
-  if (pathMatch) {
+  const pathMatch = url.pathname.match(/^\/r\/([a-zA-Z0-9_-]{6,40})$/);
+  if (pathMatch && pathMatch[1]) {
     return pathMatch[1];
   }
   const queryRoom = url.searchParams.get('room');
-  if (queryRoom && /^[a-zA-Z0-9_-]{4,40}$/.test(queryRoom)) {
+  if (queryRoom && /^[a-zA-Z0-9_-]{6,40}$/.test(queryRoom)) {
     return queryRoom;
   }
 
@@ -76,7 +76,7 @@ export function loadCustomApiKeys(): ApiKeysConfig {
   return {
     liveblocksPublicKey: (stored.liveblocksPublicKey || '').trim(),
     mapboxToken: (stored.mapboxToken || '').trim(),
-    stadiaApiKey: (stored.stadiaApiKey || '').trim(),
+    stadiaApiKey: import.meta.env.DEV ? (stored.stadiaApiKey || '').trim() : '',
   };
 }
 
@@ -88,7 +88,10 @@ export function getBuiltInKeyStatus(): {
   return {
     liveblocks: Boolean((import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY || '').trim()),
     mapbox: Boolean((import.meta.env.VITE_MAPBOX_TOKEN || '').trim()),
-    stadia: Boolean((import.meta.env.VITE_STADIA_API_KEY || '').trim()),
+    // In production, Stadia routing is served strictly via server-side /api/route & /api/elevation
+    stadia: import.meta.env.DEV
+      ? Boolean((import.meta.env.VITE_STADIA_API_KEY || '').trim())
+      : true,
   };
 }
 
@@ -99,7 +102,10 @@ export function loadApiKeys(): ApiKeysConfig {
     liveblocksPublicKey:
       custom.liveblocksPublicKey || (import.meta.env.VITE_LIVEBLOCKS_PUBLIC_KEY || '').trim(),
     mapboxToken: custom.mapboxToken || (import.meta.env.VITE_MAPBOX_TOKEN || '').trim(),
-    stadiaApiKey: custom.stadiaApiKey || (import.meta.env.VITE_STADIA_API_KEY || '').trim(),
+    // Never ship or use a browser-side Stadia key in production builds
+    stadiaApiKey: import.meta.env.DEV
+      ? custom.stadiaApiKey || (import.meta.env.VITE_STADIA_API_KEY || '').trim()
+      : '',
   };
 }
 
@@ -124,9 +130,10 @@ export function loadUserProfile(): UserProfile {
     // Fall back to fresh random profile
   }
 
-  const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
-  const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)];
-  const color = COLLABORATOR_COLORS[Math.floor(Math.random() * COLLABORATOR_COLORS.length)];
+  const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)] ?? 'Swift';
+  const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)] ?? 'Runner';
+  const color =
+    COLLABORATOR_COLORS[Math.floor(Math.random() * COLLABORATOR_COLORS.length)] ?? '#2563EB';
 
   const profile: UserProfile = {
     userId: createId('usr'),

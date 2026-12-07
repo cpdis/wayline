@@ -160,15 +160,18 @@ export function computeElevationGainLoss(coords: [number, number, number][]): {
   ascent: number;
   descent: number;
 } {
-  if (coords.length < 2) return { ascent: 0, descent: 0 };
+  const first = coords[0];
+  if (coords.length < 2 || !first) return { ascent: 0, descent: 0 };
 
   // Light hysteresis filter (1.5m threshold) avoids noisy DEM jitter inflating climb
   let ascent = 0;
   let descent = 0;
-  let anchorEle = coords[0][2];
+  let anchorEle = first[2];
 
   for (let i = 1; i < coords.length; i++) {
-    const ele = coords[i][2];
+    const pt = coords[i];
+    if (!pt) continue;
+    const ele = pt[2];
     const diff = ele - anchorEle;
     if (diff >= 1.5) {
       ascent += diff;
@@ -196,7 +199,11 @@ function getSegmentCumDists(seg: RouteSegment): Float64Array {
   cached = new Float64Array(pts.length);
   let total = 0;
   for (let i = 1; i < pts.length; i++) {
-    total += haversineMeters(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    if (prev && cur) {
+      total += haversineMeters(prev[0], prev[1], cur[0], cur[1]);
+    }
     cached[i] = total;
   }
   segmentCumDistCache.set(seg, cached);
@@ -218,6 +225,7 @@ export function interpolatePointAtDistance(
 
   for (let s = 0; s < segments.length; s++) {
     const seg = segments[s];
+    if (!seg) continue;
     const pts = seg.coords;
     if (pts.length === 0) continue;
 
@@ -231,20 +239,24 @@ export function interpolatePointAtDistance(
       let hi = pts.length - 1;
       while (lo + 1 < hi) {
         const mid = (lo + hi) >> 1;
-        if (cum[mid] <= localTarget) lo = mid;
+        if ((cum[mid] ?? 0) <= localTarget) lo = mid;
         else hi = mid;
       }
-      const d0 = cum[lo];
-      const d1 = cum[hi];
+      const d0 = cum[lo] ?? 0;
+      const d1 = cum[hi] ?? d0;
       const span = d1 - d0;
       const t = span > 1e-6 ? Math.max(0, Math.min(1, (localTarget - d0) / span)) : 0;
       const p0 = pts[lo];
       const p1 = pts[hi];
+      if (!p0 || !p1) continue;
       return [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
     }
 
     offset += segLen;
-    lastCoord = [pts[pts.length - 1][0], pts[pts.length - 1][1]];
+    const segEnd = pts[pts.length - 1];
+    if (segEnd) {
+      lastCoord = [segEnd[0], segEnd[1]];
+    }
   }
 
   return lastCoord;
@@ -256,13 +268,16 @@ export function buildElevationSamples(segments: RouteSegment[]): ElevationSample
 
   for (let s = 0; s < segments.length; s++) {
     const seg = segments[s];
+    if (!seg) continue;
     const pts = seg.coords;
     const isPending = Boolean(seg.elevationPending);
     for (let i = 0; i < pts.length; i++) {
       if (s > 0 && i === 0) continue; // skip duplicate junction point
-      const [lng, lat, ele] = pts[i];
-      if (raw.length > 0) {
-        const prev = raw[raw.length - 1];
+      const pt = pts[i];
+      if (!pt) continue;
+      const [lng, lat, ele] = pt;
+      const prev = raw[raw.length - 1];
+      if (prev) {
         cumDist += haversineMeters(prev.lng, prev.lat, lng, lat);
       }
       raw.push({ dist: cumDist, ele, lng, lat, pending: isPending });
@@ -276,17 +291,20 @@ export function buildElevationSamples(segments: RouteSegment[]): ElevationSample
   const step = Math.max(1, Math.floor(raw.length / maxPoints));
   const sampled: typeof raw = [];
   for (let i = 0; i < raw.length; i++) {
-    const isTransition = i > 0 && raw[i].pending !== raw[i - 1].pending;
+    const cur = raw[i];
+    if (!cur) continue;
+    const prevRaw = i > 0 ? raw[i - 1] : undefined;
+    const isTransition = Boolean(prevRaw && cur.pending !== prevRaw.pending);
     if (i % step === 0 || isTransition || i === raw.length - 1) {
-      if (sampled[sampled.length - 1] !== raw[i]) {
-        sampled.push(raw[i]);
+      if (sampled[sampled.length - 1] !== cur) {
+        sampled.push(cur);
       }
     }
   }
 
   return sampled.map((pt, idx) => {
-    const prev = sampled[Math.max(0, idx - 1)];
-    const next = sampled[Math.min(sampled.length - 1, idx + 1)];
+    const prev = sampled[Math.max(0, idx - 1)] ?? pt;
+    const next = sampled[Math.min(sampled.length - 1, idx + 1)] ?? pt;
     const runDist = next.dist - prev.dist;
     const rise = next.ele - prev.ele;
     const grade =
@@ -360,9 +378,13 @@ export function findClosestSegmentIndex(
   let bestDist = Infinity;
 
   for (let s = 0; s < segments.length; s++) {
-    const coords = segments[s].coords;
+    const seg = segments[s];
+    if (!seg) continue;
+    const coords = seg.coords;
     for (let i = 0; i < coords.length; i++) {
-      const d = haversineMeters(lng, lat, coords[i][0], coords[i][1]);
+      const pt = coords[i];
+      if (!pt) continue;
+      const d = haversineMeters(lng, lat, pt[0], pt[1]);
       if (d < bestDist) {
         bestDist = d;
         bestIdx = s;

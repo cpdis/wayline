@@ -39,6 +39,7 @@ import {
   RoomActionsContext,
   RoomDocumentContext,
   RoomPresenceStoreContext,
+  sanitizeHexColor,
   type ConnectionState,
   type MutablePresenceStore,
   type RoomActionsContextValue,
@@ -47,6 +48,21 @@ import {
 
 const MAX_SYNCED_SEGMENTS = 120;
 const PRUNE_TARGET_SEGMENTS = 85;
+
+const decodedSegmentCache = new Map<string, RouteSegment>();
+
+function getOrDecodeSegment(key: string, raw: SyncedRouteSegment): RouteSegment {
+  let seg = decodedSegmentCache.get(key);
+  if (!seg) {
+    seg = deserializeSegment(raw);
+    if (decodedSegmentCache.size > 400) {
+      const oldest = decodedSegmentCache.keys().next().value;
+      if (oldest !== undefined) decodedSegmentCache.delete(oldest);
+    }
+    decodedSegmentCache.set(key, seg);
+  }
+  return seg;
+}
 
 /**
  * Ensures waypointOrder is a CRDT LiveList, transparently migrating
@@ -94,6 +110,7 @@ function ensureVariantsMap(
 function normalizePresence(p: UserPresence): UserPresence {
   return {
     ...p,
+    color: sanitizeHexColor(p.color),
     activeVariantId: p.activeVariantId || MAIN_VARIANT_ID,
     draggingCoord: p.draggingCoord ?? null,
   };
@@ -128,14 +145,11 @@ function LiveblocksBridge({
   const [selectedVariantId, setSelectedVariantId] = useState<string>(MAIN_VARIANT_ID);
 
   const profileRef = useRef(profile);
-  profileRef.current = profile;
 
   // Imperative PresenceStore fed by useOthersListener & updatePresence — zero renders on cursor/viewport traffic!
-  const presenceStoreRef = useRef<MutablePresenceStore | null>(null);
-  if (!presenceStoreRef.current) {
-    presenceStoreRef.current = createPresenceStore(normalizePresence(room.getPresence()));
-  }
-  const presenceStore = presenceStoreRef.current;
+  const [presenceStore] = useState<MutablePresenceStore>(() =>
+    createPresenceStore(normalizePresence(room.getPresence()))
+  );
 
   // Seed initial peers once on mount
   useEffect(() => {
@@ -229,13 +243,22 @@ function LiveblocksBridge({
 
   const activeVariantId = activeVariant ? activeVariant.id : MAIN_VARIANT_ID;
   const activeVariantIdRef = useRef(activeVariantId);
-  activeVariantIdRef.current = activeVariantId;
 
   const waypoints = activeVariant ? activeVariant.waypoints : mainWaypoints;
   const waypointsRef = useRef(waypoints);
-  waypointsRef.current = waypoints;
   const variantsLengthRef = useRef(variants.length);
-  variantsLengthRef.current = variants.length;
+
+  useEffect(() => {
+    profileRef.current = profile;
+    activeVariantIdRef.current = activeVariantId;
+    waypointsRef.current = waypoints;
+    variantsLengthRef.current = variants.length;
+  });
+
+  // Reset selectedVariantId cleanly if the selected variant was deleted remotely
+  if (selectedVariantId !== MAIN_VARIANT_ID && !variants.some((v) => v.id === selectedVariantId)) {
+    setSelectedVariantId(MAIN_VARIANT_ID);
+  }
 
   useEffect(() => {
     if (presenceStore.getSelf().activeVariantId !== activeVariantId) {
@@ -252,7 +275,6 @@ function LiveblocksBridge({
   );
 
   const rawSegmentCache = useStorage((root) => root.segmentCache);
-  const decodedCacheRef = useRef<Map<string, RouteSegment>>(new Map());
 
   const sharedSegments: Record<string, RouteSegment> = useMemo(() => {
     const out: Record<string, RouteSegment> = {};
@@ -262,19 +284,9 @@ function LiveblocksBridge({
         ? Array.from(rawSegmentCache.entries())
         : Object.entries(rawSegmentCache as Record<string, SyncedRouteSegment>);
 
-    const decoded = decodedCacheRef.current;
     for (const [key, raw] of entries) {
       if (!raw || typeof raw.encodedPath !== 'string') continue;
-      let seg = decoded.get(key);
-      if (!seg) {
-        seg = deserializeSegment(raw);
-        if (decoded.size > 400) {
-          const oldest = decoded.keys().next().value;
-          if (oldest) decoded.delete(oldest);
-        }
-        decoded.set(key, seg);
-      }
-      out[key] = seg;
+      out[key] = getOrDecodeSegment(key, raw);
     }
     return out;
   }, [rawSegmentCache]);
@@ -610,8 +622,11 @@ function LiveblocksBridge({
       const map = storage.get('waypointsById');
 
       for (let i = snapshot.length - 2; i >= 0; i--) {
-        const src = map.get(snapshot[i]);
-        const next = map.get(snapshot[i + 1]);
+        const srcId = snapshot[i];
+        const nextId = snapshot[i + 1];
+        if (!srcId) continue;
+        const src = map.get(srcId);
+        const next = nextId ? map.get(nextId) : undefined;
         if (!src) continue;
         const newId = createId('wp');
         map.set(newId, {
@@ -631,6 +646,7 @@ function LiveblocksBridge({
     const tail: Waypoint[] = [];
     for (let i = existing.waypoints.length - 2; i >= 0; i--) {
       const src = existing.waypoints[i];
+      if (!src) continue;
       const next = existing.waypoints[i + 1];
       tail.push({
         id: createId('wp'),
@@ -673,6 +689,7 @@ function LiveblocksBridge({
     const existing = varMap.get(variantId);
     if (!existing || existing.waypoints.length < 2) return;
     const first = existing.waypoints[0];
+    if (!first) return;
     varMap.set(variantId, {
       ...existing,
       waypoints: [
@@ -939,21 +956,17 @@ export function LiveblocksRoomShell({
   onAuthError,
   children,
 }: LiveblocksRoomShellProps) {
-  const initialPresence: UserPresence = useMemo(
-    () => ({
-      userId: profile.userId,
-      name: profile.name,
-      color: profile.color,
-      cursor: null,
-      viewport: null,
-      activeTool: 'draw',
-      activeVariantId: MAIN_VARIANT_ID,
-      draggingWaypointId: null,
-      draggingCoord: null,
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [roomId]
-  );
+  const [initialPresence] = useState<UserPresence>(() => ({
+    userId: profile.userId,
+    name: profile.name,
+    color: sanitizeHexColor(profile.color),
+    cursor: null,
+    viewport: null,
+    activeTool: 'draw',
+    activeVariantId: MAIN_VARIANT_ID,
+    draggingWaypointId: null,
+    draggingCoord: null,
+  }));
 
   return (
     <LiveblocksProvider

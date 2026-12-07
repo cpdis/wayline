@@ -155,6 +155,7 @@ export function buildLegKey(
 ): string {
   const from = waypoints[legIndex];
   const to = waypoints[legIndex + 1];
+  if (!from || !to) return `v5|invalid|${legIndex}|${sport}`;
   const mode = to.modeFromPrev;
 
   if (mode === 'manual') {
@@ -162,12 +163,10 @@ export function buildLegKey(
   }
 
   // Only include prev/next neighbor coords when they belong to the same continuous non-manual run
-  const prev =
-    legIndex > 0 && from.modeFromPrev === mode ? fmtCoord(waypoints[legIndex - 1]) : '_';
-  const next =
-    legIndex + 2 < waypoints.length && waypoints[legIndex + 2].modeFromPrev === mode
-      ? fmtCoord(waypoints[legIndex + 2])
-      : '_';
+  const prevWp = legIndex > 0 ? waypoints[legIndex - 1] : undefined;
+  const prev = prevWp && from.modeFromPrev === mode ? fmtCoord(prevWp) : '_';
+  const nextWp = waypoints[legIndex + 2];
+  const next = nextWp && nextWp.modeFromPrev === mode ? fmtCoord(nextWp) : '_';
 
   return `v5|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}${formatPrefsSuffix(prefs)}`;
 }
@@ -232,9 +231,9 @@ export function commitLocalSegment(
 }
 
 function isLegOverSnapped(from: Waypoint, to: Waypoint, leg: RawRoutedLeg): boolean {
-  if (leg.coords.length < 2) return true;
   const startPt = leg.coords[0];
   const endPt = leg.coords[leg.coords.length - 1];
+  if (leg.coords.length < 2 || !startPt || !endPt) return true;
   const startDrift = haversineMeters(from.lng, from.lat, startPt[0], startPt[1]);
   const endDrift = haversineMeters(to.lng, to.lat, endPt[0], endPt[1]);
   if (startDrift > MAX_SNAP_DRIFT_METERS || endDrift > MAX_SNAP_DRIFT_METERS) {
@@ -266,9 +265,11 @@ export function getExitBearing(segment?: RouteSegment | null): number | undefine
   if (!segment || segment.coords.length < 2) return undefined;
   const coords = segment.coords;
   const end = coords[coords.length - 1];
+  if (!end) return undefined;
   // Walk back at least ~15m to get a stable exit heading rather than noisy 1m jitter
   for (let i = coords.length - 2; i >= 0; i--) {
     const pt = coords[i];
+    if (!pt) continue;
     if (haversineMeters(pt[0], pt[1], end[0], end[1]) >= 15 || i === 0) {
       return computeBearingDegrees(pt[0], pt[1], end[0], end[1]);
     }
@@ -299,39 +300,50 @@ export function mapInlineElevations(
     clean[i] = lastValid;
   }
 
+  if (clean.length === 0) {
+    return coords.map(([lng, lat]) => [lng, lat, 0]);
+  }
+
   if (clean.length === 1) {
-    return coords.map(([lng, lat]) => [lng, lat, clean[0]]);
+    const ele0 = clean[0] ?? 0;
+    return coords.map(([lng, lat]) => [lng, lat, ele0]);
   }
 
   // Cumulative haversine distances along shape vertices
   const cumDists: number[] = new Array(coords.length);
   cumDists[0] = 0;
   for (let i = 1; i < coords.length; i++) {
+    const prev = coords[i - 1];
+    const cur = coords[i];
     cumDists[i] =
-      cumDists[i - 1] +
-      haversineMeters(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]);
+      (cumDists[i - 1] ?? 0) +
+      (prev && cur ? haversineMeters(prev[0], prev[1], cur[0], cur[1]) : 0);
   }
-  const shapeTotal = cumDists[coords.length - 1];
+  const shapeTotal = cumDists[coords.length - 1] ?? 0;
   const effectiveLen = legLengthMeters > 0 ? legLengthMeters : shapeTotal;
   const distScale = shapeTotal > 0 && effectiveLen > 0 ? effectiveLen / shapeTotal : 1;
   const step = Math.max(1, intervalMeters);
   const lastIdx = clean.length - 1;
 
-  const out: [number, number, number][] = new Array(coords.length);
+  const out: [number, number, number][] = [];
   for (let i = 0; i < coords.length; i++) {
-    const d = Math.min(cumDists[i] * distScale, effectiveLen);
+    const pt = coords[i];
+    if (!pt) continue;
+    const d = Math.min((cumDists[i] ?? 0) * distScale, effectiveLen);
     const exactSample = d / step;
     const lo = Math.max(0, Math.min(lastIdx, Math.floor(exactSample)));
     const hi = Math.max(0, Math.min(lastIdx, lo + 1));
+    const eLo = clean[lo] ?? 0;
+    const eHi = clean[hi] ?? eLo;
 
     if (lo === hi) {
-      out[i] = [coords[i][0], coords[i][1], clean[lo]];
+      out.push([pt[0], pt[1], eLo]);
     } else {
       const d0 = Math.min(lo * step, effectiveLen);
       const d1 = Math.min(hi * step, effectiveLen);
       const span = d1 - d0;
       const t = span > 1e-6 ? Math.max(0, Math.min(1, (d - d0) / span)) : 0;
-      out[i] = [coords[i][0], coords[i][1], clean[lo] + (clean[hi] - clean[lo]) * t];
+      out.push([pt[0], pt[1], eLo + (eHi - eLo) * t]);
     }
   }
   return out;
@@ -495,12 +507,15 @@ export async function fetchElevations(
   const sampleIndices: number[] = [];
   const samplePts: [number, number][] = [];
   for (let i = 0; i < coords.length; i += stride) {
+    const pt = coords[i];
+    if (!pt) continue;
     sampleIndices.push(i);
-    samplePts.push(coords[i]);
+    samplePts.push(pt);
   }
-  if (sampleIndices[sampleIndices.length - 1] !== coords.length - 1) {
+  const lastCoord = coords[coords.length - 1];
+  if (lastCoord && sampleIndices[sampleIndices.length - 1] !== coords.length - 1) {
     sampleIndices.push(coords.length - 1);
-    samplePts.push(coords[coords.length - 1]);
+    samplePts.push(lastCoord);
   }
 
   const encoded = encodePolyline6(samplePts);
@@ -551,15 +566,22 @@ export async function fetchElevations(
   const out: [number, number, number][] = new Array(coords.length);
   for (let s = 0; s < sampleIndices.length; s++) {
     const idx = sampleIndices[s];
-    out[idx] = [coords[idx][0], coords[idx][1], cleanSample[s]];
+    if (idx === undefined) continue;
+    const coord = coords[idx];
+    const h1 = cleanSample[s] ?? 0;
+    if (coord) {
+      out[idx] = [coord[0], coord[1], h1];
+    }
     if (s > 0) {
       const prevIdx = sampleIndices[s - 1];
+      if (prevIdx === undefined) continue;
       const span = idx - prevIdx;
-      const h0 = cleanSample[s - 1];
-      const h1 = cleanSample[s];
+      const h0 = cleanSample[s - 1] ?? h1;
       for (let k = prevIdx + 1; k < idx; k++) {
-        const t = (k - prevIdx) / span;
-        out[k] = [coords[k][0], coords[k][1], h0 + (h1 - h0) * t];
+        const ck = coords[k];
+        if (!ck) continue;
+        const t = span > 0 ? (k - prevIdx) / span : 0;
+        out[k] = [ck[0], ck[1], h0 + (h1 - h0) * t];
       }
     }
   }
@@ -643,17 +665,17 @@ async function routeRunWithValhalla(
     const coords = decodePolyline(leg.shape, 6);
     const distanceMeters = Math.round((leg.summary?.length ?? 0) * 1000);
     const durationSeconds = Math.round(leg.summary?.time ?? 0);
-    const maneuvers: RouteManeuver[] = (leg.maneuvers ?? [])
-      .filter((m) => m.instruction && coords[m.begin_shape_index])
-      .map((m) => {
-        const pt = coords[m.begin_shape_index];
-        return {
-          lng: pt[0],
-          lat: pt[1],
-          instruction: m.instruction,
-          type: m.type,
-        };
+    const maneuvers: RouteManeuver[] = [];
+    for (const m of leg.maneuvers ?? []) {
+      const pt = coords[m.begin_shape_index];
+      if (!m.instruction || !pt) continue;
+      maneuvers.push({
+        lng: pt[0],
+        lat: pt[1],
+        instruction: m.instruction,
+        type: m.type,
       });
+    }
 
     let coordsWithEle: [number, number, number][] | undefined;
     if (Array.isArray(leg.elevation) && leg.elevation.length > 0) {
@@ -740,15 +762,18 @@ async function routeRunWithMapbox(
   if (expectedLegs === 1) {
     const leg = route.legs[0];
     const coords = route.geometry?.coordinates ?? [];
-    if (coords.length < 2) throw new RoutingError('unroutable', 'Mapbox returned empty route');
-    const maneuvers: RouteManeuver[] = (leg.steps ?? [])
-      .filter((s) => s.maneuver?.instruction && s.maneuver.location)
-      .map((s) => ({
-        lng: s.maneuver!.location[0],
-        lat: s.maneuver!.location[1],
-        instruction: s.maneuver!.instruction,
-        type: 1,
-      }));
+    if (!leg || coords.length < 2) throw new RoutingError('unroutable', 'Mapbox returned empty route');
+    const maneuvers: RouteManeuver[] = [];
+    for (const s of leg.steps ?? []) {
+      if (s.maneuver?.instruction && s.maneuver.location) {
+        maneuvers.push({
+          lng: s.maneuver.location[0],
+          lat: s.maneuver.location[1],
+          instruction: s.maneuver.instruction,
+          type: 1,
+        });
+      }
+    }
     return [
       {
         coords,
@@ -766,7 +791,8 @@ async function routeRunWithMapbox(
       const stepCoords = step.geometry?.coordinates ?? [];
       for (let i = 0; i < stepCoords.length; i++) {
         if (coords.length > 0 && i === 0) continue;
-        coords.push(stepCoords[i]);
+        const pt = stepCoords[i];
+        if (pt) coords.push(pt);
       }
       if (step.maneuver?.instruction && step.maneuver.location) {
         maneuvers.push({
@@ -865,7 +891,8 @@ async function finalizeRawLegs(
 
   const needsEleIndices: number[] = [];
   for (let i = 0; i < rawLegs.length; i++) {
-    if (!rawLegs[i].coordsWithEle) {
+    const leg = rawLegs[i];
+    if (leg && !leg.coordsWithEle) {
       needsEleIndices.push(i);
     }
   }
@@ -876,21 +903,25 @@ async function finalizeRawLegs(
     const syncSegments: RouteSegment[] = [];
     for (let i = 0; i < rawLegs.length; i++) {
       const leg = rawLegs[i];
-      const { from, to } = fromToPairs[i];
+      const pair = fromToPairs[i];
+      const ctxKey = contextKeys[i];
+      const epKey = endpointKeys[i];
+      const legMode = modes[i];
+      if (!leg || !pair || !ctxKey || !epKey || !legMode || !leg.coordsWithEle) continue;
       const seg = buildFinalSegment(
-        from,
-        to,
-        contextKeys[i],
-        modes[i],
+        pair.from,
+        pair.to,
+        ctxKey,
+        legMode,
         sport,
-        leg.coordsWithEle!,
+        leg.coordsWithEle,
         leg.distanceMeters,
         leg.durationSeconds,
         provider,
         leg.maneuvers
       );
       signal?.throwIfAborted();
-      const committed = commitLocalSegment(seg, endpointKeys[i], contextKeys[i]);
+      const committed = commitLocalSegment(seg, epKey, ctxKey);
       displaySegments.push(committed.displaySegment);
       syncSegments.push(committed.syncSegment);
     }
@@ -899,35 +930,45 @@ async function finalizeRawLegs(
 
   // Phase 1c: Draw snapped geometry immediately with elevationPending while fallback elevation fetches
   if (onGeometryReady) {
-    const pendingPreview = rawLegs.map((leg, i) => {
-      const { from, to } = fromToPairs[i];
+    const pendingPreview: RouteSegment[] = [];
+    for (let i = 0; i < rawLegs.length; i++) {
+      const leg = rawLegs[i];
+      const pair = fromToPairs[i];
+      const ctxKey = contextKeys[i];
+      const legMode = modes[i];
+      if (!leg || !pair || !ctxKey || !legMode) continue;
       if (leg.coordsWithEle) {
-        return buildFinalSegment(
-          from,
-          to,
-          contextKeys[i],
-          modes[i],
-          sport,
-          leg.coordsWithEle,
-          leg.distanceMeters,
-          leg.durationSeconds,
-          provider,
-          leg.maneuvers
+        pendingPreview.push(
+          buildFinalSegment(
+            pair.from,
+            pair.to,
+            ctxKey,
+            legMode,
+            sport,
+            leg.coordsWithEle,
+            leg.distanceMeters,
+            leg.durationSeconds,
+            provider,
+            leg.maneuvers
+          )
+        );
+      } else {
+        pendingPreview.push(
+          buildPendingSegment(
+            pair.from,
+            pair.to,
+            ctxKey,
+            legMode,
+            sport,
+            leg.coords,
+            leg.distanceMeters,
+            leg.durationSeconds,
+            provider,
+            leg.maneuvers
+          )
         );
       }
-      return buildPendingSegment(
-        from,
-        to,
-        contextKeys[i],
-        modes[i],
-        sport,
-        leg.coords,
-        leg.distanceMeters,
-        leg.durationSeconds,
-        provider,
-        leg.maneuvers
-      );
-    });
+    }
     onGeometryReady(pendingPreview);
   }
 
@@ -936,6 +977,7 @@ async function finalizeRawLegs(
   const spans: Array<{ legIdx: number; start: number; count: number }> = [];
   for (const legIdx of needsEleIndices) {
     const leg = rawLegs[legIdx];
+    if (!leg) continue;
     const start = combined.length;
     for (const pt of leg.coords) combined.push(pt);
     spans.push({ legIdx, start, count: leg.coords.length });
@@ -953,13 +995,17 @@ async function finalizeRawLegs(
   const syncSegments: RouteSegment[] = [];
   for (let i = 0; i < rawLegs.length; i++) {
     const leg = rawLegs[i];
-    const { from, to } = fromToPairs[i];
-    const coordsWithEle = leg.coordsWithEle ?? eleByLegIdx.get(i)!;
+    const pair = fromToPairs[i];
+    const ctxKey = contextKeys[i];
+    const epKey = endpointKeys[i];
+    const legMode = modes[i];
+    const coordsWithEle = leg?.coordsWithEle ?? eleByLegIdx.get(i);
+    if (!leg || !pair || !ctxKey || !epKey || !legMode || !coordsWithEle) continue;
     const seg = buildFinalSegment(
-      from,
-      to,
-      contextKeys[i],
-      modes[i],
+      pair.from,
+      pair.to,
+      ctxKey,
+      legMode,
       sport,
       coordsWithEle,
       leg.distanceMeters,
@@ -968,7 +1014,7 @@ async function finalizeRawLegs(
       leg.maneuvers
     );
     signal?.throwIfAborted();
-    const committed = commitLocalSegment(seg, endpointKeys[i], contextKeys[i]);
+    const committed = commitLocalSegment(seg, epKey, ctxKey);
     displaySegments.push(committed.displaySegment);
     syncSegments.push(committed.syncSegment);
   }
@@ -1100,11 +1146,21 @@ async function routeSingleLeg(
     provider,
     keys,
     signal,
-    onGeometryReady ? (segs) => onGeometryReady(segs[0]) : undefined
+    onGeometryReady
+      ? (segs) => {
+          const firstSeg = segs[0];
+          if (firstSeg) onGeometryReady(firstSeg);
+        }
+      : undefined
   );
+  const displaySegment = res.displaySegments[0];
+  const syncSegment = res.syncSegments[0];
+  if (!displaySegment || !syncSegment) {
+    throw new RoutingError('transient', 'Failed to finalize single leg');
+  }
   return {
-    displaySegment: res.displaySegments[0],
-    syncSegment: res.syncSegments[0],
+    displaySegment,
+    syncSegment,
   };
 }
 
@@ -1129,13 +1185,18 @@ export async function routeContiguousRun(
     const preview: (RouteSegment | null)[] = new Array(legCount).fill(null);
 
     for (let i = 0; i < legCount; i++) {
+      const fromWp = runWaypoints[i];
+      const toWp = runWaypoints[i + 1];
+      const ctxKey = contextKeys[i];
+      const epKey = endpointKeys[i];
+      if (!fromWp || !toWp || !ctxKey || !epKey) continue;
       const res = await routeSingleLeg(
-        runWaypoints[i],
-        runWaypoints[i + 1],
+        fromWp,
+        toWp,
         mode,
         sport,
-        contextKeys[i],
-        endpointKeys[i],
+        ctxKey,
+        epKey,
         keys,
         i === 0 ? initialHeading : undefined,
         signal,
@@ -1163,7 +1224,10 @@ export async function routeContiguousRun(
     const passingIndices: number[] = [];
     const failingIndices: number[] = [];
     for (let i = 0; i < legCount; i++) {
-      if (isLegOverSnapped(runWaypoints[i], runWaypoints[i + 1], rawLegs[i])) {
+      const fromWp = runWaypoints[i];
+      const toWp = runWaypoints[i + 1];
+      const rawLeg = rawLegs[i];
+      if (!fromWp || !toWp || !rawLeg || isLegOverSnapped(fromWp, toWp, rawLeg)) {
         failingIndices.push(i);
       } else {
         passingIndices.push(i);
@@ -1174,12 +1238,33 @@ export async function routeContiguousRun(
     const syncOut: (RouteSegment | null)[] = new Array(legCount).fill(null);
 
     if (passingIndices.length > 0) {
+      const passLegs: RawRoutedLeg[] = [];
+      const passPairs: Array<{ from: Waypoint; to: Waypoint }> = [];
+      const passCtx: string[] = [];
+      const passEp: string[] = [];
+      const passModes: RoutingMode[] = [];
+      const validPassIndices: number[] = [];
+      for (const idx of passingIndices) {
+        const rawLeg = rawLegs[idx];
+        const fromWp = runWaypoints[idx];
+        const toWp = runWaypoints[idx + 1];
+        const ctxKey = contextKeys[idx];
+        const epKey = endpointKeys[idx];
+        if (!rawLeg || !fromWp || !toWp || !ctxKey || !epKey) continue;
+        validPassIndices.push(idx);
+        passLegs.push(rawLeg);
+        passPairs.push({ from: fromWp, to: toWp });
+        passCtx.push(ctxKey);
+        passEp.push(epKey);
+        passModes.push(mode);
+      }
+
       const passResult = await finalizeRawLegs(
-        passingIndices.map((idx) => rawLegs[idx]),
-        passingIndices.map((idx) => ({ from: runWaypoints[idx], to: runWaypoints[idx + 1] })),
-        passingIndices.map((idx) => contextKeys[idx]),
-        passingIndices.map((idx) => endpointKeys[idx]),
-        passingIndices.map(() => mode),
+        passLegs,
+        passPairs,
+        passCtx,
+        passEp,
+        passModes,
         sport,
         provider,
         keys,
@@ -1187,17 +1272,17 @@ export async function routeContiguousRun(
         onGeometryReady
           ? (pendingPass) => {
               const snapshot = [...displayOut];
-              passingIndices.forEach((legIdx, p) => {
-                snapshot[legIdx] = pendingPass[p];
+              validPassIndices.forEach((legIdx, p) => {
+                snapshot[legIdx] = pendingPass[p] ?? null;
               });
               onGeometryReady(snapshot);
             }
           : undefined
       );
       signal?.throwIfAborted();
-      passingIndices.forEach((legIdx, p) => {
-        displayOut[legIdx] = passResult.displaySegments[p];
-        syncOut[legIdx] = passResult.syncSegments[p];
+      validPassIndices.forEach((legIdx, p) => {
+        displayOut[legIdx] = passResult.displaySegments[p] ?? null;
+        syncOut[legIdx] = passResult.syncSegments[p] ?? null;
       });
       if (failingIndices.length > 0 && onGeometryReady) {
         onGeometryReady([...displayOut]);
@@ -1206,15 +1291,20 @@ export async function routeContiguousRun(
 
     // Re-route only the over-snapped legs individually
     for (const idx of failingIndices) {
+      const fromWp = runWaypoints[idx];
+      const toWp = runWaypoints[idx + 1];
+      const ctxKey = contextKeys[idx];
+      const epKey = endpointKeys[idx];
+      if (!fromWp || !toWp || !ctxKey || !epKey) continue;
       const prevSeg = idx > 0 ? displayOut[idx - 1] : null;
       const heading = idx === 0 ? initialHeading : getExitBearing(prevSeg);
       const res = await routeSingleLeg(
-        runWaypoints[idx],
-        runWaypoints[idx + 1],
+        fromWp,
+        toWp,
         mode,
         sport,
-        contextKeys[idx],
-        endpointKeys[idx],
+        ctxKey,
+        epKey,
         keys,
         heading,
         signal,
@@ -1284,13 +1374,18 @@ export async function routeContiguousRun(
   let prevHeading = initialHeading;
 
   for (let i = 0; i < legCount; i++) {
+    const fromWp = runWaypoints[i];
+    const toWp = runWaypoints[i + 1];
+    const ctxKey = contextKeys[i];
+    const epKey = endpointKeys[i];
+    if (!fromWp || !toWp || !ctxKey || !epKey) continue;
     const res = await routeSingleLeg(
-      runWaypoints[i],
-      runWaypoints[i + 1],
+      fromWp,
+      toWp,
       mode,
       sport,
-      contextKeys[i],
-      endpointKeys[i],
+      ctxKey,
+      epKey,
       keys,
       prevHeading,
       signal,
@@ -1343,6 +1438,14 @@ export function getImmediateSegments(
   for (let i = 0; i < legCount; i++) {
     const from = waypoints[i];
     const to = waypoints[i + 1];
+    if (!from || !to) {
+      segments[i] = null;
+      statuses[i] = 'missing';
+      expectedKeys[i] = '';
+      endpointKeys[i] = '';
+      allCached = false;
+      continue;
+    }
     const contextKey = buildLegKey(waypoints, i, sport, prefs);
     const endpointKey = buildSegmentKey(from, to, to.modeFromPrev, sport, prefs);
     expectedKeys[i] = contextKey;
@@ -1426,7 +1529,7 @@ export function buildOptimisticSegments(
     const from = waypoints[i];
     const to = waypoints[i + 1];
     if (!from || !to) continue;
-    out.push(buildPlaceholderSegment(from, to, sport, expectedKeys[i]));
+    out.push(buildPlaceholderSegment(from, to, sport, expectedKeys[i] ?? ''));
   }
   return out;
 }
@@ -1475,12 +1578,17 @@ export async function routeWaypoints(
       continue;
     }
 
-    const mode = waypoints[i + 1].modeFromPrev;
+    const toWp = waypoints[i + 1];
+    if (!toWp) {
+      i++;
+      continue;
+    }
+    const mode = toWp.modeFromPrev;
     let end = i;
     while (
       end + 1 < legCount &&
       statuses[end + 1] !== 'fresh' &&
-      waypoints[end + 2].modeFromPrev === mode &&
+      waypoints[end + 2]?.modeFromPrev === mode &&
       end + 1 - i + 1 <= maxChunk
     ) {
       end++;
@@ -1507,9 +1615,12 @@ export async function routeWaypoints(
     );
 
     for (let k = 0; k < displaySegments.length; k++) {
-      resolved[i + k] = displaySegments[k];
+      const dSeg = displaySegments[k];
+      const sSeg = syncSegments[k];
+      if (!dSeg || !sSeg) continue;
+      resolved[i + k] = dSeg;
       statuses[i + k] = 'fresh';
-      newlyComputed.push(syncSegments[k]);
+      newlyComputed.push(sSeg);
     }
 
     i = end + 1;

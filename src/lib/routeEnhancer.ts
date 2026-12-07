@@ -57,18 +57,23 @@ function buildRoutePolyline(
   const legCount = Math.max(0, waypoints.length - 1);
   for (let segIdx = 0; segIdx < legCount; segIdx++) {
     const seg = segments[segIdx];
+    const fromWp = waypoints[segIdx];
+    const toWp = waypoints[segIdx + 1];
+    if (!fromWp || !toWp) continue;
     const coords: [number, number][] =
       seg && seg.coords.length >= 2
         ? seg.coords.map(([lng, lat]) => [lng, lat])
         : [
-            [waypoints[segIdx].lng, waypoints[segIdx].lat],
-            [waypoints[segIdx + 1].lng, waypoints[segIdx + 1].lat],
+            [fromWp.lng, fromWp.lat],
+            [toWp.lng, toWp.lat],
           ];
 
     for (let i = 0; i < coords.length; i++) {
-      const [lng, lat] = coords[i];
-      if (points.length > 0) {
-        const prev = points[points.length - 1];
+      const pt = coords[i];
+      if (!pt) continue;
+      const [lng, lat] = pt;
+      const prev = points[points.length - 1];
+      if (prev) {
         const step = haversineMeters(prev.lng, prev.lat, lng, lat);
         if (step < 1 && i === 0) {
           // Avoid duplicate junction point while updating leg index for next step
@@ -105,6 +110,7 @@ function projectOntoPolyline(
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i];
     const b = points[i + 1];
+    if (!a || !b) continue;
     const ax = a.lng * METERS_PER_DEG_LAT * cosLat;
     const ay = a.lat * METERS_PER_DEG_LAT;
     const bx = b.lng * METERS_PER_DEG_LAT * cosLat;
@@ -233,6 +239,7 @@ function insertPickedWaypoints(
   const next: Waypoint[] = [];
   for (let i = 0; i < waypoints.length; i++) {
     const wp = waypoints[i];
+    if (!wp) continue;
     next.push({
       id: createId('wp'),
       lng: wp.lng,
@@ -350,12 +357,13 @@ function samplePointAtDistance(
   if (points.length < 2) return null;
 
   let idx = 0;
-  while (idx < points.length - 2 && points[idx + 1].cumDist < targetDist) {
+  while (idx < points.length - 2 && (points[idx + 1]?.cumDist ?? Infinity) < targetDist) {
     idx++;
   }
 
   const a = points[idx];
   const b = points[idx + 1];
+  if (!a || !b) return null;
   const span = Math.max(1e-6, b.cumDist - a.cumDist);
   const t = Math.max(0, Math.min(1, (targetDist - a.cumDist) / span));
   const lng = a.lng + (b.lng - a.lng) * t;
@@ -363,13 +371,15 @@ function samplePointAtDistance(
 
   // Estimate smoothed tangent using neighbors ~60m behind and ahead
   let back = idx;
-  while (back > 0 && targetDist - points[back].cumDist < 60) back--;
+  while (back > 0 && targetDist - (points[back]?.cumDist ?? targetDist) < 60) back--;
   let fwd = Math.min(points.length - 1, idx + 1);
-  while (fwd < points.length - 1 && points[fwd].cumDist - targetDist < 60) fwd++;
+  while (fwd < points.length - 1 && (points[fwd]?.cumDist ?? targetDist) - targetDist < 60) fwd++;
 
+  const backPt = points[back] ?? a;
+  const fwdPt = points[fwd] ?? b;
   const cosLat = Math.max(0.15, Math.cos(lat * DEG_TO_RAD));
-  const dx = (points[fwd].lng - points[back].lng) * METERS_PER_DEG_LAT * cosLat;
-  const dy = (points[fwd].lat - points[back].lat) * METERS_PER_DEG_LAT;
+  const dx = (fwdPt.lng - backPt.lng) * METERS_PER_DEG_LAT * cosLat;
+  const dy = (fwdPt.lat - backPt.lat) * METERS_PER_DEG_LAT;
   const norm = Math.hypot(dx, dy) || 1;
 
   return {
@@ -454,7 +464,9 @@ async function enhanceWithHills(
     elevated = await fetchElevations(coordsToQuery, apiKeys, signal);
   } catch (err) {
     if (signal?.aborted) throw err;
-    throw new Error('Elevation service is temporarily busy — try "+ Hills" again in a moment.');
+    throw new Error('Elevation service is temporarily busy — try "+ Hills" again in a moment.', {
+      cause: err,
+    });
   }
   const baselineByStation = new Map<number, number>();
   probes.forEach((p, idx) => {

@@ -387,67 +387,69 @@ export const MapCanvas = memo(
     const waypointMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
     const commentMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
 
-    // Drag protection refs: never let background re-renders yank a marker while dragging or settling
-    const activeDragWpIdRef = useRef<string | null>(null);
-    const pendingDragTargetRef = useRef<{
-      id: string;
-      lng: number;
-      lat: number;
-      ts: number;
-    } | null>(null);
+    // Explicit discriminated-union drag state machine (verified by WaypointDragPresence.tla)
+    type DragState =
+      | { kind: 'idle' }
+      | {
+          kind: 'dragging';
+          wpId: string;
+          coord: { lng: number; lat: number } | null;
+          didMove: boolean;
+          broadcastSent: boolean;
+        }
+      | { kind: 'settling'; wpId: string; lng: number; lat: number; ts: number };
+
+    const dragStateRef = useRef<DragState>({ kind: 'idle' });
     const suppressNextMapClickUntilRef = useRef(0);
 
     // Refs for latest state & callbacks inside MapLibre DOM listeners without re-binding
     const activeToolRef = useRef(activeTool);
-    activeToolRef.current = activeTool;
     const isDarkMap = isDark && basemap === 'outdoors';
     const isDarkMapRef = useRef(isDarkMap);
-    isDarkMapRef.current = isDarkMap;
     const waypointsRef = useRef(waypoints);
-    waypointsRef.current = waypoints;
     const segmentsRef = useRef(segments);
-    segmentsRef.current = segments;
     const activeColorRef = useRef(activeColor);
-    activeColorRef.current = activeColor;
     const inactiveVariantsRef = useRef(inactiveVariants);
-    inactiveVariantsRef.current = inactiveVariants;
     const chaosModeRef = useRef(meta.chaosMode);
-    chaosModeRef.current = meta.chaosMode;
     const activeVariantIdRef = useRef(activeVariantId);
-    activeVariantIdRef.current = activeVariantId;
     const followingIdRef = useRef(followingId);
-    followingIdRef.current = followingId;
-    const isProgrammaticMoveRef = useRef(false);
+    const programmaticMoveDepthRef = useRef(0);
 
     const moveWaypointRef = useRef(moveWaypoint);
-    moveWaypointRef.current = moveWaypoint;
     const addWaypointRef = useRef(addWaypoint);
-    addWaypointRef.current = addWaypoint;
     const insertWaypointAtRef = useRef(insertWaypointAt);
-    insertWaypointAtRef.current = insertWaypointAt;
     const setActiveVariantIdRef = useRef(setActiveVariantId);
-    setActiveVariantIdRef.current = setActiveVariantId;
     const updatePresenceRef = useRef(updatePresence);
-    updatePresenceRef.current = updatePresence;
     const onStopFollowingRef = useRef(onStopFollowing);
-    onStopFollowingRef.current = onStopFollowing;
 
-    // Interactive popovers anchored to map coordinates
+    // Interactive popovers anchored to map coordinates (selectedWpId derives live coords from waypoints)
     const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
     const [draftCommentCoord, setDraftCommentCoord] = useState<{ lng: number; lat: number } | null>(
       null
     );
-    const [selectedWpMenu, setSelectedWpMenu] = useState<{
-      id: string;
-      index: number;
-      lng: number;
-      lat: number;
-      modeFromPrev: RoutingMode;
-    } | null>(null);
+    const [selectedWpId, setSelectedWpId] = useState<string | null>(null);
     const [projectionTick, setProjectionTick] = useState(0);
     const hasOpenPopoverRef = useRef(false);
-    hasOpenPopoverRef.current =
-      selectedCommentId !== null || draftCommentCoord !== null || selectedWpMenu !== null;
+
+    useEffect(() => {
+      activeToolRef.current = activeTool;
+      isDarkMapRef.current = isDarkMap;
+      waypointsRef.current = waypoints;
+      segmentsRef.current = segments;
+      activeColorRef.current = activeColor;
+      inactiveVariantsRef.current = inactiveVariants;
+      chaosModeRef.current = meta.chaosMode;
+      activeVariantIdRef.current = activeVariantId;
+      followingIdRef.current = followingId;
+      moveWaypointRef.current = moveWaypoint;
+      addWaypointRef.current = addWaypoint;
+      insertWaypointAtRef.current = insertWaypointAt;
+      setActiveVariantIdRef.current = setActiveVariantId;
+      updatePresenceRef.current = updatePresence;
+      onStopFollowingRef.current = onStopFollowing;
+      hasOpenPopoverRef.current =
+        selectedCommentId !== null || draftCommentCoord !== null || selectedWpId !== null;
+    });
 
     // Paint properties sync (only runs when activeColor or isDarkMap changes)
     const syncPaintToMap = useCallback(() => {
@@ -486,11 +488,12 @@ export const MapCanvas = memo(
 
       for (let i = 0; i < curSegments.length; i++) {
         const seg = curSegments[i];
-        if (seg.coords.length < 2) continue;
+        if (!seg || seg.coords.length < 2) continue;
         // Key by destination waypoint id from current waypoint list (unique even on laps / out-and-back)
+        const nextWp = curWaypoints[i + 1];
         const featureId =
-          curSegments.length === curWaypoints.length - 1 && curWaypoints[i + 1]
-            ? curWaypoints[i + 1].id
+          curSegments.length === curWaypoints.length - 1 && nextWp
+            ? nextWp.id
             : `${seg.toId}:${i}`;
         nextMap.set(featureId, seg);
       }
@@ -556,10 +559,11 @@ export const MapCanvas = memo(
       for (const v of inactiveVariantsRef.current) {
         for (let i = 0; i < v.segments.length; i++) {
           const seg = v.segments[i];
-          if (seg.coords.length < 2) continue;
+          if (!seg || seg.coords.length < 2) continue;
+          const nextWp = v.waypoints[i + 1];
           const wpKey =
-            v.segments.length === v.waypoints.length - 1 && v.waypoints[i + 1]
-              ? v.waypoints[i + 1].id
+            v.segments.length === v.waypoints.length - 1 && nextWp
+              ? nextWp.id
               : String(i);
           const featureId = `${v.id}:${wpKey}`;
           nextMap.set(featureId, { seg, variantId: v.id, color: v.color, name: v.name });
@@ -717,11 +721,11 @@ export const MapCanvas = memo(
       if (!containerRef.current || mapRef.current) return;
 
       const initialWaypoints = waypointsRef.current;
+      const firstInitialWp = initialWaypoints[0];
       const savedLoc = loadSavedLocation();
-      const initialCenter: [number, number] =
-        initialWaypoints.length > 0
-          ? [initialWaypoints[0].lng, initialWaypoints[0].lat]
-          : savedLoc ?? DEFAULT_CENTER;
+      const initialCenter: [number, number] = firstInitialWp
+        ? [firstInitialWp.lng, firstInitialWp.lat]
+        : savedLoc ?? DEFAULT_CENTER;
 
       const isMobileViewport = window.innerWidth <= 600;
       const map = new maplibregl.Map({
@@ -773,10 +777,11 @@ export const MapCanvas = memo(
         if (!initialViewportResolved) {
           initialViewportResolved = true;
           const wps = waypointsRef.current;
-          if (wps.length >= 2) {
+          const firstWp = wps[0];
+          if (wps.length >= 2 && firstWp) {
             const bounds = new maplibregl.LngLatBounds(
-              [wps[0].lng, wps[0].lat],
-              [wps[0].lng, wps[0].lat]
+              [firstWp.lng, firstWp.lat],
+              [firstWp.lng, firstWp.lat]
             );
             for (const w of wps) bounds.extend([w.lng, w.lat]);
             map.fitBounds(bounds, {
@@ -793,15 +798,19 @@ export const MapCanvas = memo(
                 saveLastLocation(lng, lat);
                 syncUserLocationToMap();
                 if (!userHasInteracted && waypointsRef.current.length === 0 && mapRef.current) {
-                  isProgrammaticMoveRef.current = true;
-                  mapRef.current.flyTo({
+                  const m = mapRef.current;
+                  programmaticMoveDepthRef.current += 1;
+                  m.once('moveend', () => {
+                    programmaticMoveDepthRef.current = Math.max(
+                      0,
+                      programmaticMoveDepthRef.current - 1
+                    );
+                  });
+                  m.flyTo({
                     center: [lng, lat],
                     zoom: 13.8,
                     duration: 600,
                   });
-                  window.setTimeout(() => {
-                    isProgrammaticMoveRef.current = false;
-                  }, 650);
                 }
               },
               () => {
@@ -875,6 +884,11 @@ export const MapCanvas = memo(
       });
 
       const containerEl = containerRef.current;
+      const wpMarkers = waypointMarkersRef.current;
+      const cmtMarkers = commentMarkersRef.current;
+      const renderedRoute = renderedRouteRef.current;
+      const renderedBg = renderedBgRef.current;
+
       const onPointerLeave = () => {
         if (presenceStore.getOthers().length === 0 && !chaosModeRef.current) return;
         updatePresenceRef.current({ cursor: null });
@@ -908,7 +922,7 @@ export const MapCanvas = memo(
       map.on('movestart', (e) => {
         if (e.originalEvent) {
           userHasInteracted = true;
-          if (followingIdRef.current !== null && !isProgrammaticMoveRef.current) {
+          if (followingIdRef.current !== null && programmaticMoveDepthRef.current === 0) {
             onStopFollowingRef.current();
           }
         }
@@ -918,7 +932,7 @@ export const MapCanvas = memo(
       map.on('click', (e) => {
         if (performance.now() < suppressNextMapClickUntilRef.current) return;
 
-        setSelectedWpMenu(null);
+        setSelectedWpId(null);
 
         if (activeToolRef.current === 'comment') {
           setSelectedCommentId(null);
@@ -973,10 +987,10 @@ export const MapCanvas = memo(
         if (pendingProjectionRaf) window.cancelAnimationFrame(pendingProjectionRaf);
         if (hoverHitRaf) window.cancelAnimationFrame(hoverHitRaf);
         containerEl.removeEventListener('pointerleave', onPointerLeave);
-        waypointMarkersRef.current.forEach((m) => m.remove());
-        waypointMarkersRef.current.clear();
-        commentMarkersRef.current.forEach((m) => m.remove());
-        commentMarkersRef.current.clear();
+        wpMarkers.forEach((m) => m.remove());
+        wpMarkers.clear();
+        cmtMarkers.forEach((m) => m.remove());
+        cmtMarkers.clear();
         overlay.dispose();
         overlayRef.current = null;
         map.remove();
@@ -984,8 +998,8 @@ export const MapCanvas = memo(
         styleLoadedRef.current = false;
         routeInitializedRef.current = false;
         bgInitializedRef.current = false;
-        renderedRouteRef.current.clear();
-        renderedBgRef.current.clear();
+        renderedRoute.clear();
+        renderedBg.clear();
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -999,6 +1013,11 @@ export const MapCanvas = memo(
       const map = mapRef.current;
       if (!map) return;
       styleLoadedRef.current = false;
+      // Force full re-seed on next style.load since transformStyle snapshots initial source specs, not updateData diffs
+      routeInitializedRef.current = false;
+      bgInitializedRef.current = false;
+      renderedRouteRef.current.clear();
+      renderedBgRef.current.clear();
 
       const nextStyle = resolveMapStyle(basemap, apiKeys, isDark);
       map.setStyle(nextStyle, {
@@ -1074,10 +1093,12 @@ export const MapCanvas = memo(
           const idx = curWps.findIndex((w) => w.id === draggingWaypointId);
           if (idx === -1) continue;
           const coords: [number, number][] = [];
-          if (idx > 0) coords.push([curWps[idx - 1].lng, curWps[idx - 1].lat]);
+          const prevWp = idx > 0 ? curWps[idx - 1] : undefined;
+          if (prevWp) coords.push([prevWp.lng, prevWp.lat]);
           coords.push([draggingCoord.lng, draggingCoord.lat]);
-          if (idx < curWps.length - 1) {
-            coords.push([curWps[idx + 1].lng, curWps[idx + 1].lat]);
+          const nextWp = idx < curWps.length - 1 ? curWps[idx + 1] : undefined;
+          if (nextWp) {
+            coords.push([nextWp.lng, nextWp.lat]);
           }
           if (coords.length >= 2) {
             remoteDragLines.push({ coords, color });
@@ -1086,12 +1107,12 @@ export const MapCanvas = memo(
         overlay.setLines('remoteDrag', remoteDragLines);
 
         // Chaos Mode tethers -> SVG overlay (zero GeoJSON worker calls!)
-        if (!isChaos || curWps.length === 0) {
+        const tailWp = curWps[curWps.length - 1];
+        if (!isChaos || !tailWp) {
           overlay.setLines('tethers', []);
           return;
         }
 
-        const tailWp = curWps[curWps.length - 1];
         const tetherLines: OverlayLine[] = [];
         for (const peer of others) {
           const key = String(peer.connectionId);
@@ -1285,7 +1306,7 @@ export const MapCanvas = memo(
           Math.abs(dBearing) <= 0.15 &&
           Math.abs(dPitch) <= 0.15;
 
-        isProgrammaticMoveRef.current = true;
+        programmaticMoveDepthRef.current += 1;
         try {
           if (withinTol) {
             m.jumpTo({
@@ -1303,7 +1324,7 @@ export const MapCanvas = memo(
             });
           }
         } finally {
-          isProgrammaticMoveRef.current = false;
+          programmaticMoveDepthRef.current = Math.max(0, programmaticMoveDepthRef.current - 1);
         }
 
         if (!withinTol) {
@@ -1381,6 +1402,17 @@ export const MapCanvas = memo(
 
       for (const [id, marker] of existing.entries()) {
         if (!keepIds.has(id)) {
+          // If a peer deletes or clears the waypoint we are actively dragging, tear down drag state & presence cleanly
+          const curDrag = dragStateRef.current;
+          if (curDrag.kind === 'dragging' && curDrag.wpId === id) {
+            dragStateRef.current = { kind: 'idle' };
+            setDragPreviewLine(null);
+            if (curDrag.broadcastSent || presenceStore.getSelf().draggingWaypointId !== null) {
+              updatePresenceRef.current({ draggingWaypointId: null, draggingCoord: null });
+            }
+          } else if (curDrag.kind === 'settling' && curDrag.wpId === id) {
+            dragStateRef.current = { kind: 'idle' };
+          }
           marker.remove();
           existing.delete(id);
         }
@@ -1391,15 +1423,15 @@ export const MapCanvas = memo(
         const isEnd = idx === waypoints.length - 1 && waypoints.length > 1;
         const peerLock = peerLocksByWpId.get(wp.id);
 
-        // Clear pending drag lock once the committed waypoint matches (or after safety timeout)
-        const pending = pendingDragTargetRef.current;
+        // Clear settling drag lock once the committed waypoint matches (or after safety timeout)
+        const curDragState = dragStateRef.current;
         let isPendingDrop = false;
-        if (pending && pending.id === wp.id) {
+        if (curDragState.kind === 'settling' && curDragState.wpId === wp.id) {
           const settled =
-            haversineMeters(wp.lng, wp.lat, pending.lng, pending.lat) <= 2 ||
-            performance.now() - pending.ts > 1500;
+            haversineMeters(wp.lng, wp.lat, curDragState.lng, curDragState.lat) <= 2 ||
+            performance.now() - curDragState.ts > 1500;
           if (settled) {
-            pendingDragTargetRef.current = null;
+            dragStateRef.current = { kind: 'idle' };
           } else {
             isPendingDrop = true;
           }
@@ -1410,14 +1442,19 @@ export const MapCanvas = memo(
         let displayLat = wp.lat;
         const nextSeg = segments[idx];
         const prevSeg = idx > 0 ? segments[idx - 1] : undefined;
-        if (nextSeg && nextSeg.mode !== 'manual' && nextSeg.coords.length > 0) {
-          const [sLng, sLat] = nextSeg.coords[0];
+        const nextFirst = nextSeg && nextSeg.mode !== 'manual' ? nextSeg.coords[0] : undefined;
+        const prevLast =
+          prevSeg && prevSeg.mode !== 'manual'
+            ? prevSeg.coords[prevSeg.coords.length - 1]
+            : undefined;
+        if (nextFirst) {
+          const [sLng, sLat] = nextFirst;
           if (haversineMeters(wp.lng, wp.lat, sLng, sLat) <= 75) {
             displayLng = sLng;
             displayLat = sLat;
           }
-        } else if (prevSeg && prevSeg.mode !== 'manual' && prevSeg.coords.length > 0) {
-          const [eLng, eLat] = prevSeg.coords[prevSeg.coords.length - 1];
+        } else if (prevLast) {
+          const [eLng, eLat] = prevLast;
           if (haversineMeters(wp.lng, wp.lat, eLng, eLat) <= 75) {
             displayLng = eLng;
             displayLat = eLat;
@@ -1464,17 +1501,22 @@ export const MapCanvas = memo(
             .setLngLat([displayLng, displayLat])
             .addTo(map);
 
-          let didDrag = false;
-          let lastDraggedPos: { lng: number; lat: number } | null = null;
+          let suppressNextMarkerClick = false;
           let lastDragBroadcast = 0;
 
           marker.on('dragstart', () => {
-            didDrag = false;
-            lastDraggedPos = null;
-            activeDragWpIdRef.current = wp.id;
-            setSelectedWpMenu(null);
+            suppressNextMarkerClick = false;
+            setSelectedWpId(null);
             const pos = marker!.getLngLat();
-            if (presenceStore.getOthers().length > 0) {
+            const hasPeers = presenceStore.getOthers().length > 0;
+            dragStateRef.current = {
+              kind: 'dragging',
+              wpId: wp.id,
+              coord: null,
+              didMove: false,
+              broadcastSent: hasPeers,
+            };
+            if (hasPeers) {
               updatePresenceRef.current({
                 draggingWaypointId: wp.id,
                 draggingCoord: { lng: pos.lng, lat: pos.lat },
@@ -1483,25 +1525,28 @@ export const MapCanvas = memo(
           });
 
           marker.on('drag', () => {
-            didDrag = true;
+            const ds = dragStateRef.current;
+            if (ds.kind !== 'dragging' || ds.wpId !== wp.id) return;
             const pos = marker!.getLngLat();
-            lastDraggedPos = { lng: pos.lng, lat: pos.lat };
+            ds.didMove = true;
+            ds.coord = { lng: pos.lng, lat: pos.lat };
 
             const curList = waypointsRef.current;
             const curIdx = curList.findIndex((item) => item.id === wp.id);
             if (curIdx === -1) return;
             const preview: [number, number][] = [];
-            if (curIdx > 0) preview.push([curList[curIdx - 1].lng, curList[curIdx - 1].lat]);
+            const prevWp = curIdx > 0 ? curList[curIdx - 1] : undefined;
+            const nextWp = curIdx < curList.length - 1 ? curList[curIdx + 1] : undefined;
+            if (prevWp) preview.push([prevWp.lng, prevWp.lat]);
             preview.push([pos.lng, pos.lat]);
-            if (curIdx < curList.length - 1) {
-              preview.push([curList[curIdx + 1].lng, curList[curIdx + 1].lat]);
-            }
+            if (nextWp) preview.push([nextWp.lng, nextWp.lat]);
             setDragPreviewLine(preview);
 
             if (presenceStore.getOthers().length > 0) {
               const now = performance.now();
               if (now - lastDragBroadcast > 45) {
                 lastDragBroadcast = now;
+                ds.broadcastSent = true;
                 updatePresenceRef.current({
                   draggingWaypointId: wp.id,
                   draggingCoord: { lng: pos.lng, lat: pos.lat },
@@ -1511,16 +1556,24 @@ export const MapCanvas = memo(
           });
 
           marker.on('dragend', () => {
-            const finalPos = lastDraggedPos ?? marker!.getLngLat();
-            activeDragWpIdRef.current = null;
+            const ds = dragStateRef.current;
+            const wasDraggingThis = ds.kind === 'dragging' && ds.wpId === wp.id;
+            const didMove = wasDraggingThis ? ds.didMove : false;
+            const broadcastSent = wasDraggingThis ? ds.broadcastSent : false;
+            const finalPos = (wasDraggingThis && ds.coord) || marker!.getLngLat();
+
             setDragPreviewLine(null);
-            if (presenceStore.getOthers().length > 0) {
+            // Always clear draggingWaypointId if it was ever broadcast (even if last peer already left!)
+            if (broadcastSent || presenceStore.getSelf().draggingWaypointId !== null) {
               updatePresenceRef.current({ draggingWaypointId: null, draggingCoord: null });
             }
-            if (didDrag) {
+
+            if (didMove) {
+              suppressNextMarkerClick = true;
               suppressNextMapClickUntilRef.current = performance.now() + 200;
-              pendingDragTargetRef.current = {
-                id: wp.id,
+              dragStateRef.current = {
+                kind: 'settling',
+                wpId: wp.id,
                 lng: finalPos.lng,
                 lat: finalPos.lat,
                 ts: performance.now(),
@@ -1528,25 +1581,15 @@ export const MapCanvas = memo(
               marker!.setLngLat([finalPos.lng, finalPos.lat]);
               moveWaypointRef.current(wp.id, finalPos.lng, finalPos.lat);
               window.setTimeout(() => {
-                didDrag = false;
+                suppressNextMarkerClick = false;
               }, 80);
+            } else {
+              dragStateRef.current = { kind: 'idle' };
             }
-            lastDraggedPos = null;
           });
 
           const openWpMenu = () => {
-            const curList = waypointsRef.current;
-            const curIdx = curList.findIndex((item) => item.id === wp.id);
-            if (curIdx !== -1) {
-              const cur = curList[curIdx];
-              setSelectedWpMenu({
-                id: cur.id,
-                index: curIdx,
-                lng: cur.lng,
-                lat: cur.lat,
-                modeFromPrev: cur.modeFromPrev,
-              });
-            }
+            setSelectedWpId(wp.id);
           };
 
           dotEl.addEventListener('contextmenu', (ev) => {
@@ -1557,7 +1600,7 @@ export const MapCanvas = memo(
 
           dotEl.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            if (didDrag) return;
+            if (suppressNextMarkerClick) return;
             openWpMenu();
           });
 
@@ -1566,7 +1609,9 @@ export const MapCanvas = memo(
           const dotEl = marker.getElement().firstElementChild as HTMLElement | null;
           if (dotEl) applyMarkerStyle(dotEl);
 
-          if (activeDragWpIdRef.current === wp.id || isPendingDrop) {
+          const isActivelyDragging =
+            dragStateRef.current.kind === 'dragging' && dragStateRef.current.wpId === wp.id;
+          if (isActivelyDragging || isPendingDrop) {
             return;
           }
 
@@ -1617,7 +1662,7 @@ export const MapCanvas = memo(
           btnEl.addEventListener('click', (ev) => {
             ev.stopPropagation();
             setDraftCommentCoord(null);
-            setSelectedWpMenu(null);
+            setSelectedWpId(null);
             setSelectedCommentId(c.id);
           });
 
@@ -1642,6 +1687,22 @@ export const MapCanvas = memo(
       () => comments.find((c) => c.id === selectedCommentId) ?? null,
       [comments, selectedCommentId]
     );
+
+    // Derive waypoint popover live from current waypoints (automatically closes on variant switch or delete)
+    const selectedWpMenu = useMemo(() => {
+      if (!selectedWpId) return null;
+      const index = waypoints.findIndex((w) => w.id === selectedWpId);
+      if (index === -1) return null;
+      const wp = waypoints[index];
+      if (!wp) return null;
+      return {
+        id: wp.id,
+        index,
+        lng: wp.lng,
+        lat: wp.lat,
+        modeFromPrev: wp.modeFromPrev,
+      };
+    }, [waypoints, selectedWpId]);
 
     const commentAnchorScreen = useMemo(() => {
       void projectionTick;
@@ -1730,7 +1791,7 @@ export const MapCanvas = memo(
                       style={{ flex: 1, justifyContent: 'center', padding: '0 6px' }}
                       onClick={() => {
                         setWaypointMode(selectedWpMenu.id, m);
-                        setSelectedWpMenu(null);
+                        setSelectedWpId(null);
                       }}
                     >
                       {m === 'trail' ? 'Trail' : m === 'direct' ? 'Direct' : 'Manual'}
@@ -1745,7 +1806,7 @@ export const MapCanvas = memo(
               style={{ width: '100%', justifyContent: 'flex-start' }}
               onClick={() => {
                 removeWaypoint(selectedWpMenu.id);
-                setSelectedWpMenu(null);
+                setSelectedWpId(null);
               }}
             >
               <Trash2 size={14} />

@@ -64,7 +64,9 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
           const locs = body.locations as Array<{ lon: number; lat: number }>;
           const legs = [];
           for (let i = 0; i < locs.length - 1; i++) {
-            legs.push(makeValhallaLeg(locs[i], locs[i + 1], true));
+            const from = locs[i];
+            const to = locs[i + 1];
+            if (from && to) legs.push(makeValhallaLeg(from, to, true));
           }
           return new Response(JSON.stringify({ trip: { legs } }), {
             status: 200,
@@ -92,7 +94,7 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
 
     // Immediate placeholder emitted synchronously
     expect(emitted.length).toBe(1);
-    expect(emitted[0].segs[0].mode).toBe('manual');
+    expect(emitted[0]?.segs[0]?.mode).toBe('manual');
 
     await vi.advanceTimersByTimeAsync(100);
 
@@ -101,9 +103,9 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     expect(eleCalls.length).toBe(0);
 
     const latest = emitted[emitted.length - 1];
-    expect(latest.routing).toBe(false);
-    expect(latest.segs[0].mode).toBe('trail');
-    expect(latest.segs[0].ascentMeters).toBeGreaterThan(0);
+    expect(latest?.routing).toBe(false);
+    expect(latest?.segs[0]?.mode).toBe('trail');
+    expect(latest?.segs[0]?.ascentMeters).toBeGreaterThan(0);
     expect(computed.length).toBe(1);
     engine.dispose();
   });
@@ -133,7 +135,9 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
               const locs = body.locations as Array<{ lon: number; lat: number }>;
               const legs = [];
               for (let i = 0; i < locs.length - 1; i++) {
-                legs.push(makeValhallaLeg(locs[i], locs[i + 1], true));
+                const from = locs[i];
+                const to = locs[i + 1];
+                if (from && to) legs.push(makeValhallaLeg(from, to, true));
               }
               resolve(
                 new Response(JSON.stringify({ trip: { legs } }), {
@@ -194,7 +198,9 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
             const locs = body.locations as Array<{ lon: number; lat: number }>;
             const legs = [];
             for (let i = 0; i < locs.length - 1; i++) {
-              legs.push(makeValhallaLeg(locs[i], locs[i + 1], true));
+              const from = locs[i];
+              const to = locs[i + 1];
+              if (from && to) legs.push(makeValhallaLeg(from, to, true));
             }
             resolve(
               new Response(JSON.stringify({ trip: { legs } }), {
@@ -220,15 +226,15 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     engine.setInputs('run', [{ id: 'main', waypoints: [wp0, wp1], prefs: {} }], {});
     await vi.advanceTimersByTimeAsync(400);
 
-    const snappedLeg0 = history[history.length - 1][0];
-    expect(snappedLeg0.mode).toBe('trail');
+    const snappedLeg0 = history[history.length - 1]?.[0];
+    expect(snappedLeg0?.mode).toBe('trail');
 
     // Step 2: append wp2 — leg 0 must NEVER revert to dashed/manual!
     history.length = 0;
     const wp2 = makeWp(2);
     engine.setInputs('run', [{ id: 'main', waypoints: [wp0, wp1, wp2], prefs: {} }], {});
-    expect(history[0][0]).toBe(snappedLeg0);
-    expect(history[0][0].mode).toBe('trail');
+    expect(history[0]?.[0]).toBe(snappedLeg0);
+    expect(history[0]?.[0]?.mode).toBe('trail');
 
     // Step 3: append wp3 while wp2 request is in flight — must NOT abort in-flight request!
     await vi.advanceTimersByTimeAsync(110); // past 80ms debounce, inside 150ms request
@@ -237,7 +243,7 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     await vi.advanceTimersByTimeAsync(800);
 
     expect(aborts).toBe(0);
-    const finalSegs = history[history.length - 1];
+    const finalSegs = history[history.length - 1] ?? [];
     expect(finalSegs.length).toBe(3);
     expect(finalSegs.every((s) => s.mode === 'trail')).toBe(true);
     engine.dispose();
@@ -263,7 +269,9 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
             const locs = body.locations as Array<{ lon: number; lat: number }>;
             const legs = [];
             for (let i = 0; i < locs.length - 1; i++) {
-              legs.push(makeValhallaLeg(locs[i], locs[i + 1], true));
+              const from = locs[i];
+              const to = locs[i + 1];
+              if (from && to) legs.push(makeValhallaLeg(from, to, true));
             }
             resolve(
               new Response(JSON.stringify({ trip: { legs } }), {
@@ -297,7 +305,7 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     await vi.advanceTimersByTimeAsync(500);
 
     expect(aborts).toBe(1);
-    expect(latestSegs[0].mode).toBe('trail');
+    expect(latestSegs[0]?.mode).toBe('trail');
     expect(computed.every((s) => s.mode === 'trail')).toBe(true);
     engine.dispose();
   });
@@ -315,7 +323,7 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
         const body = JSON.parse(String(init?.body ?? '{}'));
         const locs = body.locations as Array<{ lon: number; lat: number }>;
         return new Response(
-          JSON.stringify({ trip: { legs: [makeValhallaLeg(locs[0], locs[1], true)] } }),
+          JSON.stringify({ trip: { legs: [makeValhallaLeg(locs[0]!, locs[1]!, true)] } }),
           { status: 200, headers: { 'X-Wayline-Provider': 'stadia-valhalla' } }
         );
       })
@@ -337,7 +345,7 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(attempts).toBe(1);
     expect(computed.length).toBe(0);
-    expect(latestSegs[0].elevationPending).toBe(true);
+    expect(latestSegs[0]?.elevationPending).toBe(true);
 
     // Retry #1 after 1000ms -> 429 again
     await vi.advanceTimersByTimeAsync(1050);
@@ -347,7 +355,7 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     // Retry #2 after 2000ms -> succeeds!
     await vi.advanceTimersByTimeAsync(2050);
     expect(attempts).toBe(3);
-    expect(latestSegs[0].mode).toBe('trail');
+    expect(latestSegs[0]?.mode).toBe('trail');
     expect(computed.length).toBe(1);
     engine.dispose();
   });
@@ -384,9 +392,9 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     engine.setInputs('run', [{ id: 'main', waypoints: [makeWp(0), makeWp(1)], prefs: {} }], {});
     await vi.advanceTimersByTimeAsync(200);
 
-    expect(latestSegs[0].mode).toBe('manual');
-    expect(latestSegs[0].elevationPending).toBeUndefined();
-    expect(latestSegs[0].ascentMeters).toBeGreaterThan(0);
+    expect(latestSegs[0]?.mode).toBe('manual');
+    expect(latestSegs[0]?.elevationPending).toBeUndefined();
+    expect(latestSegs[0]?.ascentMeters).toBeGreaterThan(0);
     engine.dispose();
   });
 
@@ -404,18 +412,15 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
           };
           routeRequests.push(body.locations.length);
           if (body.locations.length === 4) {
+            const [l0, l1, l2, l3] = body.locations;
             // Leg 0 and Leg 2 snap cleanly; Leg 1 drifts > 200m off target!
             return new Response(
               JSON.stringify({
                 trip: {
                   legs: [
-                    makeValhallaLeg(body.locations[0], body.locations[1], true),
-                    makeValhallaLeg(
-                      body.locations[1],
-                      { lon: body.locations[2].lon + 0.004, lat: body.locations[2].lat + 0.004 },
-                      true
-                    ),
-                    makeValhallaLeg(body.locations[2], body.locations[3], true),
+                    makeValhallaLeg(l0!, l1!, true),
+                    makeValhallaLeg(l1!, { lon: l2!.lon + 0.004, lat: l2!.lat + 0.004 }, true),
+                    makeValhallaLeg(l2!, l3!, true),
                   ],
                 },
               }),
@@ -468,7 +473,7 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
           const locs = body.locations as Array<{ lon: number; lat: number }>;
           return Promise.resolve(
             new Response(
-              JSON.stringify({ trip: { legs: [makeValhallaLeg(locs[0], locs[1], false)] } }),
+              JSON.stringify({ trip: { legs: [makeValhallaLeg(locs[0]!, locs[1]!, false)] } }),
               { status: 200, headers: { 'X-Wayline-Provider': 'stadia-valhalla' } }
             )
           );
@@ -492,26 +497,181 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     await vi.advanceTimersByTimeAsync(100);
 
     // Geometry is already drawn as snapped ('trail') with elevationPending: true before /api/elevation resolves!
-    const preEle = emits[emits.length - 1][0];
-    expect(preEle.mode).toBe('trail');
-    expect(preEle.elevationPending).toBe(true);
+    const preEle = emits[emits.length - 1]?.[0];
+    expect(preEle?.mode).toBe('trail');
+    expect(preEle?.elevationPending).toBe(true);
     expect(computed.length).toBe(0);
 
     // Resolve /api/elevation
     resolveEle(new Response(JSON.stringify({ height: [15, 20, 25] }), { status: 200 }));
     await vi.advanceTimersByTimeAsync(10);
 
-    const postEle = emits[emits.length - 1][0];
-    expect(postEle.mode).toBe('trail');
-    expect(postEle.elevationPending).toBeUndefined();
+    const postEle = emits[emits.length - 1]?.[0];
+    expect(postEle?.mode).toBe('trail');
+    expect(postEle?.elevationPending).toBeUndefined();
     expect(computed.length).toBe(1);
 
     // Feeding the computed segment back through sharedCache must produce ZERO extra emits!
     const emitCountBefore = emits.length;
+    const firstComputed = computed[0]!;
     engine.setInputs('run', [{ id: 'main', waypoints: wps, prefs: {} }], {
-      [computed[0].key]: computed[0],
+      [firstComputed.key]: firstComputed,
     });
     expect(emits.length).toBe(emitCountBefore);
+    engine.dispose();
+  });
+
+  // --- TLC RouteEngineRetry.tla regression tests ---
+
+  it('clears the routing spinner immediately during backoff sleep (TLC NoStuckSpinner)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('Rate limited', { status: 429 }))
+    );
+
+    const routingStates: boolean[] = [];
+    const engine = new RouteEngine({
+      keys: KEYS,
+      onSegments: (_id, _segs, routing) => routingStates.push(routing),
+      onComputed: () => {},
+    });
+
+    engine.setInputs('run', [{ id: 'main', waypoints: [makeWp(0), makeWp(1)], prefs: {} }], {});
+
+    // After 80ms debounce + 429 failure, engine enters 1000ms backoff sleep: spinner MUST be false!
+    await vi.advanceTimersByTimeAsync(120);
+    expect(routingStates[routingStates.length - 1]).toBe(false);
+    engine.dispose();
+  });
+
+  it('cancels stale retry timer when a concurrent run succeeds (TLC NoStaleRetryTimer)', async () => {
+    let callNum = 0;
+    let resolveSlowSuccess!: (res: Response) => void;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        callNum++;
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        const locs = body.locations as Array<{ lon: number; lat: number }>;
+
+        // Run #1 (18 legs): fails fast with 429 -> schedules 1000ms retryTimer
+        if (callNum === 1) {
+          return Promise.resolve(new Response('Busy', { status: 429 }));
+        }
+        // Run #2 (remaining 2 legs): succeeds slightly later -> must clear stale retryTimer
+        if (callNum === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveSlowSuccess = resolve;
+          });
+        }
+        // Run #3 (triggered immediately by pumpAll after run #2 succeeds): succeeds for chunk 1
+        const legs = [];
+        for (let i = 0; i < locs.length - 1; i++) {
+          legs.push(makeValhallaLeg(locs[i]!, locs[i + 1]!, true));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ trip: { legs } }), {
+            status: 200,
+            headers: { 'X-Wayline-Provider': 'stadia-valhalla' },
+          })
+        );
+      })
+    );
+
+    const wps: Waypoint[] = [];
+    for (let i = 0; i <= 20; i++) wps.push(makeWp(i));
+
+    let latestSegs: RouteSegment[] = [];
+    const engine = new RouteEngine({
+      keys: KEYS,
+      onSegments: (_id, segs) => {
+        latestSegs = segs;
+      },
+      onComputed: () => {},
+    });
+
+    engine.setInputs('run', [{ id: 'main', waypoints: wps, prefs: {} }], {});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(callNum).toBe(2); // chunk 1 failed with 429, chunk 2 still in flight
+
+    // Resolve chunk 2 -> clears retryTimer and immediately pumps chunk 1 (callNum -> 3)
+    const chunk2Legs = [
+      makeValhallaLeg({ lon: wps[18]!.lng, lat: wps[18]!.lat }, { lon: wps[19]!.lng, lat: wps[19]!.lat }, true),
+      makeValhallaLeg({ lon: wps[19]!.lng, lat: wps[19]!.lat }, { lon: wps[20]!.lng, lat: wps[20]!.lat }, true),
+    ];
+    resolveSlowSuccess(
+      new Response(JSON.stringify({ trip: { legs: chunk2Legs } }), {
+        status: 200,
+        headers: { 'X-Wayline-Provider': 'stadia-valhalla' },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    expect(callNum).toBe(3);
+    expect(latestSegs.every((s) => s.mode === 'trail')).toBe(true);
+
+    // Advancing past the 1000ms stale retryTimer window must NOT trigger any extra request
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(callNum).toBe(3);
+    engine.dispose();
+  });
+
+  it('emits at most one transient failure toast on exhaustion and halts auto-retries until user edits (TLC SingleToastOnExhaustion)', async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls++;
+        return new Response('Rate limited', { status: 429 });
+      })
+    );
+
+    const toasts: string[] = [];
+    const routingStates: boolean[] = [];
+    const engine = new RouteEngine({
+      keys: KEYS,
+      onSegments: (_id, _segs, routing) => routingStates.push(routing),
+      onComputed: () => {},
+      onTransientFailure: (msg) => toasts.push(msg),
+    });
+
+    const wps = [makeWp(0), makeWp(1)];
+    engine.setInputs('run', [{ id: 'main', waypoints: wps, prefs: {} }], {});
+
+    // Initial + 3 retries (1000ms, 2000ms, 4000ms) -> 4 total calls, then exhausted
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(calls).toBe(4);
+    expect(toasts.length).toBe(1);
+    expect(routingStates[routingStates.length - 1]).toBe(false);
+
+    // Unrelated sharedCache update while exhausted must NOT re-trigger routing or emit another toast
+    engine.setInputs('run', [{ id: 'main', waypoints: wps, prefs: {} }], {
+      unrelated_key: {
+        key: 'unrelated_key',
+        fromId: 'x',
+        toId: 'y',
+        mode: 'manual',
+        sport: 'run',
+        coords: [
+          [0, 0, 0],
+          [0.001, 0.001, 0],
+        ],
+        distanceMeters: 100,
+        ascentMeters: 0,
+        descentMeters: 0,
+        durationSeconds: 30,
+        provider: 'manual',
+        maneuvers: [],
+      },
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls).toBe(4);
+    expect(toasts.length).toBe(1);
+
+    // Explicit user edit resets retryExhausted so routing resumes cleanly
+    engine.setInputs('run', [{ id: 'main', waypoints: [makeWp(0), makeWp(1), makeWp(2)], prefs: {} }], {});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toBeGreaterThan(4);
     engine.dispose();
   });
 });

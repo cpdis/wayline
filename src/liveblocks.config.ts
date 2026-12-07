@@ -50,5 +50,3 @@ declare global {
     RoomEvent: Record<string, never>;
   }
 }
-
-export {};

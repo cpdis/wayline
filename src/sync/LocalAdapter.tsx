@@ -19,6 +19,7 @@ import {
   RoomActionsContext,
   RoomDocumentContext,
   RoomPresenceStoreContext,
+  sanitizeHexColor,
   type MutablePresenceStore,
   type RoomActionsContextValue,
   type RoomDocumentContextValue,
@@ -90,7 +91,7 @@ function buildInitialPresence(profile: UserProfile): UserPresence {
   return {
     userId: profile.userId,
     name: profile.name,
-    color: profile.color,
+    color: sanitizeHexColor(profile.color),
     cursor: null,
     viewport: null,
     activeTool: 'draw',
@@ -117,10 +118,7 @@ export function LocalRoomShell({
   const tabIdRef = useRef<string>(createId('tab'));
   const channelRef = useRef<BroadcastChannel | null>(null);
   const roomIdRef = useRef(roomId);
-  roomIdRef.current = roomId;
-
   const profileRef = useRef(profile);
-  profileRef.current = profile;
 
   const [doc, setDoc] = useState<LocalDocState>(() => loadRoomDoc(roomId));
   const [selectedVariantId, setSelectedVariantId] = useState<string>(MAIN_VARIANT_ID);
@@ -128,16 +126,13 @@ export function LocalRoomShell({
   const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
 
   const docRef = useRef(doc);
-  docRef.current = doc;
   const pastRef = useRef<LocalDocState[]>([]);
   const futureRef = useRef<LocalDocState[]>([]);
 
   // Ref-backed presence store (never triggers LocalRoomShell re-renders on cursor/viewport traffic)
-  const presenceStoreRef = useRef<MutablePresenceStore | null>(null);
-  if (!presenceStoreRef.current) {
-    presenceStoreRef.current = createPresenceStore(buildInitialPresence(profile));
-  }
-  const presenceStore = presenceStoreRef.current;
+  const [presenceStore] = useState<MutablePresenceStore>(() =>
+    createPresenceStore(buildInitialPresence(profile))
+  );
 
   const remotePeersRef = useRef<Map<string, { presence: UserPresence; lastSeen: number }>>(
     new Map()
@@ -151,6 +146,7 @@ export function LocalRoomShell({
         isSelf: false,
         presence: {
           ...entry.presence,
+          color: sanitizeHexColor(entry.presence.color),
           activeVariantId: entry.presence.activeVariantId || MAIN_VARIANT_ID,
           draggingCoord: entry.presence.draggingCoord ?? null,
         },
@@ -166,9 +162,20 @@ export function LocalRoomShell({
 
   const activeVariantId = activeVariant ? activeVariant.id : MAIN_VARIANT_ID;
   const activeVariantIdRef = useRef(activeVariantId);
-  activeVariantIdRef.current = activeVariantId;
   const activeVariantRef = useRef(activeVariant);
-  activeVariantRef.current = activeVariant;
+
+  useEffect(() => {
+    roomIdRef.current = roomId;
+    profileRef.current = profile;
+    docRef.current = doc;
+    activeVariantIdRef.current = activeVariantId;
+    activeVariantRef.current = activeVariant;
+  });
+
+  // Reset selectedVariantId cleanly if the selected variant was deleted (avoid undo teleport)
+  if (selectedVariantId !== MAIN_VARIANT_ID && !doc.variants.some((v) => v.id === selectedVariantId)) {
+    setSelectedVariantId(MAIN_VARIANT_ID);
+  }
 
   const lastCursorSentRef = useRef(0);
   const updatePresence = useCallback(
@@ -238,7 +245,17 @@ export function LocalRoomShell({
       if (!msg || msg.sender === myTab) return;
 
       if (msg.type === 'doc') {
+        // Reject stale remote snapshots (e.g. out-of-order hello replies) so newer edits never regress
+        if (msg.doc.updatedAt < docRef.current.updatedAt) {
+          return;
+        }
         docRef.current = msg.doc;
+        // Clear local undo/redo stacks when accepting peer edits so Undo cannot wipe peer work
+        if (pastRef.current.length > 0 || futureRef.current.length > 0) {
+          pastRef.current = [];
+          futureRef.current = [];
+          setHistoryCounts({ past: 0, future: 0 });
+        }
         setDoc(msg.doc);
         saveRoomDoc(roomId, msg.doc);
       } else if (msg.type === 'segments') {
@@ -575,6 +592,7 @@ export function LocalRoomShell({
       const tail: Waypoint[] = [];
       for (let i = list.length - 2; i >= 0; i--) {
         const src = list[i];
+        if (!src) continue;
         const next = list[i + 1];
         tail.push({
           id: createId('wp'),
@@ -589,8 +607,8 @@ export function LocalRoomShell({
 
   const closeLoop = useCallback(() => {
     updateTargetWaypoints((list, d) => {
-      if (list.length < 2) return list;
       const first = list[0];
+      if (list.length < 2 || !first) return list;
       return [
         ...list,
         {
@@ -693,8 +711,8 @@ export function LocalRoomShell({
   );
 
   const undo = useCallback(() => {
-    if (pastRef.current.length === 0) return;
     const previous = pastRef.current[pastRef.current.length - 1];
+    if (!previous) return;
     pastRef.current = pastRef.current.slice(0, -1);
     futureRef.current = [docRef.current, ...futureRef.current];
     docRef.current = previous;
@@ -709,8 +727,8 @@ export function LocalRoomShell({
   }, []);
 
   const redo = useCallback(() => {
-    if (futureRef.current.length === 0) return;
     const next = futureRef.current[0];
+    if (!next) return;
     futureRef.current = futureRef.current.slice(1);
     pastRef.current = [...pastRef.current, docRef.current];
     docRef.current = next;

@@ -19,6 +19,12 @@ export type ConnectionState = 'connected' | 'connecting' | 'reconnecting' | 'loc
 export const MAIN_VARIANT_ID = 'main';
 export const MAIN_ROUTE_COLOR = '#EA580C';
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function sanitizeHexColor(color: unknown, fallback = '#2563EB'): string {
+  return typeof color === 'string' && HEX_COLOR_RE.test(color) ? color : fallback;
+}
+
 export interface PresenceSnapshot {
   self: UserPresence;
   others: Collaborator[];
@@ -89,6 +95,7 @@ export function slowPeersEqual(a: SlowPeerInfo[], b: SlowPeerInfo[]): boolean {
   for (let i = 0; i < a.length; i++) {
     const x = a[i];
     const y = b[i];
+    if (!x || !y) return false;
     if (
       x.connectionId !== y.connectionId ||
       x.isSelf !== y.isSelf ||
@@ -243,11 +250,6 @@ export function usePresence<T>(
   isEqual: (a: T, b: T) => boolean = Object.is
 ): T {
   const store = usePresenceStore();
-  const selectorRef = useRef(selector);
-  selectorRef.current = selector;
-  const isEqualRef = useRef(isEqual);
-  isEqualRef.current = isEqual;
-
   const cacheRef = useRef<{ snap: PresenceSnapshot; value: T } | null>(null);
 
   const getSelectedSnapshot = useCallback(() => {
@@ -256,14 +258,14 @@ export function usePresence<T>(
     if (cached && cached.snap === snap) {
       return cached.value;
     }
-    const nextValue = selectorRef.current(snap);
-    if (cached && isEqualRef.current(cached.value, nextValue)) {
+    const nextValue = selector(snap);
+    if (cached && isEqual(cached.value, nextValue)) {
       cacheRef.current = { snap, value: cached.value };
       return cached.value;
     }
     cacheRef.current = { snap, value: nextValue };
     return nextValue;
-  }, [store]);
+  }, [store, selector, isEqual]);
 
   return useSyncExternalStore(store.subscribe, getSelectedSnapshot, getSelectedSnapshot);
 }
