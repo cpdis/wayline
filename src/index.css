@@ -266,6 +266,16 @@ a,
   z-index: 14 !important;
 }
 
+/* Keep Liveblocks attribution on the map layer, behind modals (modal-backdrop is z-index 50) */
+#liveblocks-badge {
+  z-index: 14 !important;
+  line-height: 0 !important;
+}
+#liveblocks-badge a,
+#liveblocks-badge svg {
+  display: block !important;
+}
+
 .maplibregl-ctrl-attrib {
   font-size: 10px !important;
   background: var(--surface-glass) !important;
@@ -708,7 +718,7 @@ a,
 
 .metric {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 5px;
 }
 
@@ -1279,6 +1289,7 @@ a,
   left: 50%;
   transform: translateX(-50%);
   z-index: 19;
+  width: max-content;
   max-width: calc(100vw - 24px);
   pointer-events: none;
 }

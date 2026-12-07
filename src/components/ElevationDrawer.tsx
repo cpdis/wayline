@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Mountain, TrendingDown, TrendingUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, Clock, Mountain, TrendingDown, TrendingUp } from 'lucide-react';
 import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
 import {
   buildElevationSamples,
@@ -252,7 +252,8 @@ export const ElevationDrawer = memo(function ElevationDrawer({
             <span className="metric-lbl">loss</span>
           </div>
 
-          <div className="metric">
+          <div className="metric" title="Estimated moving time">
+            <Clock size={12.5} style={{ color: 'var(--ink-500)', flexShrink: 0 }} />
             <span className="metric-val">~{formatDuration(stats.estSec)}</span>
             <span className="metric-lbl">est</span>
           </div>
