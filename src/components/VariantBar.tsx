@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Compass,
@@ -14,7 +14,15 @@ import {
 import type { ApiKeysConfig, DistanceUnit, RouteSegment } from '../types/route';
 import { formatDistance, formatElevation } from '../lib/geo';
 import { enhanceRouteWaypoints, type SpiceMode } from '../lib/routeEnhancer';
-import { MAIN_ROUTE_COLOR, MAIN_VARIANT_ID, useRoomSync } from '../sync/RoomContext';
+import {
+  MAIN_ROUTE_COLOR,
+  MAIN_VARIANT_ID,
+  selectSlowOthers,
+  slowPeersEqual,
+  usePresence,
+  useRoomActions,
+  useRoomDocument,
+} from '../sync/RoomContext';
 
 interface VariantBarProps {
   segmentsByVariantId: Record<string, RouteSegment[]>;
@@ -32,7 +40,9 @@ function summarizeSegments(segments: RouteSegment[] | undefined): {
   let ascent = 0;
   for (const s of segments) {
     dist += s.distanceMeters;
-    ascent += s.ascentMeters;
+    if (!s.elevationPending) {
+      ascent += s.ascentMeters;
+    }
   }
   return { dist, ascent };
 }
@@ -42,15 +52,15 @@ function formatDeltaDistance(deltaMeters: number, unit: DistanceUnit): string {
   return `${sign}${formatDistance(Math.abs(deltaMeters), unit)}`;
 }
 
-export function VariantBar({ segmentsByVariantId, unit, apiKeys, onNotify }: VariantBarProps) {
+export const VariantBar = memo(function VariantBar({
+  segmentsByVariantId,
+  unit,
+  apiKeys,
+  onNotify,
+}: VariantBarProps) {
+  const { meta, waypoints, mainWaypoints, variants, activeVariantId, activeVariant } =
+    useRoomDocument();
   const {
-    meta,
-    waypoints,
-    mainWaypoints,
-    variants,
-    activeVariantId,
-    activeVariant,
-    collaborators,
     setActiveVariantId,
     createVariant,
     renameVariant,
@@ -58,7 +68,8 @@ export function VariantBar({ segmentsByVariantId, unit, apiKeys, onNotify }: Var
     adoptVariantAsMain,
     setChaosMode,
     setPreferLaneways,
-  } = useRoomSync();
+  } = useRoomActions();
+  const others = usePresence(selectSlowOthers, slowPeersEqual);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
@@ -190,7 +201,7 @@ export function VariantBar({ segmentsByVariantId, unit, apiKeys, onNotify }: Var
   };
 
   const peersOn = (variantId: string) =>
-    collaborators.filter((c) => !c.isSelf && c.presence.activeVariantId === variantId);
+    others.filter((p) => p.activeVariantId === variantId);
 
   return (
     <div className="variant-bar-wrap" ref={wrapRef}>
@@ -219,8 +230,8 @@ export function VariantBar({ segmentsByVariantId, unit, apiKeys, onNotify }: Var
                 <span
                   key={String(p.connectionId)}
                   className="variant-peer-dot"
-                  style={{ backgroundColor: p.presence.color }}
-                  title={`${p.presence.name} is on Main`}
+                  style={{ backgroundColor: p.color }}
+                  title={`${p.name} is on Main`}
                 />
               ))}
             </span>
@@ -280,8 +291,8 @@ export function VariantBar({ segmentsByVariantId, unit, apiKeys, onNotify }: Var
                     <span
                       key={String(p.connectionId)}
                       className="variant-peer-dot"
-                      style={{ backgroundColor: p.presence.color }}
-                      title={`${p.presence.name} is viewing ${v.name}`}
+                      style={{ backgroundColor: p.color }}
+                      title={`${p.name} is viewing ${v.name}`}
                     />
                   ))}
                 </span>
@@ -471,5 +482,5 @@ export function VariantBar({ segmentsByVariantId, unit, apiKeys, onNotify }: Var
       )}
     </div>
   );
-}
+});
 

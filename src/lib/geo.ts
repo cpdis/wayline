@@ -182,12 +182,82 @@ export function computeElevationGainLoss(coords: [number, number, number][]): {
   return { ascent: Math.round(ascent), descent: Math.round(descent) };
 }
 
-export function buildElevationSamples(segments: RouteSegment[]): ElevationSample[] {
-  const raw: { dist: number; ele: number; lng: number; lat: number }[] = [];
+export interface ElevationSampleWithGap extends ElevationSample {
+  /** True when this sample belongs to a segment whose elevation is still fetching */
+  pending?: boolean;
+}
+
+const segmentCumDistCache = new WeakMap<RouteSegment, Float64Array>();
+
+function getSegmentCumDists(seg: RouteSegment): Float64Array {
+  let cached = segmentCumDistCache.get(seg);
+  if (cached) return cached;
+  const pts = seg.coords;
+  cached = new Float64Array(pts.length);
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    total += haversineMeters(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+    cached[i] = total;
+  }
+  segmentCumDistCache.set(seg, cached);
+  return cached;
+}
+
+/**
+ * Interpolates an exact `[lng, lat]` position at `targetDistMeters` along the full-resolution
+ * route geometry using per-segment cached cumulative distances (`WeakMap`) and binary search.
+ */
+export function interpolatePointAtDistance(
+  segments: RouteSegment[],
+  targetDistMeters: number
+): [number, number] | null {
+  if (segments.length === 0) return null;
+
+  let offset = 0;
+  let lastCoord: [number, number] | null = null;
+
+  for (let s = 0; s < segments.length; s++) {
+    const seg = segments[s];
+    const pts = seg.coords;
+    if (pts.length === 0) continue;
+
+    const cum = getSegmentCumDists(seg);
+    const segLen = cum[pts.length - 1] ?? 0;
+
+    if (targetDistMeters <= offset + segLen || s === segments.length - 1) {
+      const localTarget = Math.max(0, Math.min(segLen, targetDistMeters - offset));
+      // Binary search largest index lo with cum[lo] <= localTarget
+      let lo = 0;
+      let hi = pts.length - 1;
+      while (lo + 1 < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cum[mid] <= localTarget) lo = mid;
+        else hi = mid;
+      }
+      const d0 = cum[lo];
+      const d1 = cum[hi];
+      const span = d1 - d0;
+      const t = span > 1e-6 ? Math.max(0, Math.min(1, (localTarget - d0) / span)) : 0;
+      const p0 = pts[lo];
+      const p1 = pts[hi];
+      return [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
+    }
+
+    offset += segLen;
+    lastCoord = [pts[pts.length - 1][0], pts[pts.length - 1][1]];
+  }
+
+  return lastCoord;
+}
+
+export function buildElevationSamples(segments: RouteSegment[]): ElevationSampleWithGap[] {
+  const raw: { dist: number; ele: number; lng: number; lat: number; pending: boolean }[] = [];
   let cumDist = 0;
 
   for (let s = 0; s < segments.length; s++) {
-    const pts = segments[s].coords;
+    const seg = segments[s];
+    const pts = seg.coords;
+    const isPending = Boolean(seg.elevationPending);
     for (let i = 0; i < pts.length; i++) {
       if (s > 0 && i === 0) continue; // skip duplicate junction point
       const [lng, lat, ele] = pts[i];
@@ -195,21 +265,23 @@ export function buildElevationSamples(segments: RouteSegment[]): ElevationSample
         const prev = raw[raw.length - 1];
         cumDist += haversineMeters(prev.lng, prev.lat, lng, lat);
       }
-      raw.push({ dist: cumDist, ele, lng, lat });
+      raw.push({ dist: cumDist, ele, lng, lat, pending: isPending });
     }
   }
 
   if (raw.length === 0) return [];
 
-  // Downsample to <= 220 points for crisp, fast SVG rendering
+  // Downsample to <= 220 points for crisp, fast SVG rendering (always preserving pending/resolved transitions)
   const maxPoints = 220;
   const step = Math.max(1, Math.floor(raw.length / maxPoints));
   const sampled: typeof raw = [];
-  for (let i = 0; i < raw.length; i += step) {
-    sampled.push(raw[i]);
-  }
-  if (sampled[sampled.length - 1] !== raw[raw.length - 1]) {
-    sampled.push(raw[raw.length - 1]);
+  for (let i = 0; i < raw.length; i++) {
+    const isTransition = i > 0 && raw[i].pending !== raw[i - 1].pending;
+    if (i % step === 0 || isTransition || i === raw.length - 1) {
+      if (sampled[sampled.length - 1] !== raw[i]) {
+        sampled.push(raw[i]);
+      }
+    }
   }
 
   return sampled.map((pt, idx) => {
@@ -217,13 +289,17 @@ export function buildElevationSamples(segments: RouteSegment[]): ElevationSample
     const next = sampled[Math.min(sampled.length - 1, idx + 1)];
     const runDist = next.dist - prev.dist;
     const rise = next.ele - prev.ele;
-    const grade = runDist > 4 ? Math.max(-25, Math.min(25, (rise / runDist) * 100)) : 0;
+    const grade =
+      !pt.pending && !prev.pending && !next.pending && runDist > 4
+        ? Math.max(-25, Math.min(25, (rise / runDist) * 100))
+        : 0;
     return {
       distanceMeters: pt.dist,
       elevationMeters: pt.ele,
       gradePercent: grade,
       lng: pt.lng,
       lat: pt.lat,
+      pending: pt.pending,
     };
   });
 }

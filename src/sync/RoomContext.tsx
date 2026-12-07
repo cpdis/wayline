@@ -1,5 +1,6 @@
-import { createContext, useContext } from 'react';
+import { createContext, useCallback, useContext, useRef, useSyncExternalStore } from 'react';
 import type {
+  ActiveTool,
   Collaborator,
   MapComment,
   RouteMeta,
@@ -18,7 +19,135 @@ export type ConnectionState = 'connected' | 'connecting' | 'reconnecting' | 'loc
 export const MAIN_VARIANT_ID = 'main';
 export const MAIN_ROUTE_COLOR = '#EA580C';
 
-export interface RoomSyncContextValue {
+export interface PresenceSnapshot {
+  self: UserPresence;
+  others: Collaborator[];
+}
+
+export interface PresenceStore {
+  getSelf: () => UserPresence;
+  getOthers: () => Collaborator[];
+  getSnapshot: () => PresenceSnapshot;
+  subscribe: (listener: () => void) => () => void;
+}
+
+export interface MutablePresenceStore extends PresenceStore {
+  setSelf: (next: UserPresence) => void;
+  setOthers: (next: Collaborator[]) => void;
+}
+
+export function createPresenceStore(initialSelf: UserPresence): MutablePresenceStore {
+  let snapshot: PresenceSnapshot = { self: initialSelf, others: [] };
+  const listeners = new Set<() => void>();
+
+  const notify = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  return {
+    getSelf: () => snapshot.self,
+    getOthers: () => snapshot.others,
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setSelf: (next: UserPresence) => {
+      if (snapshot.self === next) return;
+      snapshot = { self: next, others: snapshot.others };
+      notify();
+    },
+    setOthers: (next: Collaborator[]) => {
+      if (snapshot.others === next) return;
+      snapshot = { self: snapshot.self, others: next };
+      notify();
+    },
+  };
+}
+
+/**
+ * Slow presence fields safe to render in React (never changes on cursor/viewport/drag movement).
+ */
+export interface SlowPeerInfo {
+  connectionId: string | number;
+  isSelf: boolean;
+  userId: string;
+  name: string;
+  color: string;
+  activeVariantId: string;
+  activeTool: ActiveTool;
+  draggingWaypointId: string | null;
+}
+
+export function slowPeersEqual(a: SlowPeerInfo[], b: SlowPeerInfo[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.connectionId !== y.connectionId ||
+      x.isSelf !== y.isSelf ||
+      x.userId !== y.userId ||
+      x.name !== y.name ||
+      x.color !== y.color ||
+      x.activeVariantId !== y.activeVariantId ||
+      x.activeTool !== y.activeTool ||
+      x.draggingWaypointId !== y.draggingWaypointId
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function selectSlowCollaborators(snap: PresenceSnapshot): SlowPeerInfo[] {
+  const self = snap.self;
+  const out: SlowPeerInfo[] = [
+    {
+      connectionId: 'self',
+      isSelf: true,
+      userId: self.userId,
+      name: self.name,
+      color: self.color,
+      activeVariantId: self.activeVariantId || MAIN_VARIANT_ID,
+      activeTool: self.activeTool,
+      draggingWaypointId: self.draggingWaypointId,
+    },
+  ];
+  for (const peer of snap.others) {
+    out.push({
+      connectionId: peer.connectionId,
+      isSelf: false,
+      userId: peer.presence.userId,
+      name: peer.presence.name,
+      color: peer.presence.color,
+      activeVariantId: peer.presence.activeVariantId || MAIN_VARIANT_ID,
+      activeTool: peer.presence.activeTool,
+      draggingWaypointId: peer.presence.draggingWaypointId,
+    });
+  }
+  return out;
+}
+
+export function selectSlowOthers(snap: PresenceSnapshot): SlowPeerInfo[] {
+  return snap.others.map((peer) => ({
+    connectionId: peer.connectionId,
+    isSelf: false,
+    userId: peer.presence.userId,
+    name: peer.presence.name,
+    color: peer.presence.color,
+    activeVariantId: peer.presence.activeVariantId || MAIN_VARIANT_ID,
+    activeTool: peer.presence.activeTool,
+    draggingWaypointId: peer.presence.draggingWaypointId,
+  }));
+}
+
+export interface RoomDocumentContextValue {
   roomId: string;
   transportMode: SyncTransportMode;
   connectionState: ConnectionState;
@@ -33,12 +162,11 @@ export interface RoomSyncContextValue {
   activeVariant: RouteVariant | null;
   comments: MapComment[];
   sharedSegments: Record<string, RouteSegment>;
-  myPresence: UserPresence;
-  collaborators: Collaborator[];
-  others: Collaborator[];
   canUndo: boolean;
   canRedo: boolean;
+}
 
+export interface RoomActionsContextValue {
   updatePresence: (patch: Partial<UserPresence>) => void;
   setTitle: (title: string) => void;
   setSport: (sport: Sport) => void;
@@ -77,12 +205,65 @@ export interface RoomSyncContextValue {
   redo: () => void;
 }
 
-export const RoomSyncContext = createContext<RoomSyncContextValue | null>(null);
+export const RoomDocumentContext = createContext<RoomDocumentContextValue | null>(null);
+export const RoomActionsContext = createContext<RoomActionsContextValue | null>(null);
+export const RoomPresenceStoreContext = createContext<PresenceStore | null>(null);
 
-export function useRoomSync(): RoomSyncContextValue {
-  const ctx = useContext(RoomSyncContext);
+export function useRoomDocument(): RoomDocumentContextValue {
+  const ctx = useContext(RoomDocumentContext);
   if (!ctx) {
-    throw new Error('useRoomSync must be used inside a RoomSync provider');
+    throw new Error('useRoomDocument must be used inside a RoomSync provider');
   }
   return ctx;
+}
+
+export function useRoomActions(): RoomActionsContextValue {
+  const ctx = useContext(RoomActionsContext);
+  if (!ctx) {
+    throw new Error('useRoomActions must be used inside a RoomSync provider');
+  }
+  return ctx;
+}
+
+export function usePresenceStore(): PresenceStore {
+  const ctx = useContext(RoomPresenceStoreContext);
+  if (!ctx) {
+    throw new Error('usePresenceStore must be used inside a RoomSync provider');
+  }
+  return ctx;
+}
+
+/**
+ * Subscribes to a derived slice of the presence store with custom equality checking.
+ * Returns the previous reference when `isEqual(prev, next)` holds, so fast cursor / viewport
+ * updates trigger zero React renders in components reading only slow fields.
+ */
+export function usePresence<T>(
+  selector: (snapshot: PresenceSnapshot) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is
+): T {
+  const store = usePresenceStore();
+  const selectorRef = useRef(selector);
+  selectorRef.current = selector;
+  const isEqualRef = useRef(isEqual);
+  isEqualRef.current = isEqual;
+
+  const cacheRef = useRef<{ snap: PresenceSnapshot; value: T } | null>(null);
+
+  const getSelectedSnapshot = useCallback(() => {
+    const snap = store.getSnapshot();
+    const cached = cacheRef.current;
+    if (cached && cached.snap === snap) {
+      return cached.value;
+    }
+    const nextValue = selectorRef.current(snap);
+    if (cached && isEqualRef.current(cached.value, nextValue)) {
+      cacheRef.current = { snap, value: cached.value };
+      return cached.value;
+    }
+    cacheRef.current = { snap, value: nextValue };
+    return nextValue;
+  }, [store]);
+
+  return useSyncExternalStore(store.subscribe, getSelectedSnapshot, getSelectedSnapshot);
 }

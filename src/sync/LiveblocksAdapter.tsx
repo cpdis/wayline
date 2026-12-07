@@ -4,15 +4,17 @@ import {
   ClientSideSuspense,
   LiveblocksProvider,
   RoomProvider,
+  shallow,
   useCanRedo,
   useCanUndo,
   useErrorListener,
   useHistory,
   useMutation,
-  useMyPresence,
-  useOthers,
+  useOthersListener,
+  useRoom,
   useStatus,
   useStorage,
+  useUpdateMyPresence,
 } from '@liveblocks/react/suspense';
 import '../liveblocks.config';
 import type {
@@ -32,10 +34,15 @@ import type {
 import { createId } from '../lib/config';
 import { deserializeSegment, serializeSegment } from '../lib/routing';
 import {
+  createPresenceStore,
   MAIN_VARIANT_ID,
-  RoomSyncContext,
+  RoomActionsContext,
+  RoomDocumentContext,
+  RoomPresenceStoreContext,
   type ConnectionState,
-  type RoomSyncContextValue,
+  type MutablePresenceStore,
+  type RoomActionsContextValue,
+  type RoomDocumentContextValue,
 } from './RoomContext';
 
 const MAX_SYNCED_SEGMENTS = 120;
@@ -84,6 +91,14 @@ function ensureVariantsMap(
   return created;
 }
 
+function normalizePresence(p: UserPresence): UserPresence {
+  return {
+    ...p,
+    activeVariantId: p.activeVariantId || MAIN_VARIANT_ID,
+    draggingCoord: p.draggingCoord ?? null,
+  };
+}
+
 interface LiveblocksRoomShellProps {
   roomId: string;
   publicKey: string;
@@ -103,8 +118,8 @@ function LiveblocksBridge({
   onAuthError?: (message: string) => void;
   children: React.ReactNode;
 }) {
-  const [myPresence, updateMyPresence] = useMyPresence();
-  const othersRaw = useOthers();
+  const room = useRoom();
+  const updateMyPresence = useUpdateMyPresence();
   const status = useStatus();
   const history = useHistory();
   const canUndo = useCanUndo();
@@ -112,9 +127,48 @@ function LiveblocksBridge({
 
   const [selectedVariantId, setSelectedVariantId] = useState<string>(MAIN_VARIANT_ID);
 
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+
+  // Imperative PresenceStore fed by useOthersListener & updatePresence — zero renders on cursor/viewport traffic!
+  const presenceStoreRef = useRef<MutablePresenceStore | null>(null);
+  if (!presenceStoreRef.current) {
+    presenceStoreRef.current = createPresenceStore(normalizePresence(room.getPresence()));
+  }
+  const presenceStore = presenceStoreRef.current;
+
+  // Seed initial peers once on mount
+  useEffect(() => {
+    const initialOthers: Collaborator[] = room.getOthers().map((o) => ({
+      connectionId: o.connectionId,
+      isSelf: false,
+      presence: normalizePresence(o.presence),
+    }));
+    presenceStore.setOthers(initialOthers);
+  }, [room, presenceStore]);
+
+  // Feed all peer presence updates directly into PresenceStore without re-rendering LiveblocksBridge
+  useOthersListener(({ others }) => {
+    const next: Collaborator[] = others.map((o) => ({
+      connectionId: o.connectionId,
+      isSelf: false,
+      presence: normalizePresence(o.presence),
+    }));
+    presenceStore.setOthers(next);
+  });
+
   useErrorListener((err) => {
     if (onAuthError) onAuthError(err.message);
   });
+
+  const updatePresence = useCallback(
+    (patch: Partial<UserPresence>) => {
+      const next = normalizePresence({ ...presenceStore.getSelf(), ...patch });
+      presenceStore.setSelf(next);
+      updateMyPresence(patch);
+    },
+    [presenceStore, updateMyPresence]
+  );
 
   const prevProfileRef = useRef(profile);
   useEffect(() => {
@@ -123,13 +177,13 @@ function LiveblocksBridge({
       prevProfileRef.current.color !== profile.color
     ) {
       prevProfileRef.current = profile;
-      updateMyPresence({
+      updatePresence({
         userId: profile.userId,
         name: profile.name,
         color: profile.color,
       });
     }
-  }, [profile, updateMyPresence]);
+  }, [profile, updatePresence]);
 
   const title = useStorage((root) => root.title);
   const sport = useStorage((root) => root.sport);
@@ -142,6 +196,8 @@ function LiveblocksBridge({
     [title, sport, defaultMode, chaosMode, preferLaneways]
   );
 
+  // Return immutable storage objects with `shallow` equality so unrelated writes (like segmentCache)
+  // never churn waypoint / variant / comment array identities!
   const mainWaypoints = useStorage((root): Waypoint[] => {
     const out: Waypoint[] = [];
     const byId = root.waypointsById;
@@ -149,17 +205,10 @@ function LiveblocksBridge({
     for (const id of order) {
       if (typeof id !== 'string') continue;
       const wp = byId instanceof Map ? byId.get(id) : byId[id];
-      if (wp) {
-        out.push({
-          id: wp.id,
-          lng: wp.lng,
-          lat: wp.lat,
-          modeFromPrev: wp.modeFromPrev,
-        });
-      }
+      if (wp) out.push(wp as Waypoint);
     }
     return out;
-  });
+  }, shallow);
 
   const variants = useStorage((root): RouteVariant[] => {
     const raw = root.variants;
@@ -168,31 +217,11 @@ function LiveblocksBridge({
       raw instanceof Map
         ? Array.from(raw.values())
         : (Object.values(raw) as RouteVariant[]);
-    const arr: RouteVariant[] = [];
-    for (const v of entries) {
-      if (!v) continue;
-      arr.push({
-        id: v.id,
-        name: v.name,
-        color: v.color,
-        authorId: v.authorId,
-        authorName: v.authorName,
-        createdAt: v.createdAt,
-        preferLaneways: v.preferLaneways,
-        preferHills: v.preferHills,
-        waypoints: (v.waypoints ?? []).map((wp) => ({
-          id: wp.id,
-          lng: wp.lng,
-          lat: wp.lat,
-          modeFromPrev: wp.modeFromPrev,
-        })),
-      });
-    }
+    const arr = entries.filter(Boolean) as RouteVariant[];
     arr.sort((a, b) => a.createdAt - b.createdAt);
     return arr;
-  });
+  }, shallow);
 
-  // Resolve effective activeVariantId: Chaos Mode always focuses Main, and deleted variants fall back to Main
   const activeVariant = useMemo(() => {
     if (chaosMode || selectedVariantId === MAIN_VARIANT_ID) return null;
     return variants.find((v) => v.id === selectedVariantId) ?? null;
@@ -202,21 +231,25 @@ function LiveblocksBridge({
   const activeVariantIdRef = useRef(activeVariantId);
   activeVariantIdRef.current = activeVariantId;
 
+  const waypoints = activeVariant ? activeVariant.waypoints : mainWaypoints;
+  const waypointsRef = useRef(waypoints);
+  waypointsRef.current = waypoints;
+  const variantsLengthRef = useRef(variants.length);
+  variantsLengthRef.current = variants.length;
+
   useEffect(() => {
-    if (myPresence.activeVariantId !== activeVariantId) {
-      updateMyPresence({ activeVariantId });
+    if (presenceStore.getSelf().activeVariantId !== activeVariantId) {
+      updatePresence({ activeVariantId });
     }
-  }, [activeVariantId, myPresence.activeVariantId, updateMyPresence]);
+  }, [activeVariantId, presenceStore, updatePresence]);
 
   const setActiveVariantId = useCallback(
     (id: string) => {
       setSelectedVariantId(id);
-      updateMyPresence({ activeVariantId: id });
+      updatePresence({ activeVariantId: id });
     },
-    [updateMyPresence]
+    [updatePresence]
   );
-
-  const waypoints = activeVariant ? activeVariant.waypoints : mainWaypoints;
 
   const rawSegmentCache = useStorage((root) => root.segmentCache);
   const decodedCacheRef = useRef<Map<string, RouteSegment>>(new Map());
@@ -247,32 +280,14 @@ function LiveblocksBridge({
   }, [rawSegmentCache]);
 
   const comments = useStorage((root): MapComment[] => {
-    const arr: MapComment[] = [];
     const entries: MapComment[] =
       root.comments instanceof Map
         ? Array.from(root.comments.values())
         : (Object.values(root.comments) as MapComment[]);
-    for (const c of entries) {
-      if (!c) continue;
-      arr.push({
-        id: c.id,
-        lng: c.lng,
-        lat: c.lat,
-        resolved: c.resolved,
-        createdAt: c.createdAt,
-        messages: c.messages.map((m) => ({
-          id: m.id,
-          authorId: m.authorId,
-          authorName: m.authorName,
-          authorColor: m.authorColor,
-          text: m.text,
-          createdAt: m.createdAt,
-        })),
-      });
-    }
+    const arr = entries.filter(Boolean) as MapComment[];
     arr.sort((a, b) => a.createdAt - b.createdAt);
     return arr;
-  });
+  }, shallow);
 
   const setTitle = useMutation(({ storage }, nextTitle: string) => {
     storage.set('title', nextTitle);
@@ -299,10 +314,10 @@ function LiveblocksBridge({
       setChaosModeMut(enabled);
       if (enabled) {
         setSelectedVariantId(MAIN_VARIANT_ID);
-        updateMyPresence({ activeVariantId: MAIN_VARIANT_ID });
+        updatePresence({ activeVariantId: MAIN_VARIANT_ID });
       }
     },
-    [setChaosModeMut, updateMyPresence]
+    [setChaosModeMut, updatePresence]
   );
 
   const createVariantMut = useMutation(({ storage }, variant: RouteVariant) => {
@@ -316,21 +331,22 @@ function LiveblocksBridge({
   const createVariant = useCallback(
     (fromWaypoints?: Waypoint[], customName?: string, prefs?: RoutingPreferences): string => {
       const id = createId('var');
-      const source = fromWaypoints ?? waypoints;
+      const source = fromWaypoints ?? waypointsRef.current;
       const cloned: Waypoint[] = source.map((wp) => ({
         id: createId('wp'),
         lng: wp.lng,
         lat: wp.lat,
         modeFromPrev: wp.modeFromPrev,
       }));
-      const firstName = profile.name.split(/\s+/)[0] || 'Alt';
-      const defaultName = customName?.trim() || `${firstName} #${variants.length + 1}`;
+      const p = profileRef.current;
+      const firstName = p.name.split(/\s+/)[0] || 'Alt';
+      const defaultName = customName?.trim() || `${firstName} #${variantsLengthRef.current + 1}`;
       const variant: RouteVariant = {
         id,
         name: defaultName,
-        color: profile.color,
-        authorId: profile.userId,
-        authorName: profile.name,
+        color: p.color,
+        authorId: p.userId,
+        authorName: p.name,
         createdAt: Date.now(),
         waypoints: cloned,
         ...(prefs?.preferLaneways !== undefined ? { preferLaneways: prefs.preferLaneways } : {}),
@@ -338,10 +354,10 @@ function LiveblocksBridge({
       };
       createVariantMut(variant);
       setSelectedVariantId(id);
-      updateMyPresence({ activeVariantId: id });
+      updatePresence({ activeVariantId: id });
       return id;
     },
-    [createVariantMut, profile, updateMyPresence, variants.length, waypoints]
+    [createVariantMut, updatePresence]
   );
 
   const renameVariant = useMutation(({ storage }, id: string, name: string) => {
@@ -361,10 +377,10 @@ function LiveblocksBridge({
       deleteVariantMut(id);
       if (activeVariantIdRef.current === id) {
         setSelectedVariantId(MAIN_VARIANT_ID);
-        updateMyPresence({ activeVariantId: MAIN_VARIANT_ID });
+        updatePresence({ activeVariantId: MAIN_VARIANT_ID });
       }
     },
-    [deleteVariantMut, updateMyPresence]
+    [deleteVariantMut, updatePresence]
   );
 
   const adoptVariantAsMainMut = useMutation(({ storage }, id: string) => {
@@ -402,9 +418,9 @@ function LiveblocksBridge({
     (id: string) => {
       adoptVariantAsMainMut(id);
       setSelectedVariantId(MAIN_VARIANT_ID);
-      updateMyPresence({ activeVariantId: MAIN_VARIANT_ID });
+      updatePresence({ activeVariantId: MAIN_VARIANT_ID });
     },
-    [adoptVariantAsMainMut, updateMyPresence]
+    [adoptVariantAsMainMut, updatePresence]
   );
 
   const addWaypointMut = useMutation(
@@ -721,7 +737,6 @@ function LiveblocksBridge({
     (segments: RouteSegment[], activeKeys?: string[]) => {
       if (segments.length === 0) return;
       const serialized = segments.map(serializeSegment);
-      // Pause history so writing cached geometry never pollutes Undo/Redo
       history.pause();
       try {
         cacheSegmentsMut(serialized, activeKeys);
@@ -740,6 +755,7 @@ function LiveblocksBridge({
     (lng: number, lat: number, text: string): string => {
       const id = createId('cmt');
       const now = Date.now();
+      const p = profileRef.current;
       const comment: MapComment = {
         id,
         lng,
@@ -749,9 +765,9 @@ function LiveblocksBridge({
         messages: [
           {
             id: createId('msg'),
-            authorId: profile.userId,
-            authorName: profile.name,
-            authorColor: profile.color,
+            authorId: p.userId,
+            authorName: p.name,
+            authorColor: p.color,
             text,
             createdAt: now,
           },
@@ -760,7 +776,7 @@ function LiveblocksBridge({
       addCommentMut(comment);
       return id;
     },
-    [addCommentMut, profile]
+    [addCommentMut]
   );
 
   const replyCommentMut = useMutation(
@@ -788,9 +804,9 @@ function LiveblocksBridge({
 
   const replyComment = useCallback(
     (commentId: string, text: string) => {
-      replyCommentMut(commentId, text, profile);
+      replyCommentMut(commentId, text, profileRef.current);
     },
-    [replyCommentMut, profile]
+    [replyCommentMut]
   );
 
   const toggleResolveComment = useMutation(({ storage }, commentId: string) => {
@@ -804,12 +820,8 @@ function LiveblocksBridge({
     storage.get('comments').delete(commentId);
   }, []);
 
-  const updatePresence = useCallback(
-    (patch: Partial<UserPresence>) => {
-      updateMyPresence(patch);
-    },
-    [updateMyPresence]
-  );
+  const undo = useCallback(() => history.undo(), [history]);
+  const redo = useCallback(() => history.redo(), [history]);
 
   const connectionState: ConnectionState =
     status === 'connected'
@@ -818,42 +830,7 @@ function LiveblocksBridge({
         ? 'reconnecting'
         : 'connecting';
 
-  const others: Collaborator[] = useMemo(
-    () =>
-      othersRaw.map((o) => ({
-        connectionId: o.connectionId,
-        isSelf: false,
-        presence: {
-          ...o.presence,
-          activeVariantId: o.presence.activeVariantId || MAIN_VARIANT_ID,
-          draggingCoord: o.presence.draggingCoord ?? null,
-        },
-      })),
-    [othersRaw]
-  );
-
-  const normalizedMyPresence: UserPresence = useMemo(
-    () => ({
-      ...myPresence,
-      activeVariantId: myPresence.activeVariantId || MAIN_VARIANT_ID,
-      draggingCoord: myPresence.draggingCoord ?? null,
-    }),
-    [myPresence]
-  );
-
-  const collaborators: Collaborator[] = useMemo(
-    () => [
-      {
-        connectionId: 'self',
-        isSelf: true,
-        presence: normalizedMyPresence,
-      },
-      ...others,
-    ],
-    [normalizedMyPresence, others]
-  );
-
-  const value: RoomSyncContextValue = useMemo(
+  const docValue: RoomDocumentContextValue = useMemo(
     () => ({
       roomId,
       transportMode: 'liveblocks',
@@ -866,38 +843,8 @@ function LiveblocksBridge({
       activeVariant,
       comments,
       sharedSegments,
-      myPresence: normalizedMyPresence,
-      collaborators,
-      others,
       canUndo,
       canRedo,
-      updatePresence,
-      setTitle,
-      setSport,
-      setDefaultMode,
-      setPreferLaneways,
-      setChaosMode,
-      setActiveVariantId,
-      createVariant,
-      renameVariant,
-      deleteVariant,
-      adoptVariantAsMain,
-      addWaypoint,
-      insertWaypointAt,
-      moveWaypoint,
-      removeWaypoint,
-      setWaypointMode,
-      reverseRoute,
-      makeOutAndBack,
-      closeLoop,
-      clearRoute,
-      cacheSegments,
-      addComment,
-      replyComment,
-      toggleResolveComment,
-      deleteComment,
-      undo: () => history.undo(),
-      redo: () => history.redo(),
     }),
     [
       roomId,
@@ -910,11 +857,13 @@ function LiveblocksBridge({
       activeVariant,
       comments,
       sharedSegments,
-      normalizedMyPresence,
-      collaborators,
-      others,
       canUndo,
       canRedo,
+    ]
+  );
+
+  const actionsValue: RoomActionsContextValue = useMemo(
+    () => ({
       updatePresence,
       setTitle,
       setSport,
@@ -940,11 +889,47 @@ function LiveblocksBridge({
       replyComment,
       toggleResolveComment,
       deleteComment,
-      history,
+      undo,
+      redo,
+    }),
+    [
+      updatePresence,
+      setTitle,
+      setSport,
+      setDefaultMode,
+      setPreferLaneways,
+      setChaosMode,
+      setActiveVariantId,
+      createVariant,
+      renameVariant,
+      deleteVariant,
+      adoptVariantAsMain,
+      addWaypoint,
+      insertWaypointAt,
+      moveWaypoint,
+      removeWaypoint,
+      setWaypointMode,
+      reverseRoute,
+      makeOutAndBack,
+      closeLoop,
+      clearRoute,
+      cacheSegments,
+      addComment,
+      replyComment,
+      toggleResolveComment,
+      deleteComment,
+      undo,
+      redo,
     ]
   );
 
-  return <RoomSyncContext.Provider value={value}>{children}</RoomSyncContext.Provider>;
+  return (
+    <RoomPresenceStoreContext.Provider value={presenceStore}>
+      <RoomActionsContext.Provider value={actionsValue}>
+        <RoomDocumentContext.Provider value={docValue}>{children}</RoomDocumentContext.Provider>
+      </RoomActionsContext.Provider>
+    </RoomPresenceStoreContext.Provider>
+  );
 }
 
 export function LiveblocksRoomShell({

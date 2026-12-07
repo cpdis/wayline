@@ -31,6 +31,7 @@ export async function POST(request: Request): Promise<Response> {
   let lastError = 'Routing upstream unavailable';
 
   for (const target of targets) {
+    const t0 = performance.now();
     try {
       const upstream = await fetch(target.url, {
         method: 'POST',
@@ -39,6 +40,7 @@ export async function POST(request: Request): Promise<Response> {
       });
 
       const text = await upstream.text();
+      const dur = (performance.now() - t0).toFixed(1);
 
       if (upstream.ok) {
         return new Response(text, {
@@ -46,6 +48,7 @@ export async function POST(request: Request): Promise<Response> {
           headers: {
             'Content-Type': 'application/json',
             'X-Wayline-Provider': target.provider,
+            'Server-Timing': `upstream;dur=${dur}`,
           },
         });
       }
@@ -58,6 +61,7 @@ export async function POST(request: Request): Promise<Response> {
           headers: {
             'Content-Type': 'application/json',
             'X-Wayline-Provider': target.provider,
+            'Server-Timing': `upstream;dur=${dur}`,
           },
         });
       }

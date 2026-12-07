@@ -1,11 +1,20 @@
-import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Component,
+  lazy,
+  Suspense,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Eye, Sparkles } from 'lucide-react';
 import type {
   ActiveTool,
   ApiKeysConfig,
   BasemapId,
   DistanceUnit,
-  ElevationSample,
   RouteSegment,
   UserProfile,
 } from './types/route';
@@ -18,11 +27,19 @@ import {
   saveDistanceUnit,
   saveUserProfile,
 } from './lib/config';
-import { buildOptimisticSegments, getImmediateSegments, routeWaypoints } from './lib/routing';
+import { RouteEngine, type VariantInput } from './lib/routeEngine';
 import { getBasemapChromeColor } from './lib/mapStyles';
 import { setBrowserChromeColor, useTheme } from './lib/theme';
 import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
-import { MAIN_ROUTE_COLOR, MAIN_VARIANT_ID, useRoomSync } from './sync/RoomContext';
+import {
+  MAIN_ROUTE_COLOR,
+  MAIN_VARIANT_ID,
+  selectSlowOthers,
+  slowPeersEqual,
+  usePresence,
+  useRoomActions,
+  useRoomDocument,
+} from './sync/RoomContext';
 import { LiveblocksRoomShell } from './sync/LiveblocksAdapter';
 import { LocalRoomShell } from './sync/LocalAdapter';
 import { TopHud } from './components/TopHud';
@@ -34,10 +51,22 @@ import {
   type BackgroundVariantOverlay,
   type MapCanvasHandle,
 } from './components/MapCanvas';
-import { SetupModal } from './components/SetupModal';
-import { ExportModal } from './components/ExportModal';
-import { RoutesModal } from './components/RoutesModal';
-import { PrivacyPage } from './components/PrivacyPage';
+
+// Code-split modals and secondary pages so the initial route-studio bundle stays lean (Phase 3d / 4)
+const SetupModal = lazy(() =>
+  import('./components/SetupModal').then((m) => ({ default: m.SetupModal }))
+);
+const ExportModal = lazy(() =>
+  import('./components/ExportModal').then((m) => ({ default: m.ExportModal }))
+);
+const RoutesModal = lazy(() =>
+  import('./components/RoutesModal').then((m) => ({ default: m.RoutesModal }))
+);
+const PrivacyPage = lazy(() =>
+  import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
+);
+
+const EMPTY_SEGMENTS: RouteSegment[] = [];
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -108,14 +137,11 @@ function RouteStudioWorkspace({
     activeVariant,
     comments,
     sharedSegments,
-    others,
     transportMode,
     connectionState,
-    updatePresence,
-    cacheSegments,
-    undo,
-    redo,
-  } = useRoomSync();
+  } = useRoomDocument();
+  const { updatePresence, cacheSegments, undo, redo } = useRoomActions();
+  const slowOthers = usePresence(selectSlowOthers, slowPeersEqual);
 
   const mapRef = useRef<MapCanvasHandle | null>(null);
 
@@ -126,7 +152,6 @@ function RouteStudioWorkspace({
     () => (typeof window !== 'undefined' ? window.innerWidth > 600 : true)
   );
   const [followingId, setFollowingId] = useState<string | number | null>(null);
-  const [hoverSample, setHoverSample] = useState<ElevationSample | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [routesOpen, setRoutesOpen] = useState(false);
@@ -136,6 +161,7 @@ function RouteStudioWorkspace({
   const [segmentsByVariantId, setSegmentsByVariantId] = useState<Record<string, RouteSegment[]>>(
     {}
   );
+  const routingByVariantRef = useRef<Record<string, boolean>>({});
   const [isRouting, setIsRouting] = useState(false);
 
   const showToast = useCallback((message: string) => {
@@ -143,13 +169,13 @@ function RouteStudioWorkspace({
   }, []);
 
   // Automatically keep the active route saved in local & cloud "My Routes" once edited
-  const mainSegments = segmentsByVariantId[MAIN_VARIANT_ID] ?? [];
+  const mainSegments = segmentsByVariantId[MAIN_VARIANT_ID] ?? EMPTY_SEGMENTS;
   const mainDistanceMeters = useMemo(
     () => mainSegments.reduce((acc, s) => acc + s.distanceMeters, 0),
     [mainSegments]
   );
   const mainAscentMeters = useMemo(
-    () => mainSegments.reduce((acc, s) => acc + s.ascentMeters, 0),
+    () => mainSegments.reduce((acc, s) => acc + (s.elevationPending ? 0 : s.ascentMeters), 0),
     [mainSegments]
   );
   const upsertSavedRoute = savedRoutes.upsertRoute;
@@ -264,17 +290,50 @@ function RouteStudioWorkspace({
   // Clear Follow Mode if followed friend disconnects
   useEffect(() => {
     if (followingId === null) return;
-    const stillHere = others.some((o) => o.connectionId === followingId);
+    const stillHere = slowOthers.some((o) => o.connectionId === followingId);
     if (!stillHere) setFollowingId(null);
-  }, [others, followingId]);
+  }, [slowOthers, followingId]);
 
-  // Hydrate routed segments for Main + all alternate variants (reusing shared cache!)
+  // RouteEngine orchestrator (Phase 1e): decoupled per-variant routing with debounce, smart abort & stale display
+  const engineRef = useRef<RouteEngine | null>(null);
+  const cacheSegmentsRef = useRef(cacheSegments);
+  cacheSegmentsRef.current = cacheSegments;
+
   useEffect(() => {
-    const routeEntries: Array<{
-      id: string;
-      waypoints: typeof mainWaypoints;
-      prefs: { preferLaneways?: boolean; preferHills?: boolean };
-    }> = [
+    const routingFlags = routingByVariantRef.current;
+    const engine = new RouteEngine({
+      keys: apiKeys,
+      onSegments: (variantId, nextSegments, routing) => {
+        routingFlags[variantId] = routing;
+        const anyRouting = Object.values(routingFlags).some(Boolean);
+        setIsRouting((prev) => (prev === anyRouting ? prev : anyRouting));
+        setSegmentsByVariantId((prev) => {
+          if (prev[variantId] === nextSegments) return prev;
+          return { ...prev, [variantId]: nextSegments };
+        });
+      },
+      onComputed: (computedSegments, activeKeys) => {
+        cacheSegmentsRef.current(computedSegments, activeKeys);
+      },
+      onTransientFailure: (msg) => {
+        showToast(msg);
+      },
+    });
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+      routingByVariantRef.current = {};
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showToast]);
+
+  useEffect(() => {
+    engineRef.current?.setApiKeys(apiKeys);
+  }, [apiKeys]);
+
+  const variantInputs: VariantInput[] = useMemo(
+    () => [
       {
         id: MAIN_VARIANT_ID,
         waypoints: mainWaypoints,
@@ -288,86 +347,15 @@ function RouteStudioWorkspace({
           preferHills: v.preferHills,
         },
       })),
-    ];
+    ],
+    [mainWaypoints, variants, meta.preferLaneways]
+  );
 
-    const cachedMap: Record<string, RouteSegment[]> = {};
-    const optimisticMap: Record<string, RouteSegment[]> = {};
-    const allExpectedKeys: string[] = [];
-    let allCached = true;
+  useEffect(() => {
+    engineRef.current?.setInputs(meta.sport, variantInputs, sharedSegments);
+  }, [meta.sport, variantInputs, sharedSegments]);
 
-    for (const entry of routeEntries) {
-      if (entry.waypoints.length < 2) {
-        cachedMap[entry.id] = [];
-        optimisticMap[entry.id] = [];
-        continue;
-      }
-      const imm = getImmediateSegments(entry.waypoints, meta.sport, sharedSegments, entry.prefs);
-      allExpectedKeys.push(...imm.expectedKeys);
-      if (imm.allCached) {
-        cachedMap[entry.id] = imm.segments as RouteSegment[];
-        optimisticMap[entry.id] = cachedMap[entry.id];
-      } else {
-        allCached = false;
-        optimisticMap[entry.id] = buildOptimisticSegments(
-          entry.waypoints,
-          meta.sport,
-          imm.segments,
-          imm.expectedKeys
-        );
-      }
-    }
-
-    if (allCached) {
-      setSegmentsByVariantId(cachedMap);
-      setIsRouting(false);
-      return;
-    }
-
-    // Show unchanged cached legs + instant dashed bridge for dirty legs on frame 0
-    setSegmentsByVariantId(optimisticMap);
-    const controller = new AbortController();
-    setIsRouting(true);
-
-    Promise.all(
-      routeEntries.map(async (entry) => {
-        if (entry.waypoints.length < 2) {
-          return { id: entry.id, segments: [] as RouteSegment[], newlyComputed: [] as RouteSegment[] };
-        }
-        if (cachedMap[entry.id]) {
-          return { id: entry.id, segments: cachedMap[entry.id], newlyComputed: [] as RouteSegment[] };
-        }
-        const res = await routeWaypoints(entry.waypoints, meta.sport, apiKeys, {
-          sharedCache: sharedSegments,
-          signal: controller.signal,
-          prefs: entry.prefs,
-        });
-        return { id: entry.id, segments: res.segments, newlyComputed: res.newlyComputed };
-      })
-    )
-      .then((results) => {
-        if (controller.signal.aborted) return;
-        const nextMap: Record<string, RouteSegment[]> = {};
-        const newlyComputedAll: RouteSegment[] = [];
-        for (const r of results) {
-          nextMap[r.id] = r.segments;
-          newlyComputedAll.push(...r.newlyComputed);
-        }
-        setSegmentsByVariantId(nextMap);
-        setIsRouting(false);
-        if (newlyComputedAll.length > 0) {
-          cacheSegments(newlyComputedAll, allExpectedKeys);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setIsRouting(false);
-        }
-      });
-
-    return () => controller.abort();
-  }, [mainWaypoints, variants, meta.sport, meta.preferLaneways, apiKeys, sharedSegments, cacheSegments]);
-
-  const activeSegments = segmentsByVariantId[activeVariantId] ?? [];
+  const activeSegments = segmentsByVariantId[activeVariantId] ?? EMPTY_SEGMENTS;
   const activeColor = activeVariant ? activeVariant.color : MAIN_ROUTE_COLOR;
 
   // Build background route overlays for inactive variants (hidden when Chaos Mode focuses Main)
@@ -379,7 +367,7 @@ function RouteStudioWorkspace({
         id: MAIN_VARIANT_ID,
         name: 'Main',
         color: MAIN_ROUTE_COLOR,
-        segments: segmentsByVariantId[MAIN_VARIANT_ID] ?? [],
+        segments: segmentsByVariantId[MAIN_VARIANT_ID] ?? EMPTY_SEGMENTS,
         waypoints: mainWaypoints,
       });
     }
@@ -390,7 +378,7 @@ function RouteStudioWorkspace({
         id: v.id,
         name: v.name,
         color: v.color,
-        segments: segmentsByVariantId[v.id] ?? [],
+        segments: segmentsByVariantId[v.id] ?? EMPTY_SEGMENTS,
         waypoints: v.waypoints,
       });
     }
@@ -418,16 +406,20 @@ function RouteStudioWorkspace({
     [meta, activeVariant]
   );
 
-  const handleCopyShareLink = async () => {
+  const metaTitleRef = useRef(meta.title);
+  metaTitleRef.current = meta.title;
+  const transportModeRef = useRef(transportMode);
+  transportModeRef.current = transportMode;
+
+  const handleCopyShareLink = useCallback(async () => {
     const shareUrl = window.location.href;
-    // Prefer native OS share sheet on touch/mobile browsers
     const isCoarsePointer =
       typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
     if (isCoarsePointer && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: meta.title || 'Wayline Route',
-          text: `Plan "${meta.title || 'our route'}" together on Wayline:`,
+          title: metaTitleRef.current || 'Wayline Route',
+          text: `Plan "${metaTitleRef.current || 'our route'}" together on Wayline:`,
           url: shareUrl,
         });
         return;
@@ -439,20 +431,55 @@ function RouteStudioWorkspace({
     try {
       await navigator.clipboard.writeText(shareUrl);
       showToast(
-        transportMode === 'liveblocks'
+        transportModeRef.current === 'liveblocks'
           ? 'Secret room link copied — send it to a friend!'
           : 'Room link copied! Open in a second tab to test live sync, or add a Liveblocks key in Setup.'
       );
     } catch {
       showToast('Copy the URL from your browser address bar to invite a friend.');
     }
-  };
+  }, [showToast]);
 
-  const handleToggleUnit = () => {
-    const next: DistanceUnit = unit === 'km' ? 'mi' : 'km';
-    setUnit(next);
-    saveDistanceUnit(next);
-  };
+  const handleToggleUnit = useCallback(() => {
+    setUnit((prev) => {
+      const next: DistanceUnit = prev === 'km' ? 'mi' : 'km';
+      saveDistanceUnit(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleDrawer = useCallback(() => {
+    setDrawerExpanded((v) => !v);
+  }, []);
+
+  const handleToggleFollow = useCallback((id: string | number) => {
+    setFollowingId((prev) => (prev === id ? null : id));
+  }, []);
+
+  const handleStopFollowing = useCallback(() => {
+    setFollowingId(null);
+  }, []);
+
+  const handleToolUsed = useCallback(() => {
+    handleToolChange('draw');
+  }, [handleToolChange]);
+
+  const handleOpenExport = useCallback(() => setExportOpen(true), []);
+  const handleCloseExport = useCallback(() => setExportOpen(false), []);
+  const handleOpenSetup = useCallback(() => setSetupOpen(true), []);
+  const handleCloseSetup = useCallback(() => setSetupOpen(false), []);
+  const handleOpenRoutes = useCallback(() => setRoutesOpen(true), []);
+  const handleCloseRoutes = useCallback(() => setRoutesOpen(false), []);
+
+  const handleZoomIn = useCallback(() => mapRef.current?.zoomIn(), []);
+  const handleZoomOut = useCallback(() => mapRef.current?.zoomOut(), []);
+  const handleResetNorth = useCallback(() => mapRef.current?.resetNorth(), []);
+  const handleFitRoute = useCallback(() => mapRef.current?.fitRoute(), []);
+
+  // Zero-render imperative hover dot callback (Phase 2c)
+  const handleHoverPoint = useCallback((lngLat: [number, number] | null) => {
+    mapRef.current?.setHoverPoint(lngLat);
+  }, []);
 
   const handleLocateMe = useCallback(() => {
     if (!('geolocation' in navigator)) {
@@ -477,9 +504,17 @@ function RouteStudioWorkspace({
     );
   }, [showToast]);
 
+  const handleSaveProfileWithToast = useCallback(
+    (p: UserProfile) => {
+      onSaveProfile(p);
+      showToast(`Saved profile as ${p.name}`);
+    },
+    [onSaveProfile, showToast]
+  );
+
   const followedPeer = useMemo(
-    () => others.find((o) => o.connectionId === followingId) ?? null,
-    [others, followingId]
+    () => slowOthers.find((o) => o.connectionId === followingId) ?? null,
+    [slowOthers, followingId]
   );
 
   return (
@@ -505,23 +540,20 @@ function RouteStudioWorkspace({
         segments={activeSegments}
         activeColor={activeColor}
         inactiveVariants={inactiveVariants}
-        hoverSample={hoverSample}
         followingId={followingId}
-        onStopFollowing={() => setFollowingId(null)}
-        onToolUsed={() => handleToolChange('draw')}
+        onStopFollowing={handleStopFollowing}
+        onToolUsed={handleToolUsed}
       />
 
       <TopHud
         activeTool={activeTool}
         onChangeTool={handleToolChange}
         followingId={followingId}
-        onToggleFollow={(id) => {
-          setFollowingId((prev) => (prev === id ? null : id));
-        }}
+        onToggleFollow={handleToggleFollow}
         onCopyShareLink={handleCopyShareLink}
-        onOpenExport={() => setExportOpen(true)}
-        onOpenSetup={() => setSetupOpen(true)}
-        onOpenRoutes={() => setRoutesOpen(true)}
+        onOpenExport={handleOpenExport}
+        onOpenSetup={handleOpenSetup}
+        onOpenRoutes={handleOpenRoutes}
         savedCount={savedRoutes.routes.length}
         isCloudSynced={Boolean(savedRoutes.user)}
         hasWaypoints={waypoints.length >= 2}
@@ -539,9 +571,9 @@ function RouteStudioWorkspace({
       {followedPeer && (
         <div className="status-banner-wrap">
           <div className="status-banner">
-            <Eye size={14} style={{ color: followedPeer.presence.color }} />
-            <span>Following {followedPeer.presence.name}&apos;s view</span>
-            <button type="button" onClick={() => setFollowingId(null)}>
+            <Eye size={14} style={{ color: followedPeer.color }} />
+            <span>Following {followedPeer.name}&apos;s view</span>
+            <button type="button" onClick={handleStopFollowing}>
               Stop
             </button>
           </div>
@@ -567,11 +599,11 @@ function RouteStudioWorkspace({
         isDark={theme.isDark}
         drawerExpanded={drawerExpanded}
         isLocating={isLocating}
-        onZoomIn={() => mapRef.current?.zoomIn()}
-        onZoomOut={() => mapRef.current?.zoomOut()}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
         onLocateMe={handleLocateMe}
-        onResetNorth={() => mapRef.current?.resetNorth()}
-        onFitRoute={() => mapRef.current?.fitRoute()}
+        onResetNorth={handleResetNorth}
+        onFitRoute={handleFitRoute}
       />
 
       <ElevationDrawer
@@ -584,55 +616,61 @@ function RouteStudioWorkspace({
         unit={unit}
         onToggleUnit={handleToggleUnit}
         expanded={drawerExpanded}
-        onToggleExpanded={() => setDrawerExpanded((v) => !v)}
-        onHoverPoint={setHoverSample}
+        onToggleExpanded={handleToggleDrawer}
+        onHoverPoint={handleHoverPoint}
       />
 
-      <SetupModal
-        open={setupOpen}
-        onClose={() => setSetupOpen(false)}
-        profile={profile}
-        themePreference={theme.preference}
-        systemTheme={theme.systemTheme}
-        onChangeTheme={theme.setPreference}
-        transportMode={transportMode}
-        connectionState={connectionState}
-        onSaveProfile={(p) => {
-          onSaveProfile(p);
-          showToast(`Saved profile as ${p.name}`);
-        }}
-      />
+      {/* Mount modals only while open (Phase 3d) */}
+      <Suspense fallback={null}>
+        {setupOpen && (
+          <SetupModal
+            open={setupOpen}
+            onClose={handleCloseSetup}
+            profile={profile}
+            themePreference={theme.preference}
+            systemTheme={theme.systemTheme}
+            onChangeTheme={theme.setPreference}
+            transportMode={transportMode}
+            connectionState={connectionState}
+            onSaveProfile={handleSaveProfileWithToast}
+          />
+        )}
 
-      <ExportModal
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        meta={exportMeta}
-        segments={activeSegments}
-        comments={comments}
-        unit={unit}
-        onExported={(message) => showToast(message)}
-      />
+        {exportOpen && (
+          <ExportModal
+            open={exportOpen}
+            onClose={handleCloseExport}
+            meta={exportMeta}
+            segments={activeSegments}
+            comments={comments}
+            unit={unit}
+            onExported={showToast}
+          />
+        )}
 
-      <RoutesModal
-        open={routesOpen}
-        onClose={() => setRoutesOpen(false)}
-        currentRoomId={roomId}
-        routes={savedRoutes.routes}
-        unit={unit}
-        user={savedRoutes.user}
-        authLoading={savedRoutes.authLoading}
-        syncing={savedRoutes.syncing}
-        isCloudEnabled={savedRoutes.isCloudEnabled}
-        onSelectRoom={onSelectRoom}
-        onCreateNewRoom={onCreateNewRoom}
-        onTogglePin={savedRoutes.togglePin}
-        onRemoveRoute={savedRoutes.removeRoute}
-        onSendMagicLink={savedRoutes.sendMagicLink}
-        onVerifyEmailCode={savedRoutes.verifyEmailCode}
-        onSignOut={savedRoutes.signOut}
-        onRefreshCloud={savedRoutes.refreshCloud}
-        onNotify={showToast}
-      />
+        {routesOpen && (
+          <RoutesModal
+            open={routesOpen}
+            onClose={handleCloseRoutes}
+            currentRoomId={roomId}
+            routes={savedRoutes.routes}
+            unit={unit}
+            user={savedRoutes.user}
+            authLoading={savedRoutes.authLoading}
+            syncing={savedRoutes.syncing}
+            isCloudEnabled={savedRoutes.isCloudEnabled}
+            onSelectRoom={onSelectRoom}
+            onCreateNewRoom={onCreateNewRoom}
+            onTogglePin={savedRoutes.togglePin}
+            onRemoveRoute={savedRoutes.removeRoute}
+            onSendMagicLink={savedRoutes.sendMagicLink}
+            onVerifyEmailCode={savedRoutes.verifyEmailCode}
+            onSignOut={savedRoutes.signOut}
+            onRefreshCloud={savedRoutes.refreshCloud}
+            onNotify={showToast}
+          />
+        )}
+      </Suspense>
 
       {toast && (
         <div className="toast" role="status" aria-live="polite">
@@ -689,8 +727,16 @@ export default function App() {
     setProfile(next);
   }, []);
 
+  const handleResetToLocal = useCallback(() => {
+    setApiKeys((prev) => ({ ...prev, liveblocksPublicKey: '' }));
+  }, []);
+
   if (isPrivacyRoute) {
-    return <PrivacyPage />;
+    return (
+      <Suspense fallback={null}>
+        <PrivacyPage />
+      </Suspense>
+    );
   }
 
   const hasValidLiveblocksKey =
@@ -699,12 +745,7 @@ export default function App() {
 
   if (hasValidLiveblocksKey) {
     return (
-      <SyncErrorBoundary
-        onResetToLocal={() => {
-          const cleared = { ...apiKeys, liveblocksPublicKey: '' };
-          setApiKeys(cleared);
-        }}
-      >
+      <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
         <LiveblocksRoomShell
           key={`${roomId}:${apiKeys.liveblocksPublicKey}`}
           roomId={roomId}
@@ -727,7 +768,7 @@ export default function App() {
   }
 
   return (
-    <LocalRoomShell key={roomId} roomId={roomId} profile={profile}>
+    <LocalRoomShell roomId={roomId} profile={profile}>
       <RouteStudioWorkspace
         roomId={roomId}
         profile={profile}

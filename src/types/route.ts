@@ -36,6 +36,8 @@ export interface RouteSegment {
   durationSeconds: number;
   provider: 'stadia-valhalla' | 'mapbox' | 'public-valhalla' | 'manual';
   maneuvers: RouteManeuver[];
+  /** Client-only flag while fallback elevation is still fetching; never synced to Liveblocks */
+  elevationPending?: boolean;
 }
 
 /**

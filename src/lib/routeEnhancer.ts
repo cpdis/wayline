@@ -449,7 +449,13 @@ async function enhanceWithHills(
     }
   }
 
-  const elevated = await fetchElevations(coordsToQuery, apiKeys, signal);
+  let elevated: [number, number, number][];
+  try {
+    elevated = await fetchElevations(coordsToQuery, apiKeys, signal);
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new Error('Elevation service is temporarily busy — try "+ Hills" again in a moment.');
+  }
   const baselineByStation = new Map<number, number>();
   probes.forEach((p, idx) => {
     if (p.isBaseline) {

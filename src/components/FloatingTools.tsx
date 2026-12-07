@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Compass,
@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { ApiKeysConfig, BasemapId } from '../types/route';
 import { getActiveMapProviderLabel } from '../lib/mapStyles';
-import { useRoomSync } from '../sync/RoomContext';
+import { useRoomActions, useRoomDocument } from '../sync/RoomContext';
 
 interface FloatingToolsProps {
   basemap: BasemapId;
@@ -32,7 +32,7 @@ interface FloatingToolsProps {
   onFitRoute: () => void;
 }
 
-export function FloatingTools({
+export const FloatingTools = memo(function FloatingTools({
   basemap,
   onChangeBasemap,
   apiKeys,
@@ -45,17 +45,8 @@ export function FloatingTools({
   onResetNorth,
   onFitRoute,
 }: FloatingToolsProps) {
-  const {
-    waypoints,
-    canUndo,
-    canRedo,
-    undo,
-    redo,
-    reverseRoute,
-    makeOutAndBack,
-    closeLoop,
-    clearRoute,
-  } = useRoomSync();
+  const { waypoints, canUndo, canRedo } = useRoomDocument();
+  const { undo, redo, reverseRoute, makeOutAndBack, closeLoop, clearRoute } = useRoomActions();
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
@@ -337,4 +328,4 @@ export function FloatingTools({
       </aside>
     </>
   );
-}
+});

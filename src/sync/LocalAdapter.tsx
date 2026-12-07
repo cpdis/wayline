@@ -14,9 +14,14 @@ import type {
 } from '../types/route';
 import { createId } from '../lib/config';
 import {
+  createPresenceStore,
   MAIN_VARIANT_ID,
-  RoomSyncContext,
-  type RoomSyncContextValue,
+  RoomActionsContext,
+  RoomDocumentContext,
+  RoomPresenceStoreContext,
+  type MutablePresenceStore,
+  type RoomActionsContextValue,
+  type RoomDocumentContextValue,
 } from './RoomContext';
 
 interface LocalDocState {
@@ -81,10 +86,24 @@ function saveRoomDoc(roomId: string, doc: LocalDocState): void {
   }
 }
 
+function buildInitialPresence(profile: UserProfile): UserPresence {
+  return {
+    userId: profile.userId,
+    name: profile.name,
+    color: profile.color,
+    cursor: null,
+    viewport: null,
+    activeTool: 'draw',
+    activeVariantId: MAIN_VARIANT_ID,
+    draggingWaypointId: null,
+    draggingCoord: null,
+  };
+}
+
 /**
  * Zero-key multi-tab multiplayer adapter powered by BroadcastChannel + localStorage.
- * Lets you open the shareable room URL in a second browser tab immediately to test live
- * cursors, Follow Mode, multi-variant branches, Chaos Mode, and comments before adding a Liveblocks key.
+ * Presence lives in a ref-backed PresenceStore so high-frequency cursor/viewport traffic
+ * causes zero React renders across the workspace.
  */
 export function LocalRoomShell({
   roomId,
@@ -97,33 +116,48 @@ export function LocalRoomShell({
 }) {
   const tabIdRef = useRef<string>(createId('tab'));
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const roomIdRef = useRef(roomId);
+  roomIdRef.current = roomId;
+
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
 
   const [doc, setDoc] = useState<LocalDocState>(() => loadRoomDoc(roomId));
   const [selectedVariantId, setSelectedVariantId] = useState<string>(MAIN_VARIANT_ID);
   const [sharedSegments, setSharedSegments] = useState<Record<string, RouteSegment>>({});
-  const [past, setPast] = useState<LocalDocState[]>([]);
-  const [future, setFuture] = useState<LocalDocState[]>([]);
-
-  const [myPresence, setMyPresence] = useState<UserPresence>(() => ({
-    userId: profile.userId,
-    name: profile.name,
-    color: profile.color,
-    cursor: null,
-    viewport: null,
-    activeTool: 'draw',
-    activeVariantId: MAIN_VARIANT_ID,
-    draggingWaypointId: null,
-    draggingCoord: null,
-  }));
-
-  const [remotePeers, setRemotePeers] = useState<
-    Record<string, { presence: UserPresence; lastSeen: number }>
-  >({});
+  const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
 
   const docRef = useRef(doc);
   docRef.current = doc;
-  const presenceRef = useRef(myPresence);
-  presenceRef.current = myPresence;
+  const pastRef = useRef<LocalDocState[]>([]);
+  const futureRef = useRef<LocalDocState[]>([]);
+
+  // Ref-backed presence store (never triggers LocalRoomShell re-renders on cursor/viewport traffic)
+  const presenceStoreRef = useRef<MutablePresenceStore | null>(null);
+  if (!presenceStoreRef.current) {
+    presenceStoreRef.current = createPresenceStore(buildInitialPresence(profile));
+  }
+  const presenceStore = presenceStoreRef.current;
+
+  const remotePeersRef = useRef<Map<string, { presence: UserPresence; lastSeen: number }>>(
+    new Map()
+  );
+
+  const publishRemotePeersToStore = useCallback(() => {
+    const next: Collaborator[] = [];
+    for (const [tabId, entry] of remotePeersRef.current.entries()) {
+      next.push({
+        connectionId: tabId,
+        isSelf: false,
+        presence: {
+          ...entry.presence,
+          activeVariantId: entry.presence.activeVariantId || MAIN_VARIANT_ID,
+          draggingCoord: entry.presence.draggingCoord ?? null,
+        },
+      });
+    }
+    presenceStore.setOthers(next);
+  }, [presenceStore]);
 
   const activeVariant = useMemo(() => {
     if (doc.meta.chaosMode || selectedVariantId === MAIN_VARIANT_ID) return null;
@@ -133,35 +167,63 @@ export function LocalRoomShell({
   const activeVariantId = activeVariant ? activeVariant.id : MAIN_VARIANT_ID;
   const activeVariantIdRef = useRef(activeVariantId);
   activeVariantIdRef.current = activeVariantId;
+  const activeVariantRef = useRef(activeVariant);
+  activeVariantRef.current = activeVariant;
+
+  const lastCursorSentRef = useRef(0);
+  const updatePresence = useCallback(
+    (patch: Partial<UserPresence>) => {
+      const prev = presenceStore.getSelf();
+      const next: UserPresence = { ...prev, ...patch };
+      presenceStore.setSelf(next);
+
+      const now = performance.now();
+      const isCursorOnly = Object.keys(patch).length === 1 && 'cursor' in patch;
+      if (!isCursorOnly || now - lastCursorSentRef.current >= 32) {
+        lastCursorSentRef.current = now;
+        channelRef.current?.postMessage({
+          type: 'presence',
+          sender: tabIdRef.current,
+          presence: next,
+          ts: Date.now(),
+        } satisfies BroadcastPayload);
+      }
+    },
+    [presenceStore]
+  );
 
   // Reload document if roomId changes
+  const prevRoomIdRef = useRef(roomId);
   useEffect(() => {
-    setDoc(loadRoomDoc(roomId));
+    if (prevRoomIdRef.current === roomId) return;
+    prevRoomIdRef.current = roomId;
+    const loaded = loadRoomDoc(roomId);
+    docRef.current = loaded;
+    pastRef.current = [];
+    futureRef.current = [];
+    remotePeersRef.current.clear();
+    publishRemotePeersToStore();
+    setDoc(loaded);
     setSelectedVariantId(MAIN_VARIANT_ID);
     setSharedSegments({});
-    setPast([]);
-    setFuture([]);
-    setRemotePeers({});
-  }, [roomId]);
+    setHistoryCounts({ past: 0, future: 0 });
+  }, [roomId, publishRemotePeersToStore]);
 
   // Keep user profile changes synced into local presence
   useEffect(() => {
-    setMyPresence((prev) => {
-      const next = {
-        ...prev,
+    const cur = presenceStore.getSelf();
+    if (
+      cur.userId !== profile.userId ||
+      cur.name !== profile.name ||
+      cur.color !== profile.color
+    ) {
+      updatePresence({
         userId: profile.userId,
         name: profile.name,
         color: profile.color,
-      };
-      channelRef.current?.postMessage({
-        type: 'presence',
-        sender: tabIdRef.current,
-        presence: next,
-        ts: Date.now(),
-      } satisfies BroadcastPayload);
-      return next;
-    });
-  }, [profile]);
+      });
+    }
+  }, [profile, presenceStore, updatePresence]);
 
   // Setup BroadcastChannel for live multi-tab collaboration
   useEffect(() => {
@@ -176,6 +238,7 @@ export function LocalRoomShell({
       if (!msg || msg.sender === myTab) return;
 
       if (msg.type === 'doc') {
+        docRef.current = msg.doc;
         setDoc(msg.doc);
         saveRoomDoc(roomId, msg.doc);
       } else if (msg.type === 'segments') {
@@ -187,19 +250,21 @@ export function LocalRoomShell({
           return next;
         });
       } else if (msg.type === 'presence') {
-        setRemotePeers((prev) => ({
-          ...prev,
-          [msg.sender]: { presence: msg.presence, lastSeen: Date.now() },
-        }));
+        remotePeersRef.current.set(msg.sender, {
+          presence: msg.presence,
+          lastSeen: Date.now(),
+        });
+        publishRemotePeersToStore();
       } else if (msg.type === 'hello') {
-        setRemotePeers((prev) => ({
-          ...prev,
-          [msg.sender]: { presence: msg.presence, lastSeen: Date.now() },
-        }));
+        remotePeersRef.current.set(msg.sender, {
+          presence: msg.presence,
+          lastSeen: Date.now(),
+        });
+        publishRemotePeersToStore();
         ch.postMessage({
           type: 'presence',
           sender: myTab,
-          presence: presenceRef.current,
+          presence: presenceStore.getSelf(),
           ts: Date.now(),
         } satisfies BroadcastPayload);
         if (
@@ -214,38 +279,35 @@ export function LocalRoomShell({
           } satisfies BroadcastPayload);
         }
       } else if (msg.type === 'bye') {
-        setRemotePeers((prev) => {
-          const next = { ...prev };
-          delete next[msg.sender];
-          return next;
-        });
+        if (remotePeersRef.current.delete(msg.sender)) {
+          publishRemotePeersToStore();
+        }
       }
     };
 
     ch.postMessage({
       type: 'hello',
       sender: myTab,
-      presence: presenceRef.current,
+      presence: presenceStore.getSelf(),
     } satisfies BroadcastPayload);
 
     const heartbeat = window.setInterval(() => {
       ch.postMessage({
         type: 'presence',
         sender: myTab,
-        presence: presenceRef.current,
+        presence: presenceStore.getSelf(),
         ts: Date.now(),
       } satisfies BroadcastPayload);
 
       const cutoff = Date.now() - 8000;
-      setRemotePeers((prev) => {
-        let changed = false;
-        const next: typeof prev = {};
-        for (const [k, v] of Object.entries(prev)) {
-          if (v.lastSeen >= cutoff) next[k] = v;
-          else changed = true;
+      let pruned = false;
+      for (const [k, v] of remotePeersRef.current.entries()) {
+        if (v.lastSeen < cutoff) {
+          remotePeersRef.current.delete(k);
+          pruned = true;
         }
-        return changed ? next : prev;
-      });
+      }
+      if (pruned) publishRemotePeersToStore();
     }, 2500);
 
     const onBeforeUnload = () => {
@@ -260,53 +322,36 @@ export function LocalRoomShell({
       ch.close();
       channelRef.current = null;
     };
-  }, [roomId]);
+  }, [roomId, presenceStore, publishRemotePeersToStore]);
 
+  // StrictMode-safe commit: compute next state & run side-effects outside React setState updaters
   const commitDoc = useCallback(
     (updater: (prev: LocalDocState) => LocalDocState, recordHistory = true) => {
-      setDoc((prev) => {
-        const next = updater(prev);
-        if (next === prev) return prev;
-        if (recordHistory) {
-          setPast((p) => [...p.slice(-39), prev]);
-          setFuture([]);
-        }
-        saveRoomDoc(roomId, next);
-        channelRef.current?.postMessage({
-          type: 'doc',
-          sender: tabIdRef.current,
-          doc: next,
-        } satisfies BroadcastPayload);
-        return next;
-      });
+      const prev = docRef.current;
+      const next = updater(prev);
+      if (next === prev) return;
+      docRef.current = next;
+      if (recordHistory) {
+        pastRef.current = [...pastRef.current.slice(-39), prev];
+        futureRef.current = [];
+        setHistoryCounts({ past: pastRef.current.length, future: 0 });
+      }
+      setDoc(next);
+      saveRoomDoc(roomIdRef.current, next);
+      channelRef.current?.postMessage({
+        type: 'doc',
+        sender: tabIdRef.current,
+        doc: next,
+      } satisfies BroadcastPayload);
     },
-    [roomId]
+    []
   );
 
-  const lastCursorSentRef = useRef(0);
-  const updatePresence = useCallback((patch: Partial<UserPresence>) => {
-    setMyPresence((prev) => {
-      const next = { ...prev, ...patch };
-      const now = performance.now();
-      const isCursorOnly = Object.keys(patch).length === 1 && 'cursor' in patch;
-      if (!isCursorOnly || now - lastCursorSentRef.current >= 32) {
-        lastCursorSentRef.current = now;
-        channelRef.current?.postMessage({
-          type: 'presence',
-          sender: tabIdRef.current,
-          presence: next,
-          ts: Date.now(),
-        } satisfies BroadcastPayload);
-      }
-      return next;
-    });
-  }, []);
-
   useEffect(() => {
-    if (presenceRef.current.activeVariantId !== activeVariantId) {
+    if (presenceStore.getSelf().activeVariantId !== activeVariantId) {
       updatePresence({ activeVariantId });
     }
-  }, [activeVariantId, updatePresence]);
+  }, [activeVariantId, presenceStore, updatePresence]);
 
   const setActiveVariantId = useCallback(
     (id: string) => {
@@ -381,7 +426,8 @@ export function LocalRoomShell({
   const createVariant = useCallback(
     (fromWaypoints?: Waypoint[], customName?: string, prefs?: RoutingPreferences): string => {
       const id = createId('var');
-      const currentList = activeVariant ? activeVariant.waypoints : docRef.current.waypoints;
+      const curActive = activeVariantRef.current;
+      const currentList = curActive ? curActive.waypoints : docRef.current.waypoints;
       const source = fromWaypoints ?? currentList;
       const cloned: Waypoint[] = source.map((wp) => ({
         id: createId('wp'),
@@ -389,13 +435,14 @@ export function LocalRoomShell({
         lat: wp.lat,
         modeFromPrev: wp.modeFromPrev,
       }));
-      const firstName = profile.name.split(/\s+/)[0] || 'Alt';
+      const p = profileRef.current;
+      const firstName = p.name.split(/\s+/)[0] || 'Alt';
       const variant: RouteVariant = {
         id,
         name: customName?.trim() || `${firstName} #${docRef.current.variants.length + 1}`,
-        color: profile.color,
-        authorId: profile.userId,
-        authorName: profile.name,
+        color: p.color,
+        authorId: p.userId,
+        authorName: p.name,
         createdAt: Date.now(),
         waypoints: cloned,
         ...(prefs?.preferLaneways !== undefined ? { preferLaneways: prefs.preferLaneways } : {}),
@@ -411,7 +458,7 @@ export function LocalRoomShell({
       updatePresence({ activeVariantId: id });
       return id;
     },
-    [activeVariant, commitDoc, profile, updatePresence]
+    [commitDoc, updatePresence]
   );
 
   const renameVariant = useCallback(
@@ -564,6 +611,7 @@ export function LocalRoomShell({
     (lng: number, lat: number, text: string): string => {
       const id = createId('cmt');
       const now = Date.now();
+      const p = profileRef.current;
       const comment: MapComment = {
         id,
         lng,
@@ -573,9 +621,9 @@ export function LocalRoomShell({
         messages: [
           {
             id: createId('msg'),
-            authorId: profile.userId,
-            authorName: profile.name,
-            authorColor: profile.color,
+            authorId: p.userId,
+            authorName: p.name,
+            authorColor: p.color,
             text,
             createdAt: now,
           },
@@ -588,11 +636,12 @@ export function LocalRoomShell({
       }));
       return id;
     },
-    [commitDoc, profile]
+    [commitDoc]
   );
 
   const replyComment = useCallback(
     (commentId: string, text: string) => {
+      const p = profileRef.current;
       commitDoc((d) => ({
         ...d,
         comments: d.comments.map((c) =>
@@ -603,9 +652,9 @@ export function LocalRoomShell({
                   ...c.messages,
                   {
                     id: createId('msg'),
-                    authorId: profile.userId,
-                    authorName: profile.name,
-                    authorColor: profile.color,
+                    authorId: p.userId,
+                    authorName: p.name,
+                    authorColor: p.color,
                     text,
                     createdAt: Date.now(),
                   },
@@ -616,7 +665,7 @@ export function LocalRoomShell({
         updatedAt: Date.now(),
       }));
     },
-    [commitDoc, profile]
+    [commitDoc]
   );
 
   const toggleResolveComment = useCallback(
@@ -644,76 +693,59 @@ export function LocalRoomShell({
   );
 
   const undo = useCallback(() => {
-    setPast((p) => {
-      if (p.length === 0) return p;
-      const previous = p[p.length - 1];
-      setFuture((f) => [docRef.current, ...f]);
-      setDoc(previous);
-      saveRoomDoc(roomId, previous);
-      channelRef.current?.postMessage({
-        type: 'doc',
-        sender: tabIdRef.current,
-        doc: previous,
-      } satisfies BroadcastPayload);
-      return p.slice(0, -1);
-    });
-  }, [roomId]);
+    if (pastRef.current.length === 0) return;
+    const previous = pastRef.current[pastRef.current.length - 1];
+    pastRef.current = pastRef.current.slice(0, -1);
+    futureRef.current = [docRef.current, ...futureRef.current];
+    docRef.current = previous;
+    setDoc(previous);
+    setHistoryCounts({ past: pastRef.current.length, future: futureRef.current.length });
+    saveRoomDoc(roomIdRef.current, previous);
+    channelRef.current?.postMessage({
+      type: 'doc',
+      sender: tabIdRef.current,
+      doc: previous,
+    } satisfies BroadcastPayload);
+  }, []);
 
   const redo = useCallback(() => {
-    setFuture((f) => {
-      if (f.length === 0) return f;
-      const next = f[0];
-      setPast((p) => [...p, docRef.current]);
-      setDoc(next);
-      saveRoomDoc(roomId, next);
-      channelRef.current?.postMessage({
-        type: 'doc',
-        sender: tabIdRef.current,
-        doc: next,
-      } satisfies BroadcastPayload);
-      return f.slice(1);
-    });
-  }, [roomId]);
-
-  const others: Collaborator[] = useMemo(
-    () =>
-      Object.entries(remotePeers).map(([tabId, entry]) => ({
-        connectionId: tabId,
-        isSelf: false,
-        presence: {
-          ...entry.presence,
-          activeVariantId: entry.presence.activeVariantId || MAIN_VARIANT_ID,
-          draggingCoord: entry.presence.draggingCoord ?? null,
-        },
-      })),
-    [remotePeers]
-  );
-
-  const collaborators: Collaborator[] = useMemo(
-    () => [
-      {
-        connectionId: 'self',
-        isSelf: true,
-        presence: myPresence,
-      },
-      ...others,
-    ],
-    [myPresence, others]
-  );
+    if (futureRef.current.length === 0) return;
+    const next = futureRef.current[0];
+    futureRef.current = futureRef.current.slice(1);
+    pastRef.current = [...pastRef.current, docRef.current];
+    docRef.current = next;
+    setDoc(next);
+    setHistoryCounts({ past: pastRef.current.length, future: futureRef.current.length });
+    saveRoomDoc(roomIdRef.current, next);
+    channelRef.current?.postMessage({
+      type: 'doc',
+      sender: tabIdRef.current,
+      doc: next,
+    } satisfies BroadcastPayload);
+  }, []);
 
   const cacheSegments = useCallback((segments: RouteSegment[], activeKeys?: string[]) => {
     if (segments.length === 0) return;
     setSharedSegments((prev) => {
+      let changed = false;
       const next = { ...prev };
       for (const seg of segments) {
-        next[seg.key] = seg;
+        if (next[seg.key] !== seg) {
+          next[seg.key] = seg;
+          changed = true;
+        }
       }
+      if (!changed) return prev;
       const keys = Object.keys(next);
       if (keys.length > 140) {
         const activeSet = new Set(activeKeys ?? []);
+        let size = keys.length;
         for (const k of keys) {
-          if (Object.keys(next).length <= 100) break;
-          if (!activeSet.has(k)) delete next[k];
+          if (size <= 100) break;
+          if (!activeSet.has(k)) {
+            delete next[k];
+            size--;
+          }
         }
       }
       return next;
@@ -727,7 +759,7 @@ export function LocalRoomShell({
 
   const waypoints = activeVariant ? activeVariant.waypoints : doc.waypoints;
 
-  const value: RoomSyncContextValue = useMemo(
+  const docValue: RoomDocumentContextValue = useMemo(
     () => ({
       roomId,
       transportMode: 'local',
@@ -740,11 +772,24 @@ export function LocalRoomShell({
       activeVariant,
       comments: doc.comments,
       sharedSegments,
-      myPresence,
-      collaborators,
-      others,
-      canUndo: past.length > 0,
-      canRedo: future.length > 0,
+      canUndo: historyCounts.past > 0,
+      canRedo: historyCounts.future > 0,
+    }),
+    [
+      roomId,
+      doc,
+      waypoints,
+      activeVariantId,
+      activeVariant,
+      sharedSegments,
+      historyCounts.past,
+      historyCounts.future,
+    ]
+  );
+
+  // Actions object stays referentially stable for the life of the room
+  const actionsValue: RoomActionsContextValue = useMemo(
+    () => ({
       updatePresence,
       setTitle,
       setSport,
@@ -774,17 +819,6 @@ export function LocalRoomShell({
       redo,
     }),
     [
-      roomId,
-      doc,
-      waypoints,
-      activeVariantId,
-      activeVariant,
-      sharedSegments,
-      myPresence,
-      collaborators,
-      others,
-      past.length,
-      future.length,
       updatePresence,
       setTitle,
       setSport,
@@ -815,5 +849,11 @@ export function LocalRoomShell({
     ]
   );
 
-  return <RoomSyncContext.Provider value={value}>{children}</RoomSyncContext.Provider>;
+  return (
+    <RoomPresenceStoreContext.Provider value={presenceStore}>
+      <RoomActionsContext.Provider value={actionsValue}>
+        <RoomDocumentContext.Provider value={docValue}>{children}</RoomDocumentContext.Provider>
+      </RoomActionsContext.Provider>
+    </RoomPresenceStoreContext.Provider>
+  );
 }

@@ -28,6 +28,7 @@ export async function POST(request: Request): Promise<Response> {
   let lastError = 'Elevation upstream unavailable';
 
   for (const url of targets) {
+    const t0 = performance.now();
     try {
       const upstream = await fetch(url, {
         method: 'POST',
@@ -36,17 +37,24 @@ export async function POST(request: Request): Promise<Response> {
       });
 
       const text = await upstream.text();
+      const dur = (performance.now() - t0).toFixed(1);
       if (upstream.ok) {
         return new Response(text, {
           status: 200,
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Server-Timing': `upstream;dur=${dur}`,
+          },
         });
       }
 
       if (upstream.status === 400) {
         return new Response(text, {
           status: 400,
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Server-Timing': `upstream;dur=${dur}`,
+          },
         });
       }
 

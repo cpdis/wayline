@@ -19,11 +19,72 @@ import {
   haversineMeters,
 } from './geo';
 
-const segmentCache = new Map<string, RouteSegment>();
-const inFlightRequests = new Map<string, Promise<RouteSegment>>();
+export type RoutingErrorKind = 'unroutable' | 'transient';
+
+export class RoutingError extends Error {
+  readonly kind: RoutingErrorKind;
+  readonly status?: number;
+
+  constructor(kind: RoutingErrorKind, message: string, status?: number) {
+    super(message);
+    this.name = 'RoutingError';
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+export function isAbortError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') {
+    return true;
+  }
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+export function isTransientRoutingError(err: unknown): boolean {
+  return err instanceof RoutingError && err.kind === 'transient';
+}
+
+export function isUnroutableError(err: unknown): boolean {
+  return err instanceof RoutingError && err.kind === 'unroutable';
+}
+
+const MAX_LOCAL_CACHE_ENTRIES = 400;
+const contextCache = new Map<string, RouteSegment>();
+const endpointCache = new Map<string, RouteSegment>();
 
 const MAX_VALHALLA_LEGS_PER_RUN = 18;
 const MAX_MAPBOX_LEGS_PER_RUN = 20;
+const MAX_SNAP_DRIFT_METERS = 75;
+const ELEVATION_INTERVAL_METERS = 30;
+
+function lruGet(cache: Map<string, RouteSegment>, key: string): RouteSegment | undefined {
+  const hit = cache.get(key);
+  if (!hit) return undefined;
+  // Refresh recency
+  cache.delete(key);
+  cache.set(key, hit);
+  return hit;
+}
+
+function lruSet(cache: Map<string, RouteSegment>, key: string, seg: RouteSegment): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_LOCAL_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, seg);
+}
+
+/**
+ * Clears local in-memory segment caches (used in unit tests).
+ */
+export function clearLocalSegmentCaches(): void {
+  contextCache.clear();
+  endpointCache.clear();
+  serverProxyUnavailable = false;
+}
 
 export function serializeSegment(seg: RouteSegment): SyncedRouteSegment {
   const path2d: [number, number][] = seg.coords.map(([lng, lat]) => [lng, lat]);
@@ -82,10 +143,9 @@ function formatPrefsSuffix(prefs?: RoutingPreferences): string {
 }
 
 /**
- * Provider-agnostic canonical key for a leg so all peers in a room share
+ * Provider-agnostic canonical context key for a leg so all peers in a room share
  * the exact same cached segment regardless of individual API keys.
- * Includes adjacent continuity neighbors for non-manual legs so moving an
- * adjacent waypoint cleanly invalidates break_through heading transitions.
+ * Bumped to v5 so any legacy rooms holding aborted/failed straight lines re-route cleanly.
  */
 export function buildLegKey(
   waypoints: Waypoint[],
@@ -98,7 +158,7 @@ export function buildLegKey(
   const mode = to.modeFromPrev;
 
   if (mode === 'manual') {
-    return `v4|${fmtCoord(from)}->${fmtCoord(to)}|manual|${sport}`;
+    return `v5|${fmtCoord(from)}->${fmtCoord(to)}|manual|${sport}`;
   }
 
   // Only include prev/next neighbor coords when they belong to the same continuous non-manual run
@@ -109,9 +169,13 @@ export function buildLegKey(
       ? fmtCoord(waypoints[legIndex + 2])
       : '_';
 
-  return `v4|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}${formatPrefsSuffix(prefs)}`;
+  return `v5|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}${formatPrefsSuffix(prefs)}`;
 }
 
+/**
+ * Endpoint-only key (independent of adjacent break_through neighbors) used for stale-while-revalidate
+ * display so appending a waypoint never flickers already-snapped legs back to dashed placeholders.
+ */
 export function buildSegmentKey(
   from: Waypoint,
   to: Waypoint,
@@ -119,10 +183,53 @@ export function buildSegmentKey(
   sport: Sport,
   prefs?: RoutingPreferences
 ): string {
-  return `v4|_|${fmtCoord(from)}->${fmtCoord(to)}|_|${mode}|${sport}${mode === 'manual' ? '' : formatPrefsSuffix(prefs)}`;
+  return `v5|_|${fmtCoord(from)}->${fmtCoord(to)}|_|${mode}|${sport}${mode === 'manual' ? '' : formatPrefsSuffix(prefs)}`;
 }
 
-const MAX_SNAP_DRIFT_METERS = 75;
+function encodeSegmentPath2d(seg: RouteSegment): string {
+  return encodePolyline6(seg.coords.map(([lng, lat]) => [lng, lat]));
+}
+
+/**
+ * Commits a completed segment to both local LRU caches.
+ * If an existing endpoint-cached segment already has the identical 2D geometry, mode, and sport,
+ * returns that existing reference (while also indexing it under contextKey) so downstream MapLibre
+ * sources and React memo trees see zero identity churn on unchanged legs.
+ */
+export function commitLocalSegment(
+  segment: RouteSegment,
+  endpointKey: string,
+  contextKey?: string
+): { displaySegment: RouteSegment; syncSegment: RouteSegment } {
+  if (segment.elevationPending) {
+    return { displaySegment: segment, syncSegment: segment };
+  }
+
+  const existingEndpoint = lruGet(endpointCache, endpointKey);
+  let displaySegment = segment;
+  if (
+    existingEndpoint &&
+    !existingEndpoint.elevationPending &&
+    existingEndpoint.mode === segment.mode &&
+    existingEndpoint.sport === segment.sport &&
+    existingEndpoint.coords.length === segment.coords.length &&
+    encodeSegmentPath2d(existingEndpoint) === encodeSegmentPath2d(segment)
+  ) {
+    displaySegment = existingEndpoint;
+  } else {
+    lruSet(endpointCache, endpointKey, segment);
+  }
+
+  const targetContextKey = contextKey ?? segment.key;
+  lruSet(contextCache, targetContextKey, displaySegment);
+
+  const syncSegment =
+    displaySegment.key === targetContextKey
+      ? displaySegment
+      : { ...displaySegment, key: targetContextKey };
+
+  return { displaySegment, syncSegment };
+}
 
 function isLegOverSnapped(from: Waypoint, to: Waypoint, leg: RawRoutedLeg): boolean {
   if (leg.coords.length < 2) return true;
@@ -155,7 +262,7 @@ function interpolateLine(
   return pts;
 }
 
-function getExitBearing(segment?: RouteSegment): number | undefined {
+export function getExitBearing(segment?: RouteSegment | null): number | undefined {
   if (!segment || segment.coords.length < 2) return undefined;
   const coords = segment.coords;
   const end = coords[coords.length - 1];
@@ -167,6 +274,67 @@ function getExitBearing(segment?: RouteSegment): number | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * Maps Valhalla's inline per-leg `elevation` array (sampled every `intervalMeters` along the leg,
+ * with sample i at min(i * intervalMeters, legLengthMeters)) onto each shape vertex by cumulative distance.
+ */
+export function mapInlineElevations(
+  coords: [number, number][],
+  elevation: (number | null)[],
+  intervalMeters: number,
+  legLengthMeters: number
+): [number, number, number][] {
+  if (coords.length === 0) return [];
+
+  // Fill any null samples with nearest valid elevation
+  const clean: number[] = new Array(elevation.length);
+  let lastValid = elevation.find((v): v is number => typeof v === 'number' && Number.isFinite(v)) ?? 0;
+  for (let i = 0; i < elevation.length; i++) {
+    const val = elevation[i];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      lastValid = val;
+    }
+    clean[i] = lastValid;
+  }
+
+  if (clean.length === 1) {
+    return coords.map(([lng, lat]) => [lng, lat, clean[0]]);
+  }
+
+  // Cumulative haversine distances along shape vertices
+  const cumDists: number[] = new Array(coords.length);
+  cumDists[0] = 0;
+  for (let i = 1; i < coords.length; i++) {
+    cumDists[i] =
+      cumDists[i - 1] +
+      haversineMeters(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]);
+  }
+  const shapeTotal = cumDists[coords.length - 1];
+  const effectiveLen = legLengthMeters > 0 ? legLengthMeters : shapeTotal;
+  const distScale = shapeTotal > 0 && effectiveLen > 0 ? effectiveLen / shapeTotal : 1;
+  const step = Math.max(1, intervalMeters);
+  const lastIdx = clean.length - 1;
+
+  const out: [number, number, number][] = new Array(coords.length);
+  for (let i = 0; i < coords.length; i++) {
+    const d = Math.min(cumDists[i] * distScale, effectiveLen);
+    const exactSample = d / step;
+    const lo = Math.max(0, Math.min(lastIdx, Math.floor(exactSample)));
+    const hi = Math.max(0, Math.min(lastIdx, lo + 1));
+
+    if (lo === hi) {
+      out[i] = [coords[i][0], coords[i][1], clean[lo]];
+    } else {
+      const d0 = Math.min(lo * step, effectiveLen);
+      const d1 = Math.min(hi * step, effectiveLen);
+      const span = d1 - d0;
+      const t = span > 1e-6 ? Math.max(0, Math.min(1, (d - d0) / span)) : 0;
+      out[i] = [coords[i][0], coords[i][1], clean[lo] + (clean[hi] - clean[lo]) * t];
+    }
+  }
+  return out;
 }
 
 type ValhallaLocation = {
@@ -191,8 +359,6 @@ function buildValhallaRunPayload(
     const loc: ValhallaLocation = {
       lon: wp.lng,
       lat: wp.lat,
-      // break_through preserves travel direction across intermediate waypoints
-      // (eliminating mid-trail U-turns) while still emitting distinct trip.legs[].
       type: isEnd ? 'break' : 'break_through',
     };
     if (allowLowReachability) {
@@ -223,14 +389,12 @@ function buildValhallaRunPayload(
           shortest: mode === 'direct' && !preferLaneways,
         },
       },
+      elevation_interval: ELEVATION_INTERVAL_METERS,
       units: 'kilometers',
       directions_options: { units: 'kilometers' },
     };
   }
 
-  // Running / Pedestrian — enable full hiking/singletrack difficulty so mountain & park trails snap.
-  // When preferLaneways is enabled, heavily reward alleys, PAWs, cut-through footpaths, and service lanes
-  // while mildly penalizing ordinary roadside sidewalks so Valhalla ducks through neighborhood passages.
   const isTrailPopular = mode === 'trail';
   return {
     locations,
@@ -251,6 +415,7 @@ function buildValhallaRunPayload(
         shortest: mode === 'direct' && !preferLaneways,
       },
     },
+    elevation_interval: ELEVATION_INTERVAL_METERS,
     units: 'kilometers',
     directions_options: { units: 'kilometers' },
   };
@@ -267,6 +432,7 @@ async function postValhallaJson(
   useDirectStadia: boolean,
   signal?: AbortSignal
 ): Promise<{ res: Response; provider: 'stadia-valhalla' | 'public-valhalla' }> {
+  signal?.throwIfAborted();
   const payload = JSON.stringify(body);
 
   // Prefer server-side Vercel Function proxy so STADIA_API_KEY never touches the browser
@@ -278,8 +444,8 @@ async function postValhallaJson(
         body: payload,
         signal,
       });
+      signal?.throwIfAborted();
       if (proxyRes.status === 404 || proxyRes.status === 405) {
-        // Local vite dev without Vercel Functions
         serverProxyUnavailable = true;
       } else {
         const headerProv = proxyRes.headers.get('X-Wayline-Provider');
@@ -288,8 +454,8 @@ async function postValhallaJson(
         return { res: proxyRes, provider };
       }
     } catch (err) {
-      if (signal?.aborted) throw err;
-      // Network/dev fallback
+      if (isAbortError(err) || signal?.aborted) throw err;
+      // Network error against local proxy — fall through to direct endpoint
     }
   }
 
@@ -298,13 +464,22 @@ async function postValhallaJson(
     ? `${directStadiaUrl}?api_key=${encodeURIComponent(keys.stadiaApiKey)}`
     : directPublicUrl;
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: payload,
-    signal,
-  });
-  return { res, provider: useStadia ? 'stadia-valhalla' : 'public-valhalla' };
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      signal,
+    });
+    signal?.throwIfAborted();
+    return { res, provider: useStadia ? 'stadia-valhalla' : 'public-valhalla' };
+  } catch (err) {
+    if (isAbortError(err) || signal?.aborted) throw err;
+    throw new RoutingError(
+      'transient',
+      err instanceof Error ? err.message : 'Network error contacting routing upstream'
+    );
+  }
 }
 
 export async function fetchElevations(
@@ -312,9 +487,9 @@ export async function fetchElevations(
   keys: ApiKeysConfig,
   signal?: AbortSignal
 ): Promise<[number, number, number][]> {
+  signal?.throwIfAborted();
   if (coords.length === 0) return [];
 
-  // Sample down if path is very dense, then linearly interpolate back
   const maxSample = 180;
   const stride = Math.max(1, Math.ceil(coords.length / maxSample));
   const sampleIndices: number[] = [];
@@ -330,58 +505,71 @@ export async function fetchElevations(
 
   const encoded = encodePolyline6(samplePts);
 
+  const { res } = await postValhallaJson(
+    '/api/elevation',
+    'https://api.stadiamaps.com/elevation/v1',
+    'https://valhalla1.openstreetmap.de/height',
+    {
+      encoded_polyline: encoded,
+      shape_format: 'polyline6',
+      range: false,
+    },
+    keys,
+    Boolean(keys.stadiaApiKey),
+    signal
+  );
+  signal?.throwIfAborted();
+
+  if (!res.ok) {
+    throw new RoutingError('transient', `Elevation HTTP ${res.status}`, res.status);
+  }
+
+  let data: { height?: (number | null)[] };
   try {
-    const { res } = await postValhallaJson(
-      '/api/elevation',
-      'https://api.stadiamaps.com/elevation/v1',
-      'https://valhalla1.openstreetmap.de/height',
-      {
-        encoded_polyline: encoded,
-        shape_format: 'polyline6',
-        range: false,
-      },
-      keys,
-      Boolean(keys.stadiaApiKey),
-      signal
-    );
+    data = (await res.json()) as { height?: (number | null)[] };
+  } catch (err) {
+    if (isAbortError(err) || signal?.aborted) throw err;
+    throw new RoutingError('transient', 'Malformed elevation response');
+  }
+  signal?.throwIfAborted();
 
-    if (!res.ok) throw new Error(`Elevation HTTP ${res.status}`);
-    const data = (await res.json()) as { height?: (number | null)[] };
-    const heights = data.height;
-    if (!Array.isArray(heights) || heights.length !== samplePts.length) {
-      throw new Error('Unexpected elevation payload');
+  const heights = data.height;
+  if (!Array.isArray(heights) || heights.length !== samplePts.length) {
+    throw new RoutingError('transient', 'Unexpected elevation payload length');
+  }
+
+  const firstValid = heights.find((v): v is number => typeof v === 'number' && Number.isFinite(v)) ?? 0;
+  let prevValid = firstValid;
+  const cleanSample: number[] = heights.map((h) => {
+    if (typeof h === 'number' && Number.isFinite(h)) {
+      prevValid = h;
+      return h;
     }
+    return prevValid;
+  });
 
-    // Fill nulls and interpolate back to full coordinate array
-    const cleanSample: number[] = heights.map((h, i) => {
-      if (typeof h === 'number' && Number.isFinite(h)) return h;
-      const prev = heights.slice(0, i).reverse().find((v) => typeof v === 'number');
-      return typeof prev === 'number' ? prev : 0;
-    });
-
-    const out: [number, number, number][] = new Array(coords.length);
-    for (let s = 0; s < sampleIndices.length; s++) {
-      const idx = sampleIndices[s];
-      out[idx] = [coords[idx][0], coords[idx][1], cleanSample[s]];
-      if (s > 0) {
-        const prevIdx = sampleIndices[s - 1];
-        const span = idx - prevIdx;
-        const h0 = cleanSample[s - 1];
-        const h1 = cleanSample[s];
-        for (let k = prevIdx + 1; k < idx; k++) {
-          const t = (k - prevIdx) / span;
-          out[k] = [coords[k][0], coords[k][1], h0 + (h1 - h0) * t];
-        }
+  const out: [number, number, number][] = new Array(coords.length);
+  for (let s = 0; s < sampleIndices.length; s++) {
+    const idx = sampleIndices[s];
+    out[idx] = [coords[idx][0], coords[idx][1], cleanSample[s]];
+    if (s > 0) {
+      const prevIdx = sampleIndices[s - 1];
+      const span = idx - prevIdx;
+      const h0 = cleanSample[s - 1];
+      const h1 = cleanSample[s];
+      for (let k = prevIdx + 1; k < idx; k++) {
+        const t = (k - prevIdx) / span;
+        out[k] = [coords[k][0], coords[k][1], h0 + (h1 - h0) * t];
       }
     }
-    return out;
-  } catch {
-    return coords.map(([lng, lat]) => [lng, lat, 0]);
   }
+  return out;
 }
 
 interface RawRoutedLeg {
   coords: [number, number][];
+  /** Present when Valhalla returned inline elevation via `elevation_interval` */
+  coordsWithEle?: [number, number, number][];
   distanceMeters: number;
   durationSeconds: number;
   maneuvers: RouteManeuver[];
@@ -407,16 +595,22 @@ async function routeRunWithValhalla(
     useStadia,
     signal
   );
+  signal?.throwIfAborted();
 
   if (!res.ok) {
-    throw new Error(`Valhalla HTTP ${res.status}`);
+    if (res.status === 400) {
+      throw new RoutingError('unroutable', `Valhalla HTTP 400`, 400);
+    }
+    throw new RoutingError('transient', `Valhalla HTTP ${res.status}`, res.status);
   }
 
-  const data = (await res.json()) as {
+  let data: {
     trip?: {
       legs?: Array<{
         shape: string;
         summary: { length: number; time: number };
+        elevation?: (number | null)[];
+        elevation_interval?: number;
         maneuvers?: Array<{
           instruction: string;
           type: number;
@@ -425,16 +619,30 @@ async function routeRunWithValhalla(
       }>;
     };
   };
+  try {
+    data = (await res.json()) as typeof data;
+  } catch (err) {
+    if (isAbortError(err) || signal?.aborted) throw err;
+    throw new RoutingError('transient', 'Malformed Valhalla JSON');
+  }
+  signal?.throwIfAborted();
 
   const legs = data.trip?.legs;
   const expectedLegs = runWaypoints.length - 1;
   if (!legs || legs.length !== expectedLegs) {
-    throw new Error(`Valhalla returned ${legs?.length ?? 0} legs, expected ${expectedLegs}`);
+    throw new RoutingError(
+      'transient',
+      `Valhalla returned ${legs?.length ?? 0} legs, expected ${expectedLegs}`
+    );
   }
 
-  const parsedLegs = legs.map((leg) => {
-    if (!leg.shape) throw new Error('Valhalla returned empty leg');
+  const parsedLegs: RawRoutedLeg[] = legs.map((leg) => {
+    if (!leg.shape) {
+      throw new RoutingError('unroutable', 'Valhalla returned empty leg');
+    }
     const coords = decodePolyline(leg.shape, 6);
+    const distanceMeters = Math.round((leg.summary?.length ?? 0) * 1000);
+    const durationSeconds = Math.round(leg.summary?.time ?? 0);
     const maneuvers: RouteManeuver[] = (leg.maneuvers ?? [])
       .filter((m) => m.instruction && coords[m.begin_shape_index])
       .map((m) => {
@@ -446,10 +654,21 @@ async function routeRunWithValhalla(
           type: m.type,
         };
       });
+
+    let coordsWithEle: [number, number, number][] | undefined;
+    if (Array.isArray(leg.elevation) && leg.elevation.length > 0) {
+      const interval =
+        typeof leg.elevation_interval === 'number' && leg.elevation_interval > 0
+          ? leg.elevation_interval
+          : ELEVATION_INTERVAL_METERS;
+      coordsWithEle = mapInlineElevations(coords, leg.elevation, interval, distanceMeters);
+    }
+
     return {
       coords,
-      distanceMeters: Math.round((leg.summary?.length ?? 0) * 1000),
-      durationSeconds: Math.round(leg.summary?.time ?? 0),
+      coordsWithEle,
+      distanceMeters,
+      durationSeconds,
       maneuvers,
     };
   });
@@ -463,16 +682,33 @@ async function routeRunWithMapbox(
   mapboxToken: string,
   signal?: AbortSignal
 ): Promise<RawRoutedLeg[]> {
+  signal?.throwIfAborted();
   const profile = sport === 'bike' ? 'cycling' : 'walking';
   const coordStr = runWaypoints.map((w) => `${w.lng},${w.lat}`).join(';');
   const url =
     `https://api.mapbox.com/directions/v5/mapbox/${profile}/${coordStr}` +
     `?geometries=geojson&overview=full&steps=true&continue_straight=true&access_token=${encodeURIComponent(mapboxToken)}`;
 
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`Mapbox Directions HTTP ${res.status}`);
+  let res: Response;
+  try {
+    res = await fetch(url, { signal });
+  } catch (err) {
+    if (isAbortError(err) || signal?.aborted) throw err;
+    throw new RoutingError(
+      'transient',
+      err instanceof Error ? err.message : 'Network error contacting Mapbox Directions'
+    );
+  }
+  signal?.throwIfAborted();
 
-  const data = (await res.json()) as {
+  if (!res.ok) {
+    if (res.status === 400 || res.status === 422) {
+      throw new RoutingError('unroutable', `Mapbox Directions HTTP ${res.status}`, res.status);
+    }
+    throw new RoutingError('transient', `Mapbox Directions HTTP ${res.status}`, res.status);
+  }
+
+  let data: {
     routes?: Array<{
       distance: number;
       duration: number;
@@ -487,18 +723,24 @@ async function routeRunWithMapbox(
       }>;
     }>;
   };
+  try {
+    data = (await res.json()) as typeof data;
+  } catch (err) {
+    if (isAbortError(err) || signal?.aborted) throw err;
+    throw new RoutingError('transient', 'Malformed Mapbox Directions JSON');
+  }
+  signal?.throwIfAborted();
 
   const route = data.routes?.[0];
   const expectedLegs = runWaypoints.length - 1;
   if (!route?.legs || route.legs.length !== expectedLegs) {
-    throw new Error('Mapbox returned unexpected leg count');
+    throw new RoutingError('unroutable', 'Mapbox returned unexpected leg count');
   }
 
-  // Single-leg shortcut uses full overview geometry directly
   if (expectedLegs === 1) {
     const leg = route.legs[0];
     const coords = route.geometry?.coordinates ?? [];
-    if (coords.length < 2) throw new Error('Mapbox returned empty route');
+    if (coords.length < 2) throw new RoutingError('unroutable', 'Mapbox returned empty route');
     const maneuvers: RouteManeuver[] = (leg.steps ?? [])
       .filter((s) => s.maneuver?.instruction && s.maneuver.location)
       .map((s) => ({
@@ -519,93 +761,219 @@ async function routeRunWithMapbox(
 
   return route.legs.map((leg) => {
     const coords: [number, number][] = [];
+    const maneuvers: RouteManeuver[] = [];
     for (const step of leg.steps ?? []) {
       const stepCoords = step.geometry?.coordinates ?? [];
       for (let i = 0; i < stepCoords.length; i++) {
-        if (coords.length > 0 && i === 0) {
-          const last = coords[coords.length - 1];
-          if (last[0] === stepCoords[0][0] && last[1] === stepCoords[0][1]) continue;
-        }
+        if (coords.length > 0 && i === 0) continue;
         coords.push(stepCoords[i]);
       }
+      if (step.maneuver?.instruction && step.maneuver.location) {
+        maneuvers.push({
+          lng: step.maneuver.location[0],
+          lat: step.maneuver.location[1],
+          instruction: step.maneuver.instruction,
+          type: 1,
+        });
+      }
     }
-    if (coords.length < 2) throw new Error('Mapbox returned empty leg geometry');
-    const maneuvers: RouteManeuver[] = (leg.steps ?? [])
-      .filter((s) => s.maneuver?.instruction && s.maneuver.location)
-      .map((s) => ({
-        lng: s.maneuver!.location[0],
-        lat: s.maneuver!.location[1],
-        instruction: s.maneuver!.instruction,
-        type: 1,
-      }));
+    if (coords.length < 2) throw new RoutingError('unroutable', 'Mapbox leg returned empty geometry');
     return {
       coords,
-      distanceMeters: Math.round(leg.distance),
-      durationSeconds: Math.round(leg.duration),
+      distanceMeters: Math.round(leg.distance ?? 0),
+      durationSeconds: Math.round(leg.duration ?? 0),
       maneuvers,
     };
   });
 }
 
-function storeLocalSegment(segment: RouteSegment): void {
-  if (segmentCache.size > 500) {
-    const oldest = segmentCache.keys().next().value;
-    if (oldest) segmentCache.delete(oldest);
-  }
-  segmentCache.set(segment.key, segment);
+function buildPendingSegment(
+  from: Waypoint,
+  to: Waypoint,
+  contextKey: string,
+  mode: RoutingMode,
+  sport: Sport,
+  rawCoords: [number, number][],
+  distanceMeters: number,
+  durationSeconds: number,
+  provider: RouteSegment['provider'],
+  maneuvers: RouteManeuver[]
+): RouteSegment {
+  return {
+    key: contextKey,
+    fromId: from.id,
+    toId: to.id,
+    mode,
+    sport,
+    coords: rawCoords.map(([lng, lat]) => [lng, lat, 0]),
+    distanceMeters,
+    ascentMeters: 0,
+    descentMeters: 0,
+    durationSeconds:
+      durationSeconds > 0 ? durationSeconds : estimateMovingTimeSeconds(distanceMeters, 0, sport),
+    provider,
+    maneuvers,
+    elevationPending: true,
+  };
 }
 
-/**
- * Hydrate elevation in a single batched API call across multiple consecutive legs.
- */
-async function attachBatchedElevations(
-  rawLegs: RawRoutedLeg[],
-  runWaypoints: Waypoint[],
-  legKeys: string[],
+function buildFinalSegment(
+  from: Waypoint,
+  to: Waypoint,
+  contextKey: string,
   mode: RoutingMode,
+  sport: Sport,
+  coordsWithEle: [number, number, number][],
+  distanceMeters: number,
+  durationSeconds: number,
+  provider: RouteSegment['provider'],
+  maneuvers: RouteManeuver[]
+): RouteSegment {
+  const { ascent, descent } = computeElevationGainLoss(coordsWithEle);
+  return {
+    key: contextKey,
+    fromId: from.id,
+    toId: to.id,
+    mode,
+    sport,
+    coords: coordsWithEle,
+    distanceMeters,
+    ascentMeters: ascent,
+    descentMeters: descent,
+    durationSeconds:
+      durationSeconds > 0
+        ? durationSeconds
+        : estimateMovingTimeSeconds(distanceMeters, ascent, sport),
+    provider,
+    maneuvers,
+  };
+}
+
+async function finalizeRawLegs(
+  rawLegs: RawRoutedLeg[],
+  fromToPairs: Array<{ from: Waypoint; to: Waypoint }>,
+  contextKeys: string[],
+  endpointKeys: string[],
+  modes: RoutingMode[],
   sport: Sport,
   provider: RouteSegment['provider'],
   keys: ApiKeysConfig,
-  signal?: AbortSignal
-): Promise<RouteSegment[]> {
-  // Concatenate all leg coordinates into one elevation query, tracking slice offsets
-  const flatCoords: [number, number][] = [];
-  const spans: Array<{ start: number; length: number }> = [];
-  for (const leg of rawLegs) {
-    spans.push({ start: flatCoords.length, length: leg.coords.length });
-    for (const pt of leg.coords) flatCoords.push(pt);
+  signal?: AbortSignal,
+  onGeometryReady?: (segments: RouteSegment[]) => void
+): Promise<{ displaySegments: RouteSegment[]; syncSegments: RouteSegment[] }> {
+  signal?.throwIfAborted();
+
+  const needsEleIndices: number[] = [];
+  for (let i = 0; i < rawLegs.length; i++) {
+    if (!rawLegs[i].coordsWithEle) {
+      needsEleIndices.push(i);
+    }
   }
 
-  const elevated = await fetchElevations(flatCoords, keys, signal);
+  // If every leg already has inline elevation from Valhalla (`elevation_interval`), skip /api/elevation!
+  if (needsEleIndices.length === 0) {
+    const displaySegments: RouteSegment[] = [];
+    const syncSegments: RouteSegment[] = [];
+    for (let i = 0; i < rawLegs.length; i++) {
+      const leg = rawLegs[i];
+      const { from, to } = fromToPairs[i];
+      const seg = buildFinalSegment(
+        from,
+        to,
+        contextKeys[i],
+        modes[i],
+        sport,
+        leg.coordsWithEle!,
+        leg.distanceMeters,
+        leg.durationSeconds,
+        provider,
+        leg.maneuvers
+      );
+      signal?.throwIfAborted();
+      const committed = commitLocalSegment(seg, endpointKeys[i], contextKeys[i]);
+      displaySegments.push(committed.displaySegment);
+      syncSegments.push(committed.syncSegment);
+    }
+    return { displaySegments, syncSegments };
+  }
 
-  return rawLegs.map((leg, i) => {
-    const from = runWaypoints[i];
-    const to = runWaypoints[i + 1];
-    const span = spans[i];
-    const coordsWithEle = elevated.slice(span.start, span.start + span.length);
-    const { ascent, descent } = computeElevationGainLoss(coordsWithEle);
-    const durationSeconds =
-      leg.durationSeconds > 0
-        ? leg.durationSeconds
-        : estimateMovingTimeSeconds(leg.distanceMeters, ascent, sport);
+  // Phase 1c: Draw snapped geometry immediately with elevationPending while fallback elevation fetches
+  if (onGeometryReady) {
+    const pendingPreview = rawLegs.map((leg, i) => {
+      const { from, to } = fromToPairs[i];
+      if (leg.coordsWithEle) {
+        return buildFinalSegment(
+          from,
+          to,
+          contextKeys[i],
+          modes[i],
+          sport,
+          leg.coordsWithEle,
+          leg.distanceMeters,
+          leg.durationSeconds,
+          provider,
+          leg.maneuvers
+        );
+      }
+      return buildPendingSegment(
+        from,
+        to,
+        contextKeys[i],
+        modes[i],
+        sport,
+        leg.coords,
+        leg.distanceMeters,
+        leg.durationSeconds,
+        provider,
+        leg.maneuvers
+      );
+    });
+    onGeometryReady(pendingPreview);
+  }
 
-    const segment: RouteSegment = {
-      key: legKeys[i],
-      fromId: from.id,
-      toId: to.id,
-      mode,
+  // Batch all legs that need fallback elevation into one /api/elevation call
+  const combined: [number, number][] = [];
+  const spans: Array<{ legIdx: number; start: number; count: number }> = [];
+  for (const legIdx of needsEleIndices) {
+    const leg = rawLegs[legIdx];
+    const start = combined.length;
+    for (const pt of leg.coords) combined.push(pt);
+    spans.push({ legIdx, start, count: leg.coords.length });
+  }
+
+  const elevatedAll = await fetchElevations(combined, keys, signal);
+  signal?.throwIfAborted();
+
+  const eleByLegIdx = new Map<number, [number, number, number][]>();
+  for (const span of spans) {
+    eleByLegIdx.set(span.legIdx, elevatedAll.slice(span.start, span.start + span.count));
+  }
+
+  const displaySegments: RouteSegment[] = [];
+  const syncSegments: RouteSegment[] = [];
+  for (let i = 0; i < rawLegs.length; i++) {
+    const leg = rawLegs[i];
+    const { from, to } = fromToPairs[i];
+    const coordsWithEle = leg.coordsWithEle ?? eleByLegIdx.get(i)!;
+    const seg = buildFinalSegment(
+      from,
+      to,
+      contextKeys[i],
+      modes[i],
       sport,
-      coords: coordsWithEle,
-      distanceMeters: leg.distanceMeters,
-      ascentMeters: ascent,
-      descentMeters: descent,
-      durationSeconds,
+      coordsWithEle,
+      leg.distanceMeters,
+      leg.durationSeconds,
       provider,
-      maneuvers: leg.maneuvers,
-    };
-    storeLocalSegment(segment);
-    return segment;
-  });
+      leg.maneuvers
+    );
+    signal?.throwIfAborted();
+    const committed = commitLocalSegment(seg, endpointKeys[i], contextKeys[i]);
+    displaySegments.push(committed.displaySegment);
+    syncSegments.push(committed.syncSegment);
+  }
+
+  return { displaySegments, syncSegments };
 }
 
 async function routeSingleLeg(
@@ -613,40 +981,38 @@ async function routeSingleLeg(
   to: Waypoint,
   mode: RoutingMode,
   sport: Sport,
-  key: string,
+  contextKey: string,
+  endpointKey: string,
   keys: ApiKeysConfig,
   initialHeading?: number,
   signal?: AbortSignal,
-  prefs?: RoutingPreferences
-): Promise<RouteSegment> {
-  const cached = segmentCache.get(key);
-  if (cached) return cached;
+  prefs?: RoutingPreferences,
+  onGeometryReady?: (segment: RouteSegment) => void
+): Promise<{ displaySegment: RouteSegment; syncSegment: RouteSegment }> {
+  signal?.throwIfAborted();
 
-  const pending = inFlightRequests.get(key);
-  if (pending) return pending;
+  const cached = lruGet(contextCache, contextKey);
+  if (cached && !cached.elevationPending) {
+    const syncSegment = cached.key === contextKey ? cached : { ...cached, key: contextKey };
+    return { displaySegment: cached, syncSegment };
+  }
 
-  const task = (async (): Promise<RouteSegment> => {
-    let rawCoords: [number, number][] = [];
-    let distanceMeters = 0;
-    let durationSeconds = 0;
-    let maneuvers: RouteManeuver[] = [];
-    let provider: RouteSegment['provider'] = 'manual';
-    let effectiveMode: RoutingMode = mode;
+  let matchedLeg: RawRoutedLeg | null = null;
+  let provider: RouteSegment['provider'] = 'manual';
+  let effectiveMode: RoutingMode = mode;
 
-    const acceptLegIfSnapped = (
-      leg: RawRoutedLeg | undefined,
-      prov: RouteSegment['provider']
-    ): boolean => {
-      if (!leg || isLegOverSnapped(from, to, leg)) return false;
-      rawCoords = leg.coords;
-      distanceMeters = leg.distanceMeters;
-      durationSeconds = leg.durationSeconds;
-      maneuvers = leg.maneuvers;
-      provider = prov;
-      return true;
-    };
+  const tryAccept = (
+    leg: RawRoutedLeg | undefined,
+    prov: RouteSegment['provider']
+  ): boolean => {
+    if (!leg || isLegOverSnapped(from, to, leg)) return false;
+    matchedLeg = leg;
+    provider = prov;
+    return true;
+  };
 
-    const tryValhallaLeg = async (useStadia: boolean): Promise<boolean> => {
+  const tryValhallaLeg = async (useStadia: boolean): Promise<boolean> => {
+    try {
       const first = await routeRunWithValhalla(
         [from, to],
         mode,
@@ -657,10 +1023,16 @@ async function routeSingleLeg(
         signal,
         false,
         prefs
-      ).catch(() => null);
-      if (first && acceptLegIfSnapped(first.legs[0], first.provider)) return true;
+      );
+      signal?.throwIfAborted();
+      if (tryAccept(first.legs[0], first.provider)) return true;
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted || isTransientRoutingError(err)) throw err;
+      // Unroutable: try island retry below
+    }
 
-      // Retry with minimum_reachability=0 so small park/singletrack trail islands can still snap
+    // Retry with minimum_reachability=0 so small park/singletrack trail islands can still snap
+    try {
       const island = await routeRunWithValhalla(
         [from, to],
         mode,
@@ -671,106 +1043,205 @@ async function routeSingleLeg(
         signal,
         true,
         prefs
-      ).catch(() => null);
-      return Boolean(island && acceptLegIfSnapped(island.legs[0], island.provider));
-    };
-
-    if (mode === 'manual') {
-      rawCoords = interpolateLine([from.lng, from.lat], [to.lng, to.lat]);
-      distanceMeters = Math.round(haversineMeters(from.lng, from.lat, to.lng, to.lat));
-      provider = 'manual';
-    } else {
-      // Always prefer Valhalla (/api/route -> Stadia/FOSSGIS) for trail-aware costing
-      let ok = await tryValhallaLeg(true);
-      if (!ok && serverProxyUnavailable && keys.stadiaApiKey) {
-        ok = await tryValhallaLeg(false);
-      }
-      if (!ok && keys.mapboxToken) {
-        const mb = await routeRunWithMapbox([from, to], sport, keys.mapboxToken, signal).catch(
-          () => null
-        );
-        ok = acceptLegIfSnapped(mb?.[0], 'mapbox');
-      }
-      if (!ok) effectiveMode = 'manual';
+      );
+      signal?.throwIfAborted();
+      return tryAccept(island.legs[0], island.provider);
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted || isTransientRoutingError(err)) throw err;
+      return false;
     }
+  };
 
-    // If OSM has no connected road/trail near one of the clicks, bridge straight with a dashed leg
-    // instead of silently dead-ending hundreds of meters away on a street.
-    if (rawCoords.length < 2) {
-      rawCoords = interpolateLine([from.lng, from.lat], [to.lng, to.lat]);
-      distanceMeters = Math.round(haversineMeters(from.lng, from.lat, to.lng, to.lat));
-      provider = 'manual';
+  if (mode === 'manual') {
+    const rawCoords = interpolateLine([from.lng, from.lat], [to.lng, to.lat]);
+    matchedLeg = {
+      coords: rawCoords,
+      distanceMeters: Math.round(haversineMeters(from.lng, from.lat, to.lng, to.lat)),
+      durationSeconds: 0,
+      maneuvers: [],
+    };
+    provider = 'manual';
+  } else {
+    let ok = await tryValhallaLeg(true);
+    if (!ok && serverProxyUnavailable && keys.stadiaApiKey) {
+      ok = await tryValhallaLeg(false);
+    }
+    if (!ok && keys.mapboxToken) {
+      try {
+        const mb = await routeRunWithMapbox([from, to], sport, keys.mapboxToken, signal);
+        signal?.throwIfAborted();
+        ok = tryAccept(mb[0], 'mapbox');
+      } catch (err) {
+        if (isAbortError(err) || signal?.aborted || isTransientRoutingError(err)) throw err;
+      }
+    }
+    if (!ok) {
+      // Only reached on confirmed unroutable (HTTP 400) or over-snapped (>75m) click
       effectiveMode = 'manual';
+      provider = 'manual';
+      const rawCoords = interpolateLine([from.lng, from.lat], [to.lng, to.lat]);
+      matchedLeg = {
+        coords: rawCoords,
+        distanceMeters: Math.round(haversineMeters(from.lng, from.lat, to.lng, to.lat)),
+        durationSeconds: 0,
+        maneuvers: [],
+      };
     }
-
-    const coordsWithEle = await fetchElevations(rawCoords, keys, signal);
-    const { ascent, descent } = computeElevationGainLoss(coordsWithEle);
-
-    if (durationSeconds <= 0) {
-      durationSeconds = estimateMovingTimeSeconds(distanceMeters, ascent, sport);
-    }
-
-    const segment: RouteSegment = {
-      key,
-      fromId: from.id,
-      toId: to.id,
-      mode: effectiveMode,
-      sport,
-      coords: coordsWithEle,
-      distanceMeters,
-      ascentMeters: ascent,
-      descentMeters: descent,
-      durationSeconds,
-      provider,
-      maneuvers,
-    };
-
-    storeLocalSegment(segment);
-    return segment;
-  })();
-
-  inFlightRequests.set(key, task);
-  try {
-    return await task;
-  } finally {
-    inFlightRequests.delete(key);
   }
+
+  const finalLeg = matchedLeg!;
+  const res = await finalizeRawLegs(
+    [finalLeg],
+    [{ from, to }],
+    [contextKey],
+    [endpointKey],
+    [effectiveMode],
+    sport,
+    provider,
+    keys,
+    signal,
+    onGeometryReady ? (segs) => onGeometryReady(segs[0]) : undefined
+  );
+  return {
+    displaySegment: res.displaySegments[0],
+    syncSegment: res.syncSegments[0],
+  };
 }
 
-async function routeContiguousRun(
+export async function routeContiguousRun(
   runWaypoints: Waypoint[],
-  legKeys: string[],
+  contextKeys: string[],
+  endpointKeys: string[],
   mode: RoutingMode,
   sport: Sport,
   keys: ApiKeysConfig,
   initialHeading?: number,
   signal?: AbortSignal,
-  prefs?: RoutingPreferences
-): Promise<RouteSegment[]> {
+  prefs?: RoutingPreferences,
+  onGeometryReady?: (segments: (RouteSegment | null)[]) => void
+): Promise<{ displaySegments: RouteSegment[]; syncSegments: RouteSegment[] }> {
+  signal?.throwIfAborted();
   const legCount = runWaypoints.length - 1;
+
   if (legCount === 1 || mode === 'manual') {
-    const out: RouteSegment[] = [];
+    const displaySegments: RouteSegment[] = [];
+    const syncSegments: RouteSegment[] = [];
+    const preview: (RouteSegment | null)[] = new Array(legCount).fill(null);
+
     for (let i = 0; i < legCount; i++) {
-      out.push(
-        await routeSingleLeg(
-          runWaypoints[i],
-          runWaypoints[i + 1],
-          mode,
-          sport,
-          legKeys[i],
-          keys,
-          i === 0 ? initialHeading : undefined,
-          signal,
-          prefs
-        )
+      const res = await routeSingleLeg(
+        runWaypoints[i],
+        runWaypoints[i + 1],
+        mode,
+        sport,
+        contextKeys[i],
+        endpointKeys[i],
+        keys,
+        i === 0 ? initialHeading : undefined,
+        signal,
+        prefs,
+        onGeometryReady
+          ? (pendingSeg) => {
+              preview[i] = pendingSeg;
+              onGeometryReady([...preview]);
+            }
+          : undefined
       );
+      signal?.throwIfAborted();
+      preview[i] = res.displaySegment;
+      displaySegments.push(res.displaySegment);
+      syncSegments.push(res.syncSegment);
     }
-    return out;
+    return { displaySegments, syncSegments };
   }
 
-  // Try multi-waypoint routing with break_through (Valhalla) to maintain smooth travel
-  // direction across intermediate waypoints without U-turns.
-  const tryValhalla = async (useStadia: boolean): Promise<RouteSegment[] | null> => {
+  // Helper to accept passing legs from a multi-leg response and re-route ONLY the over-snapped ones (Phase 0 step 8)
+  const resolveMultiLegResponse = async (
+    rawLegs: RawRoutedLeg[],
+    provider: RouteSegment['provider']
+  ): Promise<{ displaySegments: RouteSegment[]; syncSegments: RouteSegment[] }> => {
+    const passingIndices: number[] = [];
+    const failingIndices: number[] = [];
+    for (let i = 0; i < legCount; i++) {
+      if (isLegOverSnapped(runWaypoints[i], runWaypoints[i + 1], rawLegs[i])) {
+        failingIndices.push(i);
+      } else {
+        passingIndices.push(i);
+      }
+    }
+
+    const displayOut: (RouteSegment | null)[] = new Array(legCount).fill(null);
+    const syncOut: (RouteSegment | null)[] = new Array(legCount).fill(null);
+
+    if (passingIndices.length > 0) {
+      const passResult = await finalizeRawLegs(
+        passingIndices.map((idx) => rawLegs[idx]),
+        passingIndices.map((idx) => ({ from: runWaypoints[idx], to: runWaypoints[idx + 1] })),
+        passingIndices.map((idx) => contextKeys[idx]),
+        passingIndices.map((idx) => endpointKeys[idx]),
+        passingIndices.map(() => mode),
+        sport,
+        provider,
+        keys,
+        signal,
+        onGeometryReady
+          ? (pendingPass) => {
+              const snapshot = [...displayOut];
+              passingIndices.forEach((legIdx, p) => {
+                snapshot[legIdx] = pendingPass[p];
+              });
+              onGeometryReady(snapshot);
+            }
+          : undefined
+      );
+      signal?.throwIfAborted();
+      passingIndices.forEach((legIdx, p) => {
+        displayOut[legIdx] = passResult.displaySegments[p];
+        syncOut[legIdx] = passResult.syncSegments[p];
+      });
+      if (failingIndices.length > 0 && onGeometryReady) {
+        onGeometryReady([...displayOut]);
+      }
+    }
+
+    // Re-route only the over-snapped legs individually
+    for (const idx of failingIndices) {
+      const prevSeg = idx > 0 ? displayOut[idx - 1] : null;
+      const heading = idx === 0 ? initialHeading : getExitBearing(prevSeg);
+      const res = await routeSingleLeg(
+        runWaypoints[idx],
+        runWaypoints[idx + 1],
+        mode,
+        sport,
+        contextKeys[idx],
+        endpointKeys[idx],
+        keys,
+        heading,
+        signal,
+        prefs,
+        onGeometryReady
+          ? (pendingSeg) => {
+              const snapshot = [...displayOut];
+              snapshot[idx] = pendingSeg;
+              onGeometryReady(snapshot);
+            }
+          : undefined
+      );
+      signal?.throwIfAborted();
+      displayOut[idx] = res.displaySegment;
+      syncOut[idx] = res.syncSegment;
+    }
+
+    return {
+      displaySegments: displayOut as RouteSegment[],
+      syncSegments: syncOut as RouteSegment[],
+    };
+  };
+
+  // Try Valhalla multi-leg (re-throwing aborts & transient errors; catching only unroutable)
+  const tryValhallaMulti = async (
+    useStadia: boolean
+  ): Promise<{ displaySegments: RouteSegment[]; syncSegments: RouteSegment[] } | null> => {
     try {
       const { legs: rawLegs, provider } = await routeRunWithValhalla(
         runWaypoints,
@@ -783,118 +1254,161 @@ async function routeContiguousRun(
         false,
         prefs
       );
-      // If any leg over-snapped (>75m off click), fall back to per-leg routing so only
-      // the unmapped/off-trail leg bridges straight while connected legs stay snapped.
-      const anyOverSnapped = rawLegs.some((leg, idx) =>
-        isLegOverSnapped(runWaypoints[idx], runWaypoints[idx + 1], leg)
-      );
-      if (anyOverSnapped) return null;
-
-      return await attachBatchedElevations(
-        rawLegs,
-        runWaypoints,
-        legKeys,
-        mode,
-        sport,
-        provider,
-        keys,
-        signal
-      );
-    } catch {
+      signal?.throwIfAborted();
+      return await resolveMultiLegResponse(rawLegs, provider);
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted || isTransientRoutingError(err)) throw err;
       return null;
     }
   };
 
   const primary =
-    (await tryValhalla(true)) ??
-    (serverProxyUnavailable && keys.stadiaApiKey ? await tryValhalla(false) : null);
+    (await tryValhallaMulti(true)) ??
+    (serverProxyUnavailable && keys.stadiaApiKey ? await tryValhallaMulti(false) : null);
   if (primary) return primary;
 
   if (keys.mapboxToken) {
     try {
       const rawLegs = await routeRunWithMapbox(runWaypoints, sport, keys.mapboxToken, signal);
-      const anyOverSnapped = rawLegs.some((leg, idx) =>
-        isLegOverSnapped(runWaypoints[idx], runWaypoints[idx + 1], leg)
-      );
-      if (!anyOverSnapped) {
-        return await attachBatchedElevations(
-          rawLegs,
-          runWaypoints,
-          legKeys,
-          mode,
-          sport,
-          'mapbox',
-          keys,
-          signal
-        );
-      }
-    } catch {
-      // Fall through to per-leg routing
+      signal?.throwIfAborted();
+      return await resolveMultiLegResponse(rawLegs, 'mapbox');
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted || isTransientRoutingError(err)) throw err;
     }
   }
 
-  // Graceful per-leg fallback if one off-road waypoint prevents multi-leg snapping
-  const fallbackSegments: RouteSegment[] = [];
+  // Graceful per-leg fallback ONLY when a confirmed unroutable point prevented multi-leg snapping
+  const displaySegments: RouteSegment[] = [];
+  const syncSegments: RouteSegment[] = [];
+  const preview: (RouteSegment | null)[] = new Array(legCount).fill(null);
   let prevHeading = initialHeading;
+
   for (let i = 0; i < legCount; i++) {
-    const seg = await routeSingleLeg(
+    const res = await routeSingleLeg(
       runWaypoints[i],
       runWaypoints[i + 1],
       mode,
       sport,
-      legKeys[i],
+      contextKeys[i],
+      endpointKeys[i],
       keys,
       prevHeading,
       signal,
-      prefs
+      prefs,
+      onGeometryReady
+        ? (pendingSeg) => {
+            preview[i] = pendingSeg;
+            onGeometryReady([...preview]);
+          }
+        : undefined
     );
-    fallbackSegments.push(seg);
-    prevHeading = getExitBearing(seg);
+    signal?.throwIfAborted();
+    preview[i] = res.displaySegment;
+    displaySegments.push(res.displaySegment);
+    syncSegments.push(res.syncSegment);
+    prevHeading = getExitBearing(res.displaySegment);
   }
-  return fallbackSegments;
+  return { displaySegments, syncSegments };
 }
 
-export interface RouteWaypointsResult {
-  segments: RouteSegment[];
-  newlyComputed: RouteSegment[];
+export type LegCacheStatus = 'fresh' | 'stale' | 'missing';
+
+export interface ImmediateSegmentsResult {
+  segments: (RouteSegment | null)[];
+  statuses: LegCacheStatus[];
+  allCached: boolean;
   expectedKeys: string[];
+  endpointKeys: string[];
 }
 
 /**
- * Inspects shared Liveblocks cache + local cache synchronously to see which legs
- * are already available without waiting for network routing.
+ * Inspects shared Liveblocks cache + local two-level LRU caches synchronously.
+ * - `fresh`: exact context key hit (nothing to fetch)
+ * - `stale`: endpoint key hit only (display known snapped geometry while re-fetching for break_through continuity)
+ * - `missing`: neither hit (display temporary dashed placeholder while fetching)
  */
 export function getImmediateSegments(
   waypoints: Waypoint[],
   sport: Sport,
   sharedCache?: Record<string, RouteSegment>,
   prefs?: RoutingPreferences
-): { segments: (RouteSegment | null)[]; allCached: boolean; expectedKeys: string[] } {
+): ImmediateSegmentsResult {
   const legCount = Math.max(0, waypoints.length - 1);
   const segments: (RouteSegment | null)[] = new Array(legCount);
+  const statuses: LegCacheStatus[] = new Array(legCount);
   const expectedKeys: string[] = new Array(legCount);
+  const endpointKeys: string[] = new Array(legCount);
   let allCached = true;
 
   for (let i = 0; i < legCount; i++) {
-    const key = buildLegKey(waypoints, i, sport, prefs);
-    expectedKeys[i] = key;
-    const hit = sharedCache?.[key] ?? segmentCache.get(key) ?? null;
-    if (hit) {
-      storeLocalSegment(hit);
-      segments[i] = hit;
-    } else {
-      segments[i] = null;
-      allCached = false;
+    const from = waypoints[i];
+    const to = waypoints[i + 1];
+    const contextKey = buildLegKey(waypoints, i, sport, prefs);
+    const endpointKey = buildSegmentKey(from, to, to.modeFromPrev, sport, prefs);
+    expectedKeys[i] = contextKey;
+    endpointKeys[i] = endpointKey;
+
+    const localHit = lruGet(contextCache, contextKey);
+    if (localHit && !localHit.elevationPending) {
+      segments[i] = localHit;
+      statuses[i] = 'fresh';
+      continue;
     }
+
+    const sharedHit = sharedCache?.[contextKey];
+    if (sharedHit && !sharedHit.elevationPending) {
+      const committed = commitLocalSegment(sharedHit, endpointKey, contextKey);
+      segments[i] = committed.displaySegment;
+      statuses[i] = 'fresh';
+      continue;
+    }
+
+    const staleHit = lruGet(endpointCache, endpointKey);
+    if (staleHit && !staleHit.elevationPending) {
+      segments[i] = staleHit;
+      statuses[i] = 'stale';
+      allCached = false;
+      continue;
+    }
+
+    segments[i] = null;
+    statuses[i] = 'missing';
+    allCached = false;
   }
 
-  return { segments, allCached, expectedKeys };
+  return { segments, statuses, allCached, expectedKeys, endpointKeys };
+}
+
+export function buildPlaceholderSegment(
+  from: Waypoint,
+  to: Waypoint,
+  sport: Sport,
+  contextKey: string
+): RouteSegment {
+  const dist = haversineMeters(from.lng, from.lat, to.lng, to.lat);
+  return {
+    key: `pending:${contextKey}`,
+    fromId: from.id,
+    toId: to.id,
+    mode: 'manual',
+    sport,
+    coords: [
+      [from.lng, from.lat, 0],
+      [to.lng, to.lat, 0],
+    ],
+    distanceMeters: dist,
+    ascentMeters: 0,
+    descentMeters: 0,
+    durationSeconds: estimateMovingTimeSeconds(dist, 0, sport),
+    provider: 'manual',
+    maneuvers: [],
+    elevationPending: true,
+  };
 }
 
 /**
- * Builds an instant zero-latency preview list by preserving all cached snapped legs
- * and bridging only the newly added/moved legs with temporary dashed segments while
- * network routing runs in the background.
+ * Builds an instant zero-latency preview list preserving all fresh and stale snapped legs
+ * and bridging only truly missing legs with temporary dashed placeholders.
  */
 export function buildOptimisticSegments(
   waypoints: Waypoint[],
@@ -912,35 +1426,23 @@ export function buildOptimisticSegments(
     const from = waypoints[i];
     const to = waypoints[i + 1];
     if (!from || !to) continue;
-    const dist = haversineMeters(from.lng, from.lat, to.lng, to.lat);
-    out.push({
-      key: `pending:${expectedKeys[i]}`,
-      fromId: from.id,
-      toId: to.id,
-      mode: 'manual',
-      sport,
-      coords: [
-        [from.lng, from.lat, 0],
-        [to.lng, to.lat, 0],
-      ],
-      distanceMeters: dist,
-      ascentMeters: 0,
-      descentMeters: 0,
-      durationSeconds: estimateMovingTimeSeconds(dist, 0, sport),
-      provider: 'manual',
-      maneuvers: [],
-    });
+    out.push(buildPlaceholderSegment(from, to, sport, expectedKeys[i]));
   }
   return out;
 }
 
-/**
- * Routes an ordered list of waypoints cleanly:
- * - Reuses shared Liveblocks + local cached legs wherever endpoints & continuity are unchanged
- * - Batches contiguous dirty non-manual legs into break_through Valhalla (or continue_straight
- *   Mapbox) requests so mid-route waypoints flow smoothly without U-turns
- * - Carries exit bearing from preceding cached legs into adjacent dirty runs
- */
+export function getMaxChunkSize(keys: ApiKeysConfig): number {
+  return !keys.stadiaApiKey && keys.mapboxToken
+    ? MAX_MAPBOX_LEGS_PER_RUN
+    : MAX_VALHALLA_LEGS_PER_RUN;
+}
+
+export interface RouteWaypointsResult {
+  segments: RouteSegment[];
+  newlyComputed: RouteSegment[];
+  expectedKeys: string[];
+}
+
 export async function routeWaypoints(
   waypoints: Waypoint[],
   sport: Sport,
@@ -951,12 +1453,8 @@ export async function routeWaypoints(
     prefs?: RoutingPreferences;
   }
 ): Promise<RouteWaypointsResult> {
-  const { segments: resolved, allCached, expectedKeys } = getImmediateSegments(
-    waypoints,
-    sport,
-    options?.sharedCache,
-    options?.prefs
-  );
+  const { segments: resolved, statuses, allCached, expectedKeys, endpointKeys } =
+    getImmediateSegments(waypoints, sport, options?.sharedCache, options?.prefs);
 
   if (allCached) {
     return {
@@ -968,15 +1466,11 @@ export async function routeWaypoints(
 
   const legCount = waypoints.length - 1;
   const newlyComputed: RouteSegment[] = [];
-  const maxChunk =
-    !keys.stadiaApiKey && keys.mapboxToken
-      ? MAX_MAPBOX_LEGS_PER_RUN
-      : MAX_VALHALLA_LEGS_PER_RUN;
+  const maxChunk = getMaxChunkSize(keys);
 
-  // Group consecutive missing legs of the same routing mode into chunks
   let i = 0;
   while (i < legCount) {
-    if (resolved[i]) {
+    if (statuses[i] === 'fresh') {
       i++;
       continue;
     }
@@ -985,7 +1479,7 @@ export async function routeWaypoints(
     let end = i;
     while (
       end + 1 < legCount &&
-      !resolved[end + 1] &&
+      statuses[end + 1] !== 'fresh' &&
       waypoints[end + 2].modeFromPrev === mode &&
       end + 1 - i + 1 <= maxChunk
     ) {
@@ -993,18 +1487,17 @@ export async function routeWaypoints(
     }
 
     const runWaypoints = waypoints.slice(i, end + 2);
-    const runKeys = expectedKeys.slice(i, end + 1);
+    const runContextKeys = expectedKeys.slice(i, end + 1);
+    const runEndpointKeys = endpointKeys.slice(i, end + 1);
 
-    // Carry exit bearing from the immediately preceding leg if it shares the same non-manual mode
-    const prevLeg = i > 0 ? resolved[i - 1] : null;
+    const prevLeg = i > 0 && statuses[i - 1] === 'fresh' ? resolved[i - 1] : null;
     const initialHeading =
-      mode !== 'manual' && prevLeg && prevLeg.mode === mode
-        ? getExitBearing(prevLeg)
-        : undefined;
+      mode !== 'manual' && prevLeg && prevLeg.mode === mode ? getExitBearing(prevLeg) : undefined;
 
-    const computed = await routeContiguousRun(
+    const { displaySegments, syncSegments } = await routeContiguousRun(
       runWaypoints,
-      runKeys,
+      runContextKeys,
+      runEndpointKeys,
       mode,
       sport,
       keys,
@@ -1013,9 +1506,10 @@ export async function routeWaypoints(
       options?.prefs
     );
 
-    for (let k = 0; k < computed.length; k++) {
-      resolved[i + k] = computed[k];
-      newlyComputed.push(computed[k]);
+    for (let k = 0; k < displaySegments.length; k++) {
+      resolved[i + k] = displaySegments[k];
+      statuses[i + k] = 'fresh';
+      newlyComputed.push(syncSegments[k]);
     }
 
     i = end + 1;
@@ -1037,8 +1531,20 @@ export async function routeSegment(
   signal?: AbortSignal,
   prefs?: RoutingPreferences
 ): Promise<RouteSegment> {
-  const key = buildSegmentKey(from, to, mode, sport, prefs);
-  return routeSingleLeg(from, to, mode, sport, key, keys, undefined, signal, prefs);
+  const contextKey = buildSegmentKey(from, to, mode, sport, prefs);
+  const res = await routeSingleLeg(
+    from,
+    to,
+    mode,
+    sport,
+    contextKey,
+    contextKey,
+    keys,
+    undefined,
+    signal,
+    prefs
+  );
+  return res.displaySegment;
 }
 
 export function getCachedSegment(
@@ -1049,5 +1555,5 @@ export function getCachedSegment(
   prefs?: RoutingPreferences
 ): RouteSegment | undefined {
   const key = buildSegmentKey(from, to, mode, sport, prefs);
-  return segmentCache.get(key);
+  return lruGet(endpointCache, key) ?? lruGet(contextCache, key);
 }

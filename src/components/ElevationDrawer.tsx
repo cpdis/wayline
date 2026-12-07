@@ -1,12 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { memo, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Mountain, TrendingDown, TrendingUp } from 'lucide-react';
-import type { DistanceUnit, ElevationSample, RouteSegment, Sport } from '../types/route';
+import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
 import {
   buildElevationSamples,
   estimateMovingTimeSeconds,
   formatDistance,
   formatDuration,
   formatElevation,
+  interpolatePointAtDistance,
+  type ElevationSampleWithGap,
 } from '../lib/geo';
 import { MAIN_ROUTE_COLOR } from '../sync/RoomContext';
 
@@ -28,10 +30,11 @@ interface ElevationDrawerProps {
   onToggleUnit: () => void;
   expanded: boolean;
   onToggleExpanded: () => void;
-  onHoverPoint: (sample: ElevationSample | null) => void;
+  /** Imperative hover dot callback — updates MapOverlay directly without triggering parent React renders */
+  onHoverPoint: (lngLat: [number, number] | null) => void;
 }
 
-export function ElevationDrawer({
+export const ElevationDrawer = memo(function ElevationDrawer({
   segments,
   comparisonSeries = [],
   accentColor = MAIN_ROUTE_COLOR,
@@ -53,8 +56,11 @@ export function ElevationDrawer({
     let descent = 0;
     for (const s of segments) {
       dist += s.distanceMeters;
-      ascent += s.ascentMeters;
-      descent += s.descentMeters;
+      // Skip legs whose fallback elevation is still loading (Phase 1c)
+      if (!s.elevationPending) {
+        ascent += s.ascentMeters;
+        descent += s.descentMeters;
+      }
     }
     const estSec = estimateMovingTimeSeconds(dist, ascent, sport);
     return { dist, ascent, descent, estSec };
@@ -76,7 +82,9 @@ export function ElevationDrawer({
   );
 
   const svgData = useMemo(() => {
-    if (samples.length < 2) return null;
+    const resolvedActive = samples.filter((s) => !s.pending);
+    if (resolvedActive.length < 2) return null;
+
     const width = 720;
     const height = 64;
     const padTop = 8;
@@ -84,10 +92,11 @@ export function ElevationDrawer({
 
     let minEle = Infinity;
     let maxEle = -Infinity;
-    let maxDist = samples[samples.length - 1].distanceMeters;
+    let maxDist = samples[samples.length - 1]?.distanceMeters ?? 0;
 
-    const scan = (arr: ElevationSample[]) => {
+    const scan = (arr: ElevationSampleWithGap[]) => {
       for (const s of arr) {
+        if (s.pending) continue;
         if (s.elevationMeters < minEle) minEle = s.elevationMeters;
         if (s.elevationMeters > maxEle) maxEle = s.elevationMeters;
       }
@@ -97,40 +106,87 @@ export function ElevationDrawer({
 
     scan(samples);
     for (const c of comparisonSamples) scan(c.samples);
+    if (!Number.isFinite(minEle) || !Number.isFinite(maxEle)) return null;
 
     const totalDist = Math.max(1, maxDist);
     const eleSpan = Math.max(12, maxEle - minEle);
 
-    const mapPoints = (arr: ElevationSample[]) =>
+    const mapPoints = (arr: ElevationSampleWithGap[]) =>
       arr.map((s) => {
         const x = (s.distanceMeters / totalDist) * width;
-        const y =
-          padTop + (1 - (s.elevationMeters - minEle) / eleSpan) * (height - padTop - padBot);
+        const y = s.pending
+          ? height - padBot
+          : padTop + (1 - (s.elevationMeters - minEle) / eleSpan) * (height - padTop - padBot);
         return { x, y, sample: s };
       });
 
     const points = mapPoints(samples);
-    const linePath = points
-      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-      .join(' ');
-    const lastX = points[points.length - 1]?.x ?? width;
-    const areaPath = `${linePath} L ${lastX.toFixed(1)} ${height} L 0 ${height} Z`;
 
-    const ghostPaths = comparisonSamples.map((c) => {
-      const pts = mapPoints(c.samples);
-      const path = pts
-        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-        .join(' ');
-      return { id: c.id, color: c.color, path };
-    });
+    // Build contiguous line & area runs, leaving pending legs cleanly as gaps (Phase 1c)
+    const lineChunks: string[] = [];
+    const areaChunks: string[] = [];
+    let run: typeof points = [];
+    const flushRun = () => {
+      if (run.length >= 2) {
+        const lp = run
+          .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+          .join(' ');
+        lineChunks.push(lp);
+        areaChunks.push(
+          `${lp} L ${run[run.length - 1].x.toFixed(1)} ${height} L ${run[0].x.toFixed(1)} ${height} Z`
+        );
+      }
+      run = [];
+    };
+    for (const p of points) {
+      if (p.sample.pending) {
+        flushRun();
+      } else {
+        run.push(p);
+      }
+    }
+    flushRun();
 
-    return { width, height, points, linePath, areaPath, ghostPaths, totalDist };
+    const ghostPaths = comparisonSamples
+      .map((c) => {
+        const pts = mapPoints(c.samples);
+        const chunks: string[] = [];
+        let gRun: typeof pts = [];
+        const flushG = () => {
+          if (gRun.length >= 2) {
+            chunks.push(
+              gRun
+                .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+                .join(' ')
+            );
+          }
+          gRun = [];
+        };
+        for (const p of pts) {
+          if (p.sample.pending) flushG();
+          else gRun.push(p);
+        }
+        flushG();
+        return { id: c.id, color: c.color, path: chunks.join(' ') };
+      })
+      .filter((g) => g.path.length > 0);
+
+    return {
+      width,
+      height,
+      points,
+      linePath: lineChunks.join(' '),
+      areaPath: areaChunks.join(' '),
+      ghostPaths,
+      totalDist,
+    };
   }, [samples, comparisonSamples]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!svgData || !chartRef.current) return;
     const rect = chartRef.current.getBoundingClientRect();
-    const relX = Math.max(0, Math.min(1, (e.clientX - rect.left - 14) / (rect.width - 28)));
+    const usableWidth = Math.max(1, rect.width - 28);
+    const relX = Math.max(0, Math.min(1, (e.clientX - rect.left - 14) / usableWidth));
     const targetDist = relX * svgData.totalDist;
 
     let best = 0;
@@ -143,7 +199,14 @@ export function ElevationDrawer({
       }
     }
     setHoverIdx(best);
-    onHoverPoint(samples[best]);
+
+    // Trace the full-resolution route polyline smoothly instead of jumping between downsampled samples (Phase 2c)
+    const exactPt = interpolatePointAtDistance(segments, targetDist);
+    if (exactPt) {
+      onHoverPoint(exactPt);
+    } else if (samples[best]) {
+      onHoverPoint([samples[best].lng, samples[best].lat]);
+    }
   };
 
   const handlePointerLeave = () => {
@@ -151,7 +214,8 @@ export function ElevationDrawer({
     onHoverPoint(null);
   };
 
-  const hoveredPoint = hoverIdx !== null && svgData ? svgData.points[hoverIdx] : null;
+  const hoveredPoint =
+    hoverIdx !== null && svgData && svgData.points[hoverIdx] ? svgData.points[hoverIdx] : null;
   const hoverPercent =
     hoveredPoint && svgData ? (hoveredPoint.x / svgData.width) * 100 : 0;
 
@@ -265,7 +329,7 @@ export function ElevationDrawer({
                   strokeWidth="2.2"
                   vectorEffect="non-scaling-stroke"
                 />
-                {hoveredPoint && (
+                {hoveredPoint && !hoveredPoint.sample.pending && (
                   <>
                     <line
                       x1={hoveredPoint.x}
@@ -290,7 +354,7 @@ export function ElevationDrawer({
                 )}
               </svg>
 
-              {hoveredPoint && (
+              {hoveredPoint && !hoveredPoint.sample.pending && (
                 <div
                   className="elevation-tooltip mono"
                   style={{
@@ -328,4 +392,4 @@ export function ElevationDrawer({
       )}
     </section>
   );
-}
+});

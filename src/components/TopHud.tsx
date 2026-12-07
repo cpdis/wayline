@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import {
   Bike,
   Download,
@@ -13,7 +13,13 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { ActiveTool, RoutingMode } from '../types/route';
-import { useRoomSync } from '../sync/RoomContext';
+import {
+  selectSlowCollaborators,
+  slowPeersEqual,
+  usePresence,
+  useRoomActions,
+  useRoomDocument,
+} from '../sync/RoomContext';
 
 interface TopHudProps {
   activeTool: ActiveTool;
@@ -37,7 +43,7 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
-export function TopHud({
+export const TopHud = memo(function TopHud({
   activeTool,
   onChangeTool,
   followingId,
@@ -51,15 +57,9 @@ export function TopHud({
   hasWaypoints,
   isRouting,
 }: TopHudProps) {
-  const {
-    meta,
-    collaborators,
-    transportMode,
-    connectionState,
-    setTitle,
-    setSport,
-    setDefaultMode,
-  } = useRoomSync();
+  const { meta, transportMode, connectionState } = useRoomDocument();
+  const { setTitle, setSport, setDefaultMode } = useRoomActions();
+  const collaborators = usePresence(selectSlowCollaborators, slowPeersEqual);
 
   const [draftTitle, setDraftTitle] = useState(meta.title);
 
@@ -245,7 +245,7 @@ export function TopHud({
                 key={String(c.connectionId)}
                 type="button"
                 className={`avatar-chip ${isFollowing ? 'following' : ''}`}
-                style={{ backgroundColor: c.presence.color }}
+                style={{ backgroundColor: c.color }}
                 onClick={() => {
                   if (c.isSelf) {
                     onOpenSetup();
@@ -255,13 +255,13 @@ export function TopHud({
                 }}
                 title={
                   c.isSelf
-                    ? `${c.presence.name} (You) — click to edit profile`
+                    ? `${c.name} (You) — click to edit profile`
                     : isFollowing
-                      ? `Following ${c.presence.name} — click to stop`
-                      : `Follow ${c.presence.name}'s viewport`
+                      ? `Following ${c.name} — click to stop`
+                      : `Follow ${c.name}'s viewport`
                 }
               >
-                {getInitials(c.presence.name)}
+                {getInitials(c.name)}
               </button>
             );
           })}
@@ -306,4 +306,4 @@ export function TopHud({
       </div>
     </header>
   );
-}
+});
