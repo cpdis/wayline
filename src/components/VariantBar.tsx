@@ -1,18 +1,32 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import {
+  Bike,
   Check,
+  ChevronDown,
   Compass,
+  Footprints,
   GitBranch,
   Loader2,
+  MessageSquarePlus,
+  Minus,
   Mountain,
+  MousePointer2,
+  Navigation,
   Plus,
+  Sparkles,
   Trash2,
   Trees,
   Wand2,
   Zap,
 } from 'lucide-react';
-import type { ApiKeysConfig, DistanceUnit, RouteSegment } from '../types/route';
-import { formatDistance, formatElevation } from '../lib/geo';
+import type {
+  ActiveTool,
+  ApiKeysConfig,
+  DistanceUnit,
+  RouteSegment,
+  RoutingMode,
+} from '../types/route';
+import { formatDistance } from '../lib/geo';
 import { enhanceRouteWaypoints, type SpiceMode } from '../lib/routeEnhancer';
 import {
   MAIN_ROUTE_COLOR,
@@ -28,6 +42,9 @@ interface VariantBarProps {
   segmentsByVariantId: Record<string, RouteSegment[]>;
   unit: DistanceUnit;
   apiKeys: ApiKeysConfig;
+  activeTool: ActiveTool;
+  onChangeTool: (tool: ActiveTool) => void;
+  isRouting: boolean;
   onNotify: (message: string) => void;
 }
 
@@ -56,11 +73,16 @@ export const VariantBar = memo(function VariantBar({
   segmentsByVariantId,
   unit,
   apiKeys,
+  activeTool,
+  onChangeTool,
+  isRouting,
   onNotify,
 }: VariantBarProps) {
   const { meta, waypoints, mainWaypoints, variants, activeVariantId, activeVariant } =
     useRoomDocument();
   const {
+    setSport,
+    setDefaultMode,
     setActiveVariantId,
     createVariant,
     renameVariant,
@@ -68,15 +90,19 @@ export const VariantBar = memo(function VariantBar({
     adoptVariantAsMain,
     setChaosMode,
     setPreferLaneways,
+    setPreferRoads,
   } = useRoomActions();
   const others = usePresence(selectSlowOthers, slowPeersEqual);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
-  const [spiceOpen, setSpiceOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'none' | 'spice' | 'mode'>('none');
   const [spicingMode, setSpicingMode] = useState<SpiceMode | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const spiceAbortRef = useRef<AbortController | null>(null);
+
+  const spiceOpen = openMenu === 'spice';
+  const modeOpen = openMenu === 'mode';
 
   useEffect(() => {
     if (editingId && editingId !== activeVariantId) {
@@ -85,14 +111,14 @@ export const VariantBar = memo(function VariantBar({
   }, [activeVariantId, editingId]);
 
   useEffect(() => {
-    if (!spiceOpen) return;
+    if (openMenu === 'none') return;
     const onPointerDown = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setSpiceOpen(false);
+        setOpenMenu('none');
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSpiceOpen(false);
+      if (e.key === 'Escape') setOpenMenu('none');
     };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -100,7 +126,7 @@ export const VariantBar = memo(function VariantBar({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [spiceOpen]);
+  }, [openMenu]);
 
   useEffect(() => {
     if (spiceAbortRef.current) {
@@ -119,6 +145,7 @@ export const VariantBar = memo(function VariantBar({
   const mainStats = summarizeSegments(segmentsByVariantId[MAIN_VARIANT_ID]);
   const activeSegments = segmentsByVariantId[activeVariantId] ?? [];
   const canSpiceRoute = waypoints.length >= 2;
+  const hasRoutingTuning = meta.preferLaneways || meta.preferRoads;
 
   const startRename = (id: string, currentName: string) => {
     setEditingId(id);
@@ -162,6 +189,24 @@ export const VariantBar = memo(function VariantBar({
     );
   };
 
+  const handleTogglePreferRoads = () => {
+    const next = !meta.preferRoads;
+    setPreferRoads(next);
+    onNotify(
+      next
+        ? 'Stick to Roads ON — routes stay on road centerlines & avoid crosswalk zigzags'
+        : 'Stick to Roads OFF — standard street & trail routing'
+    );
+  };
+
+  const handleSelectMode = (mode: RoutingMode) => {
+    setDefaultMode(mode);
+    if (activeTool !== 'draw') {
+      onChangeTool('draw');
+    }
+    setOpenMenu('none');
+  };
+
   const handleSpice = async (mode: SpiceMode) => {
     if (!canSpiceRoute || spicingMode) return;
     spiceAbortRef.current?.abort();
@@ -179,7 +224,7 @@ export const VariantBar = memo(function VariantBar({
       );
       if (controller.signal.aborted) return;
       createVariant(result.waypoints, result.name, result.prefs);
-      setSpiceOpen(false);
+      setOpenMenu('none');
       onNotify(result.summary);
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -211,26 +256,67 @@ export const VariantBar = memo(function VariantBar({
   const peersOn = (variantId: string) =>
     others.filter((p) => p.activeVariantId === variantId);
 
+  const mobileModeLabel =
+    activeTool === 'comment'
+      ? 'Note'
+      : activeTool === 'select'
+        ? 'Pan'
+        : meta.preferRoads
+          ? 'Roads'
+          : meta.defaultMode === 'trail'
+            ? 'Trail'
+            : meta.defaultMode === 'direct'
+              ? 'Direct'
+              : 'Manual';
+
+  const isMainActive = activeVariantId === MAIN_VARIANT_ID;
+
   return (
     <div className="variant-bar-wrap" ref={wrapRef}>
-      <div className="hud-pill variant-bar" role="tablist" aria-label="Route variants">
-        {/* Main route pill */}
+      <div className="hud-pill variant-bar" role="tablist" aria-label="Route tools and variants">
+        {/* Mobile-only unified mode & tool chip (replaces stacked Row 2 toolbar on phones) */}
+        <button
+          id="mobile-mode-menu-btn"
+          type="button"
+          className={`hud-btn mobile-mode-chip show-mobile-stack ${modeOpen ? 'open' : ''}`}
+          aria-expanded={modeOpen}
+          aria-haspopup="menu"
+          onClick={() => setOpenMenu((m) => (m === 'mode' ? 'none' : 'mode'))}
+          title="Routing mode, sport & map tools"
+        >
+          {isRouting ? (
+            <Loader2 size={13} className="spin-icon" />
+          ) : activeTool === 'comment' ? (
+            <MessageSquarePlus size={13} />
+          ) : activeTool === 'select' ? (
+            <MousePointer2 size={13} />
+          ) : meta.defaultMode === 'manual' ? (
+            <Minus size={13} />
+          ) : meta.defaultMode === 'direct' || meta.preferRoads ? (
+            <Navigation size={13} />
+          ) : (
+            <Sparkles size={13} />
+          )}
+          <span>{mobileModeLabel}</span>
+          <ChevronDown size={11.5} style={{ opacity: 0.7 }} />
+        </button>
+
+        <div className="hud-divider show-mobile-stack" />
+
+        {/* Main route pill — distance omitted when active (already shown in bottom summary bar) */}
         <button
           id="variant-main-btn"
           type="button"
           role="tab"
-          aria-selected={activeVariantId === MAIN_VARIANT_ID}
-          className={`variant-chip ${activeVariantId === MAIN_VARIANT_ID ? 'active' : ''}`}
+          aria-selected={isMainActive}
+          className={`variant-chip ${isMainActive ? 'active' : ''}`}
           onClick={() => setActiveVariantId(MAIN_VARIANT_ID)}
           title="Main shared route"
         >
           <span className="variant-dot" style={{ backgroundColor: MAIN_ROUTE_COLOR }} />
           <span className="variant-name">Main</span>
-          {mainStats.dist > 0 && (
-            <span className="variant-meta mono">
-              {formatDistance(mainStats.dist, unit)}
-              <span className="hide-sm"> · {formatElevation(mainStats.ascent, unit)}</span>
-            </span>
+          {!isMainActive && mainStats.dist > 0 && (
+            <span className="variant-meta mono">{formatDistance(mainStats.dist, unit)}</span>
           )}
           {peersOn(MAIN_VARIANT_ID).length > 0 && (
             <span className="variant-peers">
@@ -284,12 +370,12 @@ export const VariantBar = memo(function VariantBar({
                 <span className="variant-name">{v.name}</span>
               )}
 
-              {stats.dist > 0 && (
+              {/* Show comparison distance/delta only on inactive tabs so we don't duplicate the bottom summary */}
+              {!isActive && stats.dist > 0 && (
                 <span className="variant-meta mono">
-                  {formatDistance(stats.dist, unit)}
-                  {delta !== null && Math.abs(delta) >= 50 && (
-                    <span className="variant-delta"> ({formatDeltaDistance(delta, unit)})</span>
-                  )}
+                  {delta !== null && Math.abs(delta) >= 50
+                    ? formatDeltaDistance(delta, unit)
+                    : formatDistance(stats.dist, unit)}
                 </span>
               )}
 
@@ -356,18 +442,18 @@ export const VariantBar = memo(function VariantBar({
           ) : (
             <Plus size={13.5} />
           )}
-          <span>Branch</span>
+          <span className="hide-xs">Branch</span>
         </button>
 
-        {/* Serendipity & Route Spicers popover trigger */}
+        {/* Serendipity, Road Tuning & Route Spicers popover trigger */}
         <button
           id="spice-menu-btn"
           type="button"
-          className={`hud-btn spice-btn ${spiceOpen ? 'open' : ''} ${meta.preferLaneways ? 'has-active' : ''}`}
+          className={`hud-btn spice-btn ${spiceOpen ? 'open' : ''} ${hasRoutingTuning ? 'has-active' : ''}`}
           aria-expanded={spiceOpen}
           aria-haspopup="menu"
-          onClick={() => setSpiceOpen((v) => !v)}
-          title="Prefer laneways & cut-throughs, or auto-branch + Trails / + Hills"
+          onClick={() => setOpenMenu((m) => (m === 'spice' ? 'none' : 'spice'))}
+          title="Tune road/laneway routing, or auto-branch + Trails / + Hills"
         >
           {spicingMode ? (
             <Loader2 size={13.5} className="spin-icon" />
@@ -375,14 +461,14 @@ export const VariantBar = memo(function VariantBar({
             <Wand2 size={13.5} />
           )}
           <span>Spice</span>
-          {meta.preferLaneways && <span className="spice-active-dot" aria-hidden="true" />}
+          {hasRoutingTuning && <span className="spice-active-dot" aria-hidden="true" />}
         </button>
 
-        {/* Chaos Mode toggle */}
+        {/* Chaos Mode toggle (desktop inline; also accessible inside Mobile Mode menu) */}
         <button
           id="chaos-mode-btn"
           type="button"
-          className={`hud-btn chaos-btn ${meta.chaosMode ? 'active' : ''}`}
+          className={`hud-btn chaos-btn hide-xs ${meta.chaosMode ? 'active' : ''}`}
           onClick={handleToggleChaos}
           title={
             meta.chaosMode
@@ -395,8 +481,128 @@ export const VariantBar = memo(function VariantBar({
         </button>
       </div>
 
+      {/* Mobile unified Mode / Sport / Tool popover */}
+      {modeOpen && (
+        <div className="spice-popover mobile-mode-popover" role="menu" aria-label="Routing mode and tools">
+          <div className="mobile-mode-group">
+            <div className="spice-section-head">
+              <span>Routing Mode</span>
+            </div>
+            <div className="segmented mobile-mode-seg" role="group" aria-label="Routing mode">
+              <button
+                type="button"
+                className={`seg-item ${activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active-accent' : ''}`}
+                onClick={() => handleSelectMode('trail')}
+              >
+                <Sparkles size={13} />
+                <span>Trail</span>
+              </button>
+              <button
+                type="button"
+                className={`seg-item ${activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active-accent' : ''}`}
+                onClick={() => handleSelectMode('direct')}
+              >
+                <Navigation size={13} />
+                <span>Direct</span>
+              </button>
+              <button
+                type="button"
+                className={`seg-item ${activeTool === 'draw' && meta.defaultMode === 'manual' ? 'active-accent' : ''}`}
+                onClick={() => handleSelectMode('manual')}
+              >
+                <Minus size={13} />
+                <span>Manual</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mobile-mode-row">
+            <div className="segmented" role="group" aria-label="Sport">
+              <button
+                type="button"
+                className={`seg-item ${meta.sport === 'run' ? 'active' : ''}`}
+                onClick={() => setSport('run')}
+              >
+                <Footprints size={13.5} />
+                <span>Run</span>
+              </button>
+              <button
+                type="button"
+                className={`seg-item ${meta.sport === 'bike' ? 'active' : ''}`}
+                onClick={() => setSport('bike')}
+              >
+                <Bike size={13.5} />
+                <span>Bike</span>
+              </button>
+            </div>
+
+            <div className="segmented" role="group" aria-label="Map tools">
+              <button
+                type="button"
+                className={`seg-item ${activeTool === 'select' ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeTool(activeTool === 'select' ? 'draw' : 'select');
+                  setOpenMenu('none');
+                }}
+              >
+                <MousePointer2 size={13.5} />
+                <span>Pan</span>
+              </button>
+              <button
+                type="button"
+                className={`seg-item ${activeTool === 'comment' ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeTool(activeTool === 'comment' ? 'draw' : 'comment');
+                  setOpenMenu('none');
+                }}
+              >
+                <MessageSquarePlus size={13.5} />
+                <span>Note</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="spice-divider" />
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={meta.chaosMode}
+            className={`spice-toggle-row ${meta.chaosMode ? 'on' : ''}`}
+            onClick={handleToggleChaos}
+          >
+            <div className="spice-toggle-copy">
+              <div className="spice-toggle-title">Chaos Mode</div>
+              <div className="spice-toggle-sub">Draw live together on Main with tethers</div>
+            </div>
+            <span className={`spice-switch ${meta.chaosMode ? 'on' : ''}`} aria-hidden="true">
+              <span className="spice-switch-thumb" />
+            </span>
+          </button>
+        </div>
+      )}
+
       {spiceOpen && (
-        <div className="spice-popover" role="menu" aria-label="Route serendipity and spicers">
+        <div className="spice-popover" role="menu" aria-label="Routing tuning and spicers">
+          <button
+            id="prefer-roads-toggle"
+            type="button"
+            role="switch"
+            aria-checked={meta.preferRoads}
+            className={`spice-toggle-row ${meta.preferRoads ? 'on' : ''}`}
+            onClick={handleTogglePreferRoads}
+          >
+            <div className="spice-toggle-copy">
+              <div className="spice-toggle-title">Stick to Roads</div>
+              <div className="spice-toggle-sub">
+                Follow road centerlines &amp; avoid crosswalk zigzags
+              </div>
+            </div>
+            <span className={`spice-switch ${meta.preferRoads ? 'on' : ''}`} aria-hidden="true">
+              <span className="spice-switch-thumb" />
+            </span>
+          </button>
+
           <button
             id="prefer-laneways-toggle"
             type="button"

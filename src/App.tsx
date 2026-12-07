@@ -350,18 +350,19 @@ function RouteStudioWorkspace({
       {
         id: MAIN_VARIANT_ID,
         waypoints: mainWaypoints,
-        prefs: { preferLaneways: meta.preferLaneways },
+        prefs: { preferLaneways: meta.preferLaneways, preferRoads: meta.preferRoads },
       },
       ...variants.map((v) => ({
         id: v.id,
         waypoints: v.waypoints,
         prefs: {
           preferLaneways: v.preferLaneways ?? meta.preferLaneways,
+          preferRoads: v.preferRoads ?? meta.preferRoads,
           preferHills: v.preferHills,
         },
       })),
     ],
-    [mainWaypoints, variants, meta.preferLaneways]
+    [mainWaypoints, variants, meta.preferLaneways, meta.preferRoads]
   );
 
   useEffect(() => {
@@ -626,6 +627,9 @@ function RouteStudioWorkspace({
         segmentsByVariantId={segmentsByVariantId}
         unit={unit}
         apiKeys={apiKeys}
+        activeTool={activeTool}
+        onChangeTool={handleToolChange}
+        isRouting={isRouting}
         onNotify={showToast}
       />
 

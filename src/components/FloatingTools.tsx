@@ -67,8 +67,11 @@ export const FloatingTools = memo(function FloatingTools({
 
   return (
     <>
-      {/* Left vertical route action stack */}
-      <aside className="left-tools" aria-label="Route actions">
+      {/* Left vertical route action stack (compact bottom-left pill on mobile) */}
+      <aside
+        className={`left-tools ${drawerExpanded ? '' : 'drawer-collapsed'}`}
+        aria-label="Route actions"
+      >
         <div className="hud-stack">
           <button
             id="action-undo-btn"
@@ -91,7 +94,7 @@ export const FloatingTools = memo(function FloatingTools({
             <Redo2 size={15.5} />
           </button>
 
-          <div className="hud-h-divider" />
+          <div className="hud-h-divider hide-mobile-stack" />
 
           {/* Desktop: show all secondary route actions inline */}
           <button
@@ -128,7 +131,7 @@ export const FloatingTools = memo(function FloatingTools({
           <button
             id="action-fit-btn"
             type="button"
-            className="hud-btn icon-only"
+            className="hud-btn icon-only hide-mobile-stack"
             disabled={!hasAny}
             onClick={onFitRoute}
             title="Fit route in view"
@@ -149,12 +152,11 @@ export const FloatingTools = memo(function FloatingTools({
             <Trash2 size={15} />
           </button>
 
-          {/* Mobile: compact More menu containing Reverse / Out & Back / Loop / Clear */}
+          {/* Mobile: compact More menu containing Fit / Reverse / Out & Back / Loop / North / Clear */}
           <button
             id="action-more-mobile-btn"
             type="button"
             className={`hud-btn icon-only show-mobile-stack ${moreOpen ? 'active' : ''}`}
-            disabled={!hasAny}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               setLayersOpen(false);
@@ -171,6 +173,18 @@ export const FloatingTools = memo(function FloatingTools({
             className="mobile-tool-popover mobile-tool-popover-left"
             onPointerDown={(e) => e.stopPropagation()}
           >
+            <button
+              type="button"
+              className="hud-btn"
+              disabled={!hasAny}
+              onClick={() => {
+                onFitRoute();
+                setMoreOpen(false);
+              }}
+            >
+              <Maximize2 size={14.5} />
+              <span>Fit Route</span>
+            </button>
             <button
               type="button"
               className="hud-btn"
@@ -207,6 +221,17 @@ export const FloatingTools = memo(function FloatingTools({
               <RotateCcw size={14.5} />
               <span>Close Loop</span>
             </button>
+            <button
+              type="button"
+              className="hud-btn"
+              onClick={() => {
+                onResetNorth();
+                setMoreOpen(false);
+              }}
+            >
+              <Compass size={14.5} />
+              <span>Reset North</span>
+            </button>
             <div className="hud-h-divider" style={{ width: '100%', margin: '2px 0' }} />
             <button
               type="button"
@@ -224,7 +249,7 @@ export const FloatingTools = memo(function FloatingTools({
         )}
       </aside>
 
-      {/* Bottom-right map style & zoom controls */}
+      {/* Bottom-right map style & zoom controls (compact Locate + Layers pill on mobile) */}
       <aside
         className={`right-map-controls ${drawerExpanded ? '' : 'drawer-collapsed'}`}
         aria-label="Map controls"
@@ -233,7 +258,7 @@ export const FloatingTools = memo(function FloatingTools({
           <button
             id="zoom-in-btn"
             type="button"
-            className="hud-btn icon-only"
+            className="hud-btn icon-only hide-mobile-stack"
             onClick={onZoomIn}
             title="Zoom in"
           >
@@ -242,13 +267,13 @@ export const FloatingTools = memo(function FloatingTools({
           <button
             id="zoom-out-btn"
             type="button"
-            className="hud-btn icon-only"
+            className="hud-btn icon-only hide-mobile-stack"
             onClick={onZoomOut}
             title="Zoom out"
           >
             <Minus size={15.5} />
           </button>
-          <div className="hud-h-divider" />
+          <div className="hud-h-divider hide-mobile-stack" />
           <button
             id="locate-me-btn"
             type="button"
@@ -261,13 +286,13 @@ export const FloatingTools = memo(function FloatingTools({
           <button
             id="reset-north-btn"
             type="button"
-            className="hud-btn icon-only"
+            className="hud-btn icon-only hide-mobile-stack"
             onClick={onResetNorth}
             title="Reset north"
           >
             <Compass size={15.5} />
           </button>
-          {/* Mobile: compact Layers button inside the zoom stack */}
+          {/* Mobile: compact Layers button inside the bottom-right pill */}
           <button
             id="basemap-mobile-btn"
             type="button"

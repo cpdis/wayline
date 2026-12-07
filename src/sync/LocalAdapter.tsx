@@ -47,6 +47,7 @@ const DEFAULT_DOC: LocalDocState = {
     defaultMode: 'trail',
     chaosMode: false,
     preferLaneways: false,
+    preferRoads: false,
   },
   waypoints: [],
   variants: [],
@@ -66,6 +67,7 @@ function loadRoomDoc(roomId: string): LocalDocState {
           defaultMode: parsed.meta?.defaultMode ?? DEFAULT_DOC.meta.defaultMode,
           chaosMode: Boolean(parsed.meta?.chaosMode),
           preferLaneways: Boolean(parsed.meta?.preferLaneways),
+          preferRoads: Boolean(parsed.meta?.preferRoads),
         },
         waypoints: Array.isArray(parsed.waypoints) ? parsed.waypoints : [],
         variants: Array.isArray(parsed.variants) ? parsed.variants : [],
@@ -424,7 +426,30 @@ export function LocalRoomShell({
 
   const setPreferLaneways = useCallback(
     (preferLaneways: boolean) => {
-      commitDoc((d) => ({ ...d, meta: { ...d.meta, preferLaneways }, updatedAt: Date.now() }));
+      commitDoc((d) => ({
+        ...d,
+        meta: {
+          ...d.meta,
+          preferLaneways,
+          ...(preferLaneways ? { preferRoads: false } : {}),
+        },
+        updatedAt: Date.now(),
+      }));
+    },
+    [commitDoc]
+  );
+
+  const setPreferRoads = useCallback(
+    (preferRoads: boolean) => {
+      commitDoc((d) => ({
+        ...d,
+        meta: {
+          ...d.meta,
+          preferRoads,
+          ...(preferRoads ? { preferLaneways: false } : {}),
+        },
+        updatedAt: Date.now(),
+      }));
     },
     [commitDoc]
   );
@@ -813,6 +838,7 @@ export function LocalRoomShell({
       setSport,
       setDefaultMode,
       setPreferLaneways,
+      setPreferRoads,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -842,6 +868,7 @@ export function LocalRoomShell({
       setSport,
       setDefaultMode,
       setPreferLaneways,
+      setPreferRoads,
       setChaosMode,
       setActiveVariantId,
       createVariant,

@@ -138,6 +138,7 @@ function formatPrefsSuffix(prefs?: RoutingPreferences): string {
   if (!prefs) return '';
   let suffix = '';
   if (prefs.preferLaneways) suffix += '|lane';
+  if (prefs.preferRoads) suffix += '|road';
   if (prefs.preferHills) suffix += '|hills';
   return suffix;
 }
@@ -384,20 +385,21 @@ function buildValhallaRunPayload(
   });
 
   const preferLaneways = Boolean(prefs?.preferLaneways);
+  const preferRoads = Boolean(prefs?.preferRoads) && !preferLaneways;
   const preferHills = Boolean(prefs?.preferHills);
 
   if (sport === 'bike') {
-    const isTrailPopular = mode === 'trail';
+    const isTrailPopular = mode === 'trail' && !preferRoads;
     return {
       locations,
       costing: 'bicycle',
       costing_options: {
         bicycle: {
-          bicycle_type: isTrailPopular || preferLaneways ? 'Mountain' : 'Road',
-          use_roads: preferLaneways ? 0.08 : isTrailPopular ? 0.14 : 0.78,
-          use_tracks: preferLaneways ? 0.9 : isTrailPopular ? 0.7 : 0.15,
+          bicycle_type: preferRoads ? 'Road' : isTrailPopular || preferLaneways ? 'Mountain' : 'Road',
+          use_roads: preferRoads ? 0.95 : preferLaneways ? 0.08 : isTrailPopular ? 0.14 : 0.85,
+          use_tracks: preferRoads ? 0.05 : preferLaneways ? 0.9 : isTrailPopular ? 0.7 : 0.1,
           use_hills: preferHills ? 1.0 : isTrailPopular ? 0.45 : 0.6,
-          avoid_bad_surfaces: preferLaneways ? 0.1 : isTrailPopular ? 0.05 : 0.65,
+          avoid_bad_surfaces: preferRoads ? 0.85 : preferLaneways ? 0.1 : isTrailPopular ? 0.05 : 0.7,
           shortest: mode === 'direct' && !preferLaneways,
         },
       },
@@ -407,24 +409,27 @@ function buildValhallaRunPayload(
     };
   }
 
-  const isTrailPopular = mode === 'trail';
+  const isTrailPopular = mode === 'trail' && !preferRoads;
+  const stayOnRoads = preferRoads || (mode === 'direct' && !preferLaneways);
   return {
     locations,
     costing: 'pedestrian',
     costing_options: {
       pedestrian: {
         walking_speed: 6.5,
-        walkway_factor: preferLaneways ? 0.3 : isTrailPopular ? 0.5 : 1.0,
-        sidewalk_factor: preferLaneways ? 1.35 : isTrailPopular ? 0.85 : 1.0,
-        use_tracks: preferLaneways || isTrailPopular ? 1.0 : 0.4,
+        // High sidewalk_factor & walkway_factor prevent Valhalla from zigzagging across CBD crosswalks
+        // onto separately-mapped parallel sidewalks, while keeping park trails accessible in Trail mode.
+        walkway_factor: preferLaneways ? 0.3 : stayOnRoads ? 3.0 : isTrailPopular ? 0.95 : 2.5,
+        sidewalk_factor: preferLaneways ? 1.6 : stayOnRoads ? 4.0 : 3.0,
+        use_tracks: preferRoads ? 0.1 : preferLaneways || isTrailPopular ? 1.0 : 0.2,
         max_hiking_difficulty: preferLaneways || isTrailPopular ? 6 : 3,
-        step_penalty: 0,
+        step_penalty: stayOnRoads ? 30 : 0,
         service_penalty: 0,
-        service_factor: preferLaneways ? 0.45 : 1.0,
-        driveway_factor: preferLaneways ? 0.8 : 1.0,
-        alley_factor: preferLaneways ? 0.2 : 1.0,
+        service_factor: preferLaneways ? 0.45 : stayOnRoads ? 1.5 : 1.0,
+        driveway_factor: preferLaneways ? 0.8 : stayOnRoads ? 2.0 : 1.2,
+        alley_factor: preferLaneways ? 0.2 : stayOnRoads ? 2.0 : 1.0,
         use_hills: preferHills ? 1.0 : 0.5,
-        shortest: mode === 'direct' && !preferLaneways,
+        shortest: mode === 'direct' && !preferLaneways && !preferRoads,
       },
     },
     elevation_interval: ELEVATION_INTERVAL_METERS,

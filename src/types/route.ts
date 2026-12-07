@@ -82,6 +82,7 @@ export type MapComment = {
 
 export interface RoutingPreferences {
   preferLaneways?: boolean;
+  preferRoads?: boolean;
   preferHills?: boolean;
 }
 
@@ -94,6 +95,7 @@ export type RouteVariant = {
   createdAt: number;
   waypoints: Waypoint[];
   preferLaneways?: boolean;
+  preferRoads?: boolean;
   preferHills?: boolean;
 };
 
@@ -103,6 +105,7 @@ export type RouteMeta = {
   defaultMode: RoutingMode;
   chaosMode: boolean;
   preferLaneways: boolean;
+  preferRoads: boolean;
 };
 
 export interface UserPresence {

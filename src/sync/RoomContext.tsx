@@ -180,6 +180,7 @@ export interface RoomActionsContextValue {
   setDefaultMode: (mode: RoutingMode) => void;
   setChaosMode: (enabled: boolean) => void;
   setPreferLaneways: (enabled: boolean) => void;
+  setPreferRoads: (enabled: boolean) => void;
 
   setActiveVariantId: (id: string) => void;
   createVariant: (

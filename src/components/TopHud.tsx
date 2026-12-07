@@ -135,7 +135,7 @@ export const TopHud = memo(function TopHud({
 
         <div className="hud-divider hide-xs" />
 
-        <div className="segmented" role="group" aria-label="Sport">
+        <div className="segmented hide-xs" role="group" aria-label="Sport">
           <button
             id="sport-run-btn"
             type="button"
@@ -159,8 +159,8 @@ export const TopHud = memo(function TopHud({
         </div>
       </div>
 
-      {/* Center: Routing Modes + Interaction Tools */}
-      <nav className="hud-pill hud-center" aria-label="Route tools">
+      {/* Center: Routing Modes + Interaction Tools (desktop/tablet; consolidated on mobile) */}
+      <nav className="hud-pill hud-center hide-xs" aria-label="Route tools">
         <div className="segmented" role="group" aria-label="Routing mode">
           <button
             id="mode-trail-btn"
@@ -169,7 +169,7 @@ export const TopHud = memo(function TopHud({
               activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active-accent' : ''
             }`}
             onClick={() => handleModeClick('trail')}
-            title="Trail & Popular-Style: prioritizes bike paths, trails, greenways & quiet roads"
+            title="Trail & Popular-Style: prioritizes trails, greenways & quiet streets"
           >
             <Sparkles size={13.5} />
             <span>Trail</span>
@@ -181,7 +181,7 @@ export const TopHud = memo(function TopHud({
               activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active-accent' : ''
             }`}
             onClick={() => handleModeClick('direct')}
-            title="Most Direct: shortest snapped path"
+            title="Direct / Road: shortest path staying cleanly on roads & avoiding crosswalk zigzags"
           >
             <Navigation size={13.5} />
             <span>Direct</span>

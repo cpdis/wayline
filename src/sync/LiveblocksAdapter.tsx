@@ -204,10 +204,11 @@ function LiveblocksBridge({
   const defaultMode = useStorage((root) => root.defaultMode);
   const chaosMode = useStorage((root) => Boolean(root.chaosMode));
   const preferLaneways = useStorage((root) => Boolean(root.preferLaneways));
+  const preferRoads = useStorage((root) => Boolean(root.preferRoads));
 
   const meta: RouteMeta = useMemo(
-    () => ({ title, sport, defaultMode, chaosMode, preferLaneways }),
-    [title, sport, defaultMode, chaosMode, preferLaneways]
+    () => ({ title, sport, defaultMode, chaosMode, preferLaneways, preferRoads }),
+    [title, sport, defaultMode, chaosMode, preferLaneways, preferRoads]
   );
 
   // Return immutable storage objects with `shallow` equality so unrelated writes (like segmentCache)
@@ -315,6 +316,12 @@ function LiveblocksBridge({
 
   const setPreferLaneways = useMutation(({ storage }, enabled: boolean) => {
     storage.set('preferLaneways', enabled);
+    if (enabled) storage.set('preferRoads', false);
+  }, []);
+
+  const setPreferRoads = useMutation(({ storage }, enabled: boolean) => {
+    storage.set('preferRoads', enabled);
+    if (enabled) storage.set('preferLaneways', false);
   }, []);
 
   const setChaosModeMut = useMutation(({ storage }, enabled: boolean) => {
@@ -886,6 +893,7 @@ function LiveblocksBridge({
       setSport,
       setDefaultMode,
       setPreferLaneways,
+      setPreferRoads,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -915,6 +923,7 @@ function LiveblocksBridge({
       setSport,
       setDefaultMode,
       setPreferLaneways,
+      setPreferRoads,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -983,6 +992,7 @@ export function LiveblocksRoomShell({
           defaultMode: 'trail' as RoutingMode,
           chaosMode: false,
           preferLaneways: false,
+          preferRoads: false,
           waypointOrder: new LiveList<Lson>([]),
           waypointsById: new LiveMap<string, Waypoint>(),
           variants: new LiveMap<string, RouteVariant>(),

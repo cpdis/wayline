@@ -70,7 +70,7 @@ interface VariantState {
 }
 
 function makePrefsKey(prefs: RoutingPreferences): string {
-  return `${prefs.preferLaneways ? '1' : '0'}|${prefs.preferHills ? '1' : '0'}`;
+  return `${prefs.preferLaneways ? '1' : '0'}|${prefs.preferRoads ? '1' : '0'}|${prefs.preferHills ? '1' : '0'}`;
 }
 
 function sameWaypointCoord(a: Waypoint, b: Waypoint): boolean {
