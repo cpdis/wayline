@@ -13,6 +13,34 @@
   ],
   "rewrites": [
     {
+      "source": "/r/:roomId",
+      "missing": [
+        { "type": "header", "key": "sec-fetch-dest", "value": "document" }
+      ],
+      "destination": "/api/room-meta?room=:roomId"
+    },
+    {
+      "source": "/r/:roomId",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(bot|crawl|spider|facebookexternalhit|facebot|twitterbot|slackbot|discordbot|whatsapp|telegrambot|linkedinbot|applebot|imessage|embedly|pinterest|redditbot|bluesky|mastodon|opengraph|metatags|unfurl|preview|curl|wget).*"
+        }
+      ],
+      "destination": "/api/room-meta?room=:roomId"
+    },
+    {
+      "source": "/",
+      "has": [
+        { "type": "query", "key": "room", "value": "(?<roomId>[a-zA-Z0-9_-]{6,40})" }
+      ],
+      "missing": [
+        { "type": "header", "key": "sec-fetch-dest", "value": "document" }
+      ],
+      "destination": "/api/room-meta?room=:roomId"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

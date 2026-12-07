@@ -32,6 +32,11 @@ import { getBasemapChromeColor } from './lib/mapStyles';
 import { setBrowserChromeColor, useTheme } from './lib/theme';
 import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
 import {
+  buildRoutePreviewPayload,
+  fingerprintPreviewPayload,
+  publishRoutePreview,
+} from './lib/routePreview';
+import {
   MAIN_ROUTE_COLOR,
   MAIN_VARIANT_ID,
   selectSlowOthers,
@@ -414,7 +419,66 @@ function RouteStudioWorkspace({
     [meta, activeVariant]
   );
 
+  // Per-route dynamic OG preview snapshot (debounced after edits settle, flushed immediately on Share)
+  const previewPayload = useMemo(
+    () =>
+      buildRoutePreviewPayload({
+        roomId,
+        title: meta.title,
+        sport: meta.sport,
+        color: activeColor,
+        waypointCount: waypoints.length,
+        variantCount: 1 + variants.length,
+        activeSegments,
+        inactiveVariants,
+      }),
+    [
+      roomId,
+      meta.title,
+      meta.sport,
+      activeColor,
+      waypoints.length,
+      variants.length,
+      activeSegments,
+      inactiveVariants,
+    ]
+  );
+  const previewPayloadRef = useRef(previewPayload);
+  const lastPublishedPreviewFpRef = useRef<string | null>(null);
+  const hasPendingEle = useMemo(
+    () => activeSegments.some((s) => Boolean(s.elevationPending)),
+    [activeSegments]
+  );
+
+  useEffect(() => {
+    previewPayloadRef.current = previewPayload;
+  }, [previewPayload]);
+
+  useEffect(() => {
+    if (!previewPayload || isRouting || hasPendingEle) return;
+    const fp = fingerprintPreviewPayload(previewPayload);
+    if (fp === lastPublishedPreviewFpRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void publishRoutePreview(previewPayload).then((ok) => {
+        if (ok) lastPublishedPreviewFpRef.current = fp;
+      });
+    }, 2200);
+
+    return () => window.clearTimeout(timer);
+  }, [previewPayload, isRouting, hasPendingEle]);
+
   const handleCopyShareLink = useCallback(async () => {
+    const latestPreview = previewPayloadRef.current;
+    if (latestPreview) {
+      const fp = fingerprintPreviewPayload(latestPreview);
+      if (fp !== lastPublishedPreviewFpRef.current) {
+        void publishRoutePreview(latestPreview, true).then((ok) => {
+          if (ok) lastPublishedPreviewFpRef.current = fp;
+        });
+      }
+    }
+
     const shareUrl = window.location.href;
     const isCoarsePointer =
       typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
