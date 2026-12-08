@@ -57,6 +57,8 @@ export type PoiEnv = Env &
      * `/overpass`). Ignored unless its host is 127.0.0.1 or localhost.
      */
     POI_TEST_UPSTREAM_URL?: string;
+    /** Local smoke tests only: freshness override in seconds, honoured only on a loopback request. */
+    POI_TEST_FRESH_SECONDS?: string;
   };
 
 export interface PoiDeps {
@@ -69,6 +71,8 @@ export interface PoiDeps {
   waitUntil: (p: Promise<unknown>) => void;
   postpassEndpoint: string;
   overpassEndpoint: string;
+  /** How long a cached tile counts as fresh. FRESH_SECONDS outside local smoke tests. */
+  freshSeconds: number;
 }
 
 function json(body: unknown, status: number, headers: Record<string, string> = {}): Response {
@@ -114,7 +118,16 @@ function defaultCache(): Cache | null {
   }
 }
 
-export function productionDeps(env: PoiEnv, ctx: ExecutionContext): PoiDeps {
+/** FRESH_SECONDS, or the loopback-only POI_TEST_FRESH_SECONDS override (1 s to 1 day). */
+export function freshSecondsFor(env: PoiEnv, request: Request): number {
+  const override = Number(env.POI_TEST_FRESH_SECONDS);
+  if (env.POI_TEST_FRESH_SECONDS && isLoopback(new URL(request.url).hostname) && override >= 1 && override <= 86_400) {
+    return override;
+  }
+  return FRESH_SECONDS;
+}
+
+export function productionDeps(env: PoiEnv, ctx: ExecutionContext, request: Request): PoiDeps {
   const endpoints = upstreamEndpoints(env);
   return {
     fetchImpl: (input, init) => fetch(input, init),
@@ -124,6 +137,7 @@ export function productionDeps(env: PoiEnv, ctx: ExecutionContext): PoiDeps {
     waitUntil: (p) => ctx.waitUntil(p),
     postpassEndpoint: endpoints.postpass,
     overpassEndpoint: endpoints.overpass,
+    freshSeconds: freshSecondsFor(env, request),
   };
 }
 
@@ -222,7 +236,7 @@ export async function handlePoisRequest(request: Request, env: PoiEnv, deps: Poi
     const outcomes = await runLimited<TileOutcome>(
       tiles.map((tile, i) => async () => {
         const entry = cached[i] ?? null;
-        if (entry && now - entry.fetchedAt < FRESH_SECONDS * 1000) {
+        if (entry && now - entry.fetchedAt < deps.freshSeconds * 1000) {
           return { status: 'hit', tile, pois: entry.pois };
         }
         // Once both upstreams have failed for one tile, do not hammer them for the rest.

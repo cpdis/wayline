@@ -106,7 +106,7 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
         : json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
     }
     if (pathname === '/api/pois') {
-      return handlePoisRequest(request, env, productionDeps(env, ctx));
+      return handlePoisRequest(request, env, productionDeps(env, ctx, request));
     }
     if (pathname === '/api/room-meta') {
       return renderRoomMeta(request, assetsIndexLoader(env, request));

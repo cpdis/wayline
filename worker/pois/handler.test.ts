@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FetchLike } from '../../api/_overpass';
 import {
   FRESH_SECONDS,
+  freshSecondsFor,
   handlePoisRequest,
   MAX_CONCURRENT_UPSTREAM,
   upstreamEndpoints,
@@ -57,6 +58,7 @@ function harness(fetchImpl: FetchLike, opts: { pro?: Response | null } = {}): Ha
     waitUntil: (p) => pending.push(p),
     postpassEndpoint: 'https://postpass.test/interpreter',
     overpassEndpoint: 'https://overpass.test/interpreter',
+    freshSeconds: FRESH_SECONDS,
   };
   return { deps, cache, calls, pending, setNow: (ms) => (now = ms) };
 }
@@ -239,5 +241,15 @@ describe('upstreamEndpoints', () => {
     for (const bad of ['https://evil.example', 'http://127.0.0.1.evil.example', 'not a url', 'file:///etc']) {
       expect(upstreamEndpoints({ POI_TEST_UPSTREAM_URL: bad } as PoiEnv).postpass).toContain('postpass.geofabrik.de');
     }
+  });
+});
+
+describe('freshSecondsFor', () => {
+  it('honours POI_TEST_FRESH_SECONDS only for loopback requests', () => {
+    const testEnv = { POI_TEST_FRESH_SECONDS: '2' } as PoiEnv;
+    expect(freshSecondsFor(testEnv, new Request('http://127.0.0.1:8787/api/pois'))).toBe(2);
+    expect(freshSecondsFor(testEnv, new Request('https://wayline.run/api/pois'))).toBe(FRESH_SECONDS);
+    expect(freshSecondsFor({} as PoiEnv, new Request('http://localhost/api/pois'))).toBe(FRESH_SECONDS);
+    expect(freshSecondsFor({ POI_TEST_FRESH_SECONDS: '0' } as PoiEnv, new Request('http://localhost/'))).toBe(FRESH_SECONDS);
   });
 });
