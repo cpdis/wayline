@@ -238,6 +238,57 @@ describe('buildTrackGeometry', () => {
     expect(maxDistanceToAnyZone(decodeParts(g!.encoded), zone)).toBeGreaterThan(299);
   });
 
+  it('keeps stored points and the lines between them outside the radius, after simplifying and rounding', () => {
+    const zone = zoneAt(0, 0, 300);
+    // Skims the zone: a wide arc a few metres outside its edge, then away. Simplifying an arc
+    // pulls the line towards the centre, and rounding moves points by up to a metre.
+    const skim: LngLat[] = [];
+    for (let deg = -80; deg <= 80; deg += 0.5) {
+      const a = (deg * Math.PI) / 180;
+      skim.push([LNG0 + Math.sin(a) * 303 * M_LNG, LAT0 + Math.cos(a) * 303 * M_LAT]);
+    }
+    skim.push(...line(310, 3_000, 50));
+    // Leaves from inside the zone, as a run from home does.
+    const leaving = line(0, 3_000);
+    for (const track of [skim, leaving]) {
+      const g = buildTrackGeometry(track, { zones: [zone] });
+      expect(g).not.toBeNull();
+      expect(maxDistanceToAnyZone(decodeParts(g!.encoded), zone)).toBeGreaterThanOrEqual(300);
+      // Already clear of the zone: applying the same settings again changes nothing.
+      expect(retrimEncoded(g!.encoded, { zones: [zone] })).toBeNull();
+    }
+  });
+
+  it('cuts a track again when coarsening it to fit the column brought it into a zone', () => {
+    // A tight zig-zag, too long for the column until the tolerance reaches 60 m. One stretch runs straight past a zone, 5 m
+    // inside its edge but for a 27 m bump that keeps it clear. At 15 m the bump survives; the
+    // coarser tolerance the column forces flattens it, and the line then clips the zone.
+    const zone = zoneAt(75_000, -145, 150);
+    const big: LngLat[] = [];
+    const at = (x: number, y: number): LngLat => [LNG0 + x * M_LNG, LAT0 + y * M_LAT];
+    let x = 0;
+    for (let i = 0; i < 120_000; i++) {
+      x += 60;
+      const row = Math.floor(x / 150_000);
+      const col = x % 150_000;
+      if (row === 0 && col > 74_000 && col <= 76_000) {
+        for (let fine = col - 50; fine <= col; fine += 10) {
+          const dx = Math.abs(fine - 75_000);
+          big.push(at(fine, 27 * Math.min(1, Math.max(0, (200 - dx) / 80))));
+        }
+        continue;
+      }
+      big.push(at(col, (i % 2 ? 50 : -50) + row * 500));
+    }
+    const untrimmed = buildTrackGeometry(big, { zones: [], splitGaps: false });
+    expect(maxDistanceToAnyZone(decodeParts(untrimmed!.encoded), zone)).toBeLessThan(150);
+
+    const g = buildTrackGeometry(big, { zones: [zone], splitGaps: false });
+    expect(g).not.toBeNull();
+    expect(g!.encoded.length).toBeLessThanOrEqual(MAX_ENCODED_LENGTH);
+    expect(maxDistanceToAnyZone(decodeParts(g!.encoded), zone)).toBeGreaterThanOrEqual(150);
+  });
+
   it('returns null when the whole track is hidden or too short', () => {
     expect(buildTrackGeometry(line(0, 200), { zones: [zoneAt(0, 0, 1000)] })).toBeNull();
     expect(buildTrackGeometry(line(0, 50), { zones: [] })).toBeNull();

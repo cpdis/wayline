@@ -120,19 +120,38 @@ function dropTrailing(part: LngLat[], meters: number): LngLat[] {
 /**
  * Sparse tracks (planned routes, or stored tracks already simplified to a few long segments) are
  * resampled so that trimming removes the stretch near a zone, not a whole kilometre-long segment.
+ * Only the segments where a cut can fall are resampled: those within reach of a zone (its radius
+ * plus the extra pull-back) and, with end trimming on, those in the first and last `trimEnds`
+ * metres. Everything else is left as it is, so a long sparse track costs nothing extra.
  */
-function densify(track: LngLat[], skipAboveM: number): LngLat[] {
+function densify(track: LngLat[], zones: readonly PrivacyZone[], trimEnds: number, skipAboveM: number): LngLat[] {
+  const lengths: number[] = [0];
+  for (let i = 1; i < track.length; i++) lengths.push(distanceMeters(track[i - 1]!, track[i]!));
+  let total = 0;
+  if (trimEnds > 0) for (const d of lengths) total += d;
+
   const out: LngLat[] = [];
+  let travelled = 0;
   for (let i = 0; i < track.length; i++) {
     const p = track[i]!;
     if (i > 0) {
       const prev = track[i - 1]!;
-      const d = distanceMeters(prev, p);
+      const d = lengths[i]!;
+      const nearEnd = trimEnds > 0 && (travelled < trimEnds || total - travelled - d < trimEnds);
+      travelled += d;
       if (d > DENSIFY_STEP_M && d <= skipAboveM) {
-        const steps = Math.ceil(d / DENSIFY_STEP_M);
-        for (let k = 1; k < steps; k++) {
-          const t = k / steps;
-          out.push([prev[0] + (p[0] - prev[0]) * t, prev[1] + (p[1] - prev[1]) * t]);
+        const nearZone =
+          nearEnd ||
+          zones.some(
+            (zone) =>
+              pointToSegmentMeters([zone.lng, zone.lat], prev, p) <= zone.radiusM + MAX_EXTRA_TRIM_M + DENSIFY_STEP_M
+          );
+        if (nearZone) {
+          const steps = Math.ceil(d / DENSIFY_STEP_M);
+          for (let k = 1; k < steps; k++) {
+            const t = k / steps;
+            out.push([prev[0] + (p[0] - prev[0]) * t, prev[1] + (p[1] - prev[1]) * t]);
+          }
         }
       }
     }
@@ -169,7 +188,7 @@ export function applyPrivacy(points: readonly LngLat[], options: PrivacyOptions)
   const splitGaps = options.splitGaps !== false;
   let track = points.slice();
   if (zones.length > 0 || trimEnds > 0) {
-    track = densify(track, splitGaps ? MAX_SEGMENT_GAP_M : Infinity);
+    track = densify(track, zones, trimEnds, splitGaps ? MAX_SEGMENT_GAP_M : Infinity);
   }
   if (trimEnds > 0) track = dropTrailing(dropLeading(track, trimEnds), trimEnds);
 

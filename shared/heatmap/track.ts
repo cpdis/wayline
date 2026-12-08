@@ -18,6 +18,18 @@ export const MAX_TRACKS_PER_USER = 5_000;
 /** Tracks shorter than this after trimming are noise (a watch started indoors, a GPS blip). */
 export const MIN_TRACK_METERS = 100;
 const RETRIM_TOLERANCE_M = 2;
+/**
+ * Zones are cut this much wider than the radius the user chose. Simplifying afterwards can pull a
+ * line up to the tolerance towards a zone it curves around, and polyline5 rounds each point by up
+ * to about a metre; the margin keeps both the stored points and the lines drawn between them
+ * outside the radius the user actually asked for.
+ */
+export const ZONE_CUT_MARGIN_M = SIMPLIFY_TOLERANCE_M + 5;
+
+const widened = (privacy: PrivacyOptions): PrivacyOptions => ({
+  ...privacy,
+  zones: privacy.zones.map((zone) => ({ ...zone, radiusM: zone.radiusM + ZONE_CUT_MARGIN_M })),
+});
 
 export interface TrackGeometry {
   encoded: string;
@@ -54,9 +66,16 @@ export function buildTrackGeometry(
   toleranceM: number = SIMPLIFY_TOLERANCE_M
 ): TrackGeometry | null {
   if (points.length < 2) return null;
-  const parts = applyPrivacy(points, privacy);
+  const parts = applyPrivacy(points, widened(privacy));
   if (parts.length === 0) return null;
-  const geometry = finish(parts, toleranceM);
+  let geometry = finish(parts, toleranceM);
+  if (geometry && privacy.zones.length > 0) {
+    // Check what will actually be stored, after simplifying and rounding, against the zones as
+    // chosen. The margin makes this a no-op except for a track so long that `finish` had to
+    // coarsen it; then the stored form is cut again.
+    const recut = retrimEncoded(geometry.encoded, privacy);
+    if (recut) geometry = recut.geometry;
+  }
   return geometry && geometry.distanceMeters >= MIN_TRACK_METERS ? geometry : null;
 }
 
@@ -69,11 +88,13 @@ export function retrimEncoded(
   privacy: PrivacyOptions
 ): { geometry: TrackGeometry | null } | null {
   const before = decodeParts(encoded);
+  // Detection uses the radius as chosen, the cut uses the widened one: a track trimmed once is
+  // then clear of the plain radius by the margin and is left alone by every later pass.
   if (!before.some((part) => touchesAnyZone(part, privacy.zones))) return null;
   const after: LngLat[][] = [];
   for (const part of before) {
     // Stored tracks are already trimmed at their ends; only zones apply to them.
-    after.push(...applyPrivacy(part, { zones: privacy.zones, splitGaps: false }));
+    after.push(...applyPrivacy(part, { zones: widened(privacy).zones, splitGaps: false }));
   }
   if (after.length === 0) return { geometry: null };
   // applyPrivacy resampled the long segments; a small tolerance removes those extra points again.
