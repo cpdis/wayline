@@ -33,6 +33,7 @@ import {
 } from '../sync/RoomContext';
 import { CommentPopover } from './CommentPopover';
 import { MapOverlay, type OverlayLine } from './MapOverlay';
+import { HeatmapLayers } from './heatmapLayer';
 
 export interface MapCanvasHandle {
   zoomIn: () => void;
@@ -406,6 +407,7 @@ export const MapCanvas = memo(
     const cursorsLayerRef = useRef<HTMLDivElement | null>(null);
     const mapRef = useRef<maplibregl.Map | null>(null);
     const overlayRef = useRef<MapOverlay | null>(null);
+    const heatmapLayersRef = useRef<HeatmapLayers | null>(null);
     const styleLoadedRef = useRef(false);
 
     // Incremental diff state for `route` and `variants-bg` GeoJSON sources (Phase 2a)
@@ -897,6 +899,8 @@ export const MapCanvas = memo(
 
       // Register on `style.load` only (avoid duplicate initial sync from `load` + `style.load`)
       map.on('style.load', onStyleReady);
+      // Heatmap layers (Pro): after onStyleReady, so they are inserted beneath the route layers.
+      heatmapLayersRef.current = new HeatmapLayers(map, isDarkMapRef.current || basemap === 'satellite');
 
       // MapLibre's AttributionControl adds `maplibregl-compact-show` when the first source metadata
       // arrives (`sourcedata`); collapse it once automatically so it starts minimized to (i).
@@ -1015,6 +1019,8 @@ export const MapCanvas = memo(
       // Main map click handler: draw waypoint, insert on route line (20px box), switch variant, or drop comment pin
       map.on('click', (e) => {
         if (performance.now() < suppressNextMapClickUntilRef.current) return;
+        // Placing a heatmap privacy zone takes the click instead of the active tool.
+        if (heatmapLayersRef.current?.consumeClick(e.lngLat)) return;
 
         setSelectedWpId(null);
 
@@ -1077,6 +1083,8 @@ export const MapCanvas = memo(
         cmtMarkers.clear();
         overlay.dispose();
         overlayRef.current = null;
+        heatmapLayersRef.current?.dispose();
+        heatmapLayersRef.current = null;
         map.remove();
         mapRef.current = null;
         styleLoadedRef.current = false;
@@ -1124,6 +1132,10 @@ export const MapCanvas = memo(
         },
       });
     }, [styleKey, basemap, apiKeys, isDark]);
+
+    useEffect(() => {
+      heatmapLayersRef.current?.setBright(isDarkMap || basemap === 'satellite');
+    }, [isDarkMap, basemap]);
 
     // Split MapLibre sync effects (Phase 2a):
     // 1) Paint properties only
