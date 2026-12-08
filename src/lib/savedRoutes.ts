@@ -12,18 +12,33 @@ export interface SavedRouteSummary {
   waypointCount: number;
   pinned: boolean;
   updatedAt: string;
+  /** Route-library folder (Pro). Synced with the row; LWW like every other field. */
+  folder: string | null;
+  /** Route-library tags (Pro). Synced with the row; LWW like every other field. */
+  tags: string[];
+  /**
+   * Local-only: the server refused to store this route (free cloud-sync limit or another
+   * plan rule). It stays in the local list and is never dropped; a full sync tries it once
+   * more, single-route writes skip it. Never sent to the cloud.
+   */
+  cloudRejected?: boolean;
 }
 
 export type TombstoneMap = Record<string, string>;
+
+export const MAX_FOLDER_LENGTH = 40;
+export const MAX_TAG_LENGTH = 24;
+export const MAX_TAGS = 12;
 
 const STORAGE_ANON_ROUTES = 'wayline:saved_routes_v1';
 const STORAGE_USER_ROUTES_PREFIX = 'wayline:saved_routes_user_v1:';
 const STORAGE_TOMBSTONES_PREFIX = 'wayline:saved_routes_tombstones_v1:';
 const STORAGE_LAST_ROOM = 'wayline:last_room_v1';
-const MAX_SAVED_ROUTES = 100;
+/** Device-side list cap (and cloud fetch page). The plan cap (10 free) is enforced by Postgres. */
+const MAX_SAVED_ROUTES = 500;
 const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-interface CloudSavedRouteRow {
+export interface CloudSavedRouteRow {
   user_id: string;
   room_id: string;
   title: string;
@@ -33,6 +48,87 @@ interface CloudSavedRouteRow {
   waypoint_count: number;
   pinned: boolean;
   updated_at: string;
+  /** Absent until the route-library migration (`folder text`, `tags text[]`) is applied. */
+  folder?: string | null;
+  tags?: string[] | null;
+}
+
+const BASE_COLUMNS =
+  'user_id, room_id, title, sport, distance_m, ascent_m, waypoint_count, pinned, updated_at';
+const LIBRARY_COLUMNS = `${BASE_COLUMNS}, folder, tags`;
+
+/** Minimal error shape returned by supabase-js / PostgREST. */
+export interface CloudError {
+  code?: string;
+  message?: string;
+  details?: string | null;
+  hint?: string | null;
+}
+
+/**
+ * The `saved_routes` operations sync needs. Wrapping supabase-js keeps the sync logic testable
+ * with a fake (see savedRoutes.test.ts).
+ */
+export interface SavedRoutesCloud {
+  select(
+    userId: string,
+    columns: string,
+    limit: number
+  ): Promise<{ data: CloudSavedRouteRow[] | null; error: CloudError | null }>;
+  upsert(rows: CloudSavedRouteRow[]): Promise<{ error: CloudError | null }>;
+  remove(userId: string, roomIds: string[]): Promise<{ error: CloudError | null }>;
+}
+
+function errorText(err: CloudError): string {
+  return `${err.message ?? ''} ${err.details ?? ''} ${err.hint ?? ''}`;
+}
+
+/**
+ * True when PostgREST/Postgres rejected the request because the `folder`/`tags` columns do not
+ * exist yet (migration not applied): Postgres `42703 undefined_column`, or PostgREST's schema
+ * cache miss `PGRST204` / `PGRST100`-style messages naming the column.
+ */
+export function isUnknownLibraryColumnError(err: CloudError | null | undefined): boolean {
+  if (!err) return false;
+  const text = errorText(err);
+  if (err.code === '42703') return true; // only folder/tags can be missing from our column lists
+  return /column/i.test(text) && /\b(folder|tags)\b/i.test(text);
+}
+
+/**
+ * True when the server refused the write on purpose (the free-plan cap trigger, a Pro-only
+ * column rule, or row-level security), as opposed to a transient/network failure. Such a write
+ * must not be retried in a loop.
+ */
+export function isSavedRouteRejectedError(err: CloudError | null | undefined): boolean {
+  if (!err) return false;
+  // P0001 raise_exception (trigger), 23514 check_violation, 42501 insufficient_privilege (RLS)
+  if (err.code === 'P0001' || err.code === '23514' || err.code === '42501') return true;
+  return /saved[_ ]?routes?[_ ]?limit|route limit|limit (of|reached)|free plan|requires? pro|upgrade/i.test(
+    errorText(err)
+  );
+}
+
+/** Per-session knowledge of whether the cloud table has the route-library columns. */
+let libraryColumnsState: 'unknown' | 'present' | 'missing' = 'unknown';
+const libraryColumnListeners = new Set<() => void>();
+
+function setLibraryColumnsState(next: 'present' | 'missing'): void {
+  if (libraryColumnsState === next) return;
+  // Once missing, stay missing for the session (no flapping between requests).
+  if (libraryColumnsState === 'missing') return;
+  libraryColumnsState = next;
+  for (const l of libraryColumnListeners) l();
+}
+
+/** False once a request proved the `folder`/`tags` columns are missing (session-wide). */
+export function libraryColumnsAvailable(): boolean {
+  return libraryColumnsState !== 'missing';
+}
+
+/** Test hook: forget what we learned about the cloud schema. */
+export function resetLibraryColumnsStateForTests(): void {
+  libraryColumnsState = 'unknown';
 }
 
 function routesStorageKey(userId: string | null): string {
@@ -60,11 +156,17 @@ function fromCloudRow(row: CloudSavedRouteRow): SavedRouteSummary {
     waypointCount: Number.isFinite(row.waypoint_count) ? row.waypoint_count : 0,
     pinned: Boolean(row.pinned),
     updatedAt: row.updated_at || new Date().toISOString(),
+    folder: normalizeFolder(row.folder),
+    tags: normalizeTags(row.tags),
   };
 }
 
-function toCloudRow(userId: string, r: SavedRouteSummary): CloudSavedRouteRow {
-  return {
+export function toCloudRow(
+  userId: string,
+  r: SavedRouteSummary,
+  includeLibrary = libraryColumnsAvailable()
+): CloudSavedRouteRow {
+  const row: CloudSavedRouteRow = {
     user_id: userId,
     room_id: r.roomId,
     title: r.title.trim() || 'Untitled Course',
@@ -75,6 +177,41 @@ function toCloudRow(userId: string, r: SavedRouteSummary): CloudSavedRouteRow {
     pinned: Boolean(r.pinned),
     updated_at: r.updatedAt,
   };
+  if (includeLibrary) {
+    row.folder = normalizeFolder(r.folder);
+    row.tags = normalizeTags(r.tags);
+  }
+  return row;
+}
+
+/** Trims and collapses whitespace; empty means "no folder". */
+export function normalizeFolder(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const clean = value.replace(/\s+/g, ' ').trim().slice(0, MAX_FOLDER_LENGTH).trim();
+  return clean ? clean : null;
+}
+
+/** Trims, drops empties and case-insensitive duplicates, caps count and length. */
+export function normalizeTags(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of value) {
+    if (typeof raw !== 'string') continue;
+    const tag = raw.replace(/\s+/g, ' ').trim().replace(/^#+\s*/, '').slice(0, MAX_TAG_LENGTH).trim();
+    if (!tag) continue;
+    const k = tag.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(tag);
+    if (out.length >= MAX_TAGS) break;
+  }
+  return out;
+}
+
+/** Parses a comma-separated tag field ("gravel, long run, #hills"). */
+export function parseTagInput(input: string): string[] {
+  return normalizeTags(input.split(','));
 }
 
 export function loadLocalSavedRoutes(userId: string | null = null): SavedRouteSummary[] {
@@ -106,6 +243,9 @@ export function loadLocalSavedRoutes(userId: string | null = null): SavedRouteSu
             : 0,
         pinned: Boolean(obj.pinned),
         updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString(),
+        folder: normalizeFolder(obj.folder),
+        tags: normalizeTags(obj.tags),
+        ...(obj.cloudRejected === true ? { cloudRejected: true } : {}),
       });
     }
     return sortRoutes(valid).slice(0, MAX_SAVED_ROUTES);
@@ -253,29 +393,177 @@ export function mergeSavedRoutesState(
   };
 }
 
-async function mergeAndFetchCloudRoutes(
+/** supabase-js implementation of {@link SavedRoutesCloud}. */
+function createSupabaseSavedRoutesCloud(): SavedRoutesCloud | null {
+  const client = supabase;
+  if (!client) return null;
+  return {
+    async select(userId, columns, limit) {
+      const { data, error } = await client
+        .from('saved_routes')
+        .select(columns)
+        .eq('user_id', userId)
+        .order('pinned', { ascending: false })
+        .order('updated_at', { ascending: false })
+        .limit(limit);
+      return { data: (data ?? null) as unknown as CloudSavedRouteRow[] | null, error };
+    },
+    async upsert(rows) {
+      const { error } = await client
+        .from('saved_routes')
+        .upsert(rows, { onConflict: 'user_id,room_id' });
+      return { error };
+    },
+    async remove(userId, roomIds) {
+      const { error } = await client
+        .from('saved_routes')
+        .delete()
+        .eq('user_id', userId)
+        .in('room_id', roomIds);
+      return { error };
+    },
+  };
+}
+
+const supabaseCloud = createSupabaseSavedRoutesCloud();
+
+/** Fetches the user's cloud rows, retrying without `folder`/`tags` if those columns are missing. */
+export async function fetchCloudRoutes(
+  cloud: SavedRoutesCloud,
+  userId: string
+): Promise<SavedRouteSummary[]> {
+  if (libraryColumnsAvailable()) {
+    const res = await cloud.select(userId, LIBRARY_COLUMNS, MAX_SAVED_ROUTES);
+    if (!res.error) {
+      setLibraryColumnsState('present');
+      return (res.data ?? []).map(fromCloudRow);
+    }
+    if (!isUnknownLibraryColumnError(res.error)) throw res.error;
+    setLibraryColumnsState('missing');
+  }
+  const res = await cloud.select(userId, BASE_COLUMNS, MAX_SAVED_ROUTES);
+  if (res.error) throw res.error;
+  return (res.data ?? []).map(fromCloudRow);
+}
+
+type WriteOutcome = 'ok' | 'rejected' | 'transient';
+
+async function upsertRows(
+  cloud: SavedRoutesCloud,
+  userId: string,
+  routes: SavedRouteSummary[]
+): Promise<WriteOutcome> {
+  if (routes.length === 0) return 'ok';
+  let res = await cloud.upsert(routes.map((r) => toCloudRow(userId, r)));
+  if (res.error && libraryColumnsAvailable() && isUnknownLibraryColumnError(res.error)) {
+    setLibraryColumnsState('missing');
+    res = await cloud.upsert(routes.map((r) => toCloudRow(userId, r, false)));
+  }
+  if (!res.error) return 'ok';
+  return isSavedRouteRejectedError(res.error) ? 'rejected' : 'transient';
+}
+
+export interface PushResult {
+  /** Routes the server now holds. */
+  synced: Set<string>;
+  /** Routes the server refused on purpose (cap or plan rule): keep locally, do not retry now. */
+  rejected: Set<string>;
+}
+
+/**
+ * Writes routes to the cloud with bounded effort and no retry loop:
+ * 1. Rows that already exist in the cloud (updates; the cap trigger allows them) in one batch.
+ * 2. New rows newest first: one batch, and if the server refuses it, one row at a time until the
+ *    first refusal; every row after that is marked rejected without another request.
+ * A transient failure stops the pass and leaves the remaining rows unmarked (next sync retries).
+ */
+export async function pushRoutesToCloud(
+  cloud: SavedRoutesCloud,
+  userId: string,
+  routes: SavedRouteSummary[],
+  existingCloudIds: ReadonlySet<string>
+): Promise<PushResult> {
+  const synced = new Set<string>();
+  const rejected = new Set<string>();
+  const updates = routes.filter((r) => existingCloudIds.has(r.roomId));
+  const inserts = routes
+    .filter((r) => !existingCloudIds.has(r.roomId))
+    .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+
+  if (updates.length > 0) {
+    const outcome = await upsertRows(cloud, userId, updates);
+    if (outcome === 'ok') {
+      for (const r of updates) synced.add(r.roomId);
+    } else if (outcome === 'rejected') {
+      // A plan rule refused the batch: find the offending rows one by one (bounded by count).
+      for (const r of updates) {
+        const one = await upsertRows(cloud, userId, [r]);
+        if (one === 'ok') synced.add(r.roomId);
+        else if (one === 'rejected') rejected.add(r.roomId);
+        else return { synced, rejected };
+      }
+    } else {
+      return { synced, rejected };
+    }
+  }
+
+  if (inserts.length === 0) return { synced, rejected };
+
+  // A previously refused route means we are probably at the cap: skip the doomed batch request.
+  const trySingly = inserts.length === 1 || inserts.some((r) => r.cloudRejected);
+  if (!trySingly) {
+    const outcome = await upsertRows(cloud, userId, inserts);
+    if (outcome === 'ok') {
+      for (const r of inserts) synced.add(r.roomId);
+      return { synced, rejected };
+    }
+    if (outcome === 'transient') return { synced, rejected };
+  }
+  for (let i = 0; i < inserts.length; i++) {
+    const r = inserts[i] as SavedRouteSummary;
+    const outcome = await upsertRows(cloud, userId, [r]);
+    if (outcome === 'ok') {
+      synced.add(r.roomId);
+    } else if (outcome === 'rejected') {
+      for (let j = i; j < inserts.length; j++) rejected.add((inserts[j] as SavedRouteSummary).roomId);
+      break;
+    } else {
+      break;
+    }
+  }
+  return { synced, rejected };
+}
+
+/** Applies push results to the local list: refused routes are flagged, synced ones unflagged. */
+export function applyPushResult(
+  routes: SavedRouteSummary[],
+  result: PushResult
+): SavedRouteSummary[] {
+  let changed = false;
+  const next = routes.map((r) => {
+    if (result.rejected.has(r.roomId) && !r.cloudRejected) {
+      changed = true;
+      return { ...r, cloudRejected: true };
+    }
+    if (result.synced.has(r.roomId) && r.cloudRejected) {
+      changed = true;
+      const rest: SavedRouteSummary = { ...r };
+      delete rest.cloudRejected;
+      return rest;
+    }
+    return r;
+  });
+  return changed ? next : routes;
+}
+
+export async function mergeAndFetchCloudRoutes(
+  cloud: SavedRoutesCloud,
   userId: string,
   userLocalRoutes: SavedRouteSummary[],
   anonRoutes: SavedRouteSummary[],
   tombstones: TombstoneMap
 ): Promise<{ merged: SavedRouteSummary[]; nextTombstones: TombstoneMap }> {
-  if (!supabase) return { merged: userLocalRoutes, nextTombstones: tombstones };
-
-  const { data, error } = await supabase
-    .from('saved_routes')
-    .select(
-      'user_id, room_id, title, sport, distance_m, ascent_m, waypoint_count, pinned, updated_at'
-    )
-    .eq('user_id', userId)
-    .order('pinned', { ascending: false })
-    .order('updated_at', { ascending: false })
-    .limit(MAX_SAVED_ROUTES);
-
-  if (error) {
-    throw error;
-  }
-
-  const cloudRoutes = ((data ?? []) as CloudSavedRouteRow[]).map(fromCloudRow);
+  const cloudRoutes = await fetchCloudRoutes(cloud, userId);
 
   // Combine user-scoped local routes with any pre-login anonymous routes (deduped by LWW)
   const combinedLocalMap = new Map<string, SavedRouteSummary>();
@@ -293,23 +581,100 @@ async function mergeAndFetchCloudRoutes(
     tombstones
   );
 
+  let result = merged;
   if (toPushToCloud.length > 0) {
-    await supabase
-      .from('saved_routes')
-      .upsert(toPushToCloud.map((r) => toCloudRow(userId, r)), {
-        onConflict: 'user_id,room_id',
-      });
+    const existing = new Set(cloudRoutes.map((r) => r.roomId));
+    const pushed = await pushRoutesToCloud(cloud, userId, toPushToCloud, existing);
+    result = applyPushResult(merged, pushed);
   }
 
   if (toDeleteFromCloud.length > 0) {
-    await supabase
-      .from('saved_routes')
-      .delete()
-      .eq('user_id', userId)
-      .in('room_id', toDeleteFromCloud);
+    await cloud.remove(userId, toDeleteFromCloud);
   }
 
-  return { merged, nextTombstones };
+  return { merged: result, nextTombstones };
+}
+
+// ---------------------------------------------------------------------------
+// Route library: pure search / filter helpers (used by RoutesModal)
+// ---------------------------------------------------------------------------
+
+export type FolderFilter = { kind: 'all' } | { kind: 'pinned' } | { kind: 'folder'; name: string };
+export type DistanceBucketId = 'all' | 'short' | 'medium' | 'long' | 'xlong';
+
+export interface RouteLibraryFilter {
+  query: string;
+  folder: FolderFilter;
+  sport: Sport | 'all';
+  distance: DistanceBucketId;
+}
+
+export const DEFAULT_LIBRARY_FILTER: RouteLibraryFilter = {
+  query: '',
+  folder: { kind: 'all' },
+  sport: 'all',
+  distance: 'all',
+};
+
+const METERS_PER_MILE = 1609.344;
+
+/** Distance buckets in the user's unit: km 0-10/10-25/25-50/50+, mi 0-5/5-15/15-30/30+. */
+export function distanceBuckets(
+  unit: 'km' | 'mi'
+): { id: Exclude<DistanceBucketId, 'all'>; label: string; min: number; max: number }[] {
+  const edges = unit === 'mi' ? [0, 5, 15, 30] : [0, 10, 25, 50];
+  const scale = unit === 'mi' ? METERS_PER_MILE : 1000;
+  const ids = ['short', 'medium', 'long', 'xlong'] as const;
+  return ids.map((id, i) => {
+    const lo = edges[i] as number;
+    const hi = edges[i + 1];
+    return {
+      id,
+      label: hi === undefined ? `${lo}+ ${unit}` : i === 0 ? `< ${hi} ${unit}` : `${lo}–${hi} ${unit}`,
+      min: lo * scale,
+      max: hi === undefined ? Number.POSITIVE_INFINITY : hi * scale,
+    };
+  });
+}
+
+/** Unique folder names, case-insensitively deduped, sorted alphabetically. */
+export function listFolders(routes: SavedRouteSummary[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const r of routes) {
+    if (!r.folder) continue;
+    const k = r.folder.toLowerCase();
+    if (!byKey.has(k)) byKey.set(k, r.folder);
+  }
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+/**
+ * Search + filters. Every whitespace-separated search term must appear in the title, folder or
+ * a tag (case-insensitive); a `#term` must match the start of a tag. Order is preserved.
+ */
+export function filterSavedRoutes(
+  routes: SavedRouteSummary[],
+  filter: RouteLibraryFilter,
+  unit: 'km' | 'mi' = 'km'
+): SavedRouteSummary[] {
+  const terms = filter.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const bucket =
+    filter.distance === 'all' ? null : distanceBuckets(unit).find((b) => b.id === filter.distance);
+  const folderKey = filter.folder.kind === 'folder' ? filter.folder.name.toLowerCase() : null;
+  return routes.filter((r) => {
+    if (filter.folder.kind === 'pinned' && !r.pinned) return false;
+    if (folderKey !== null && (r.folder ?? '').toLowerCase() !== folderKey) return false;
+    if (filter.sport !== 'all' && r.sport !== filter.sport) return false;
+    if (bucket && (r.distanceMeters < bucket.min || r.distanceMeters >= bucket.max)) return false;
+    if (terms.length === 0) return true;
+    const tags = r.tags.map((t) => t.toLowerCase());
+    const haystack = `${r.title} ${r.folder ?? ''} ${r.tags.join(' ')}`.toLowerCase();
+    return terms.every((t) =>
+      t.startsWith('#') && t.length > 1
+        ? tags.some((tag) => tag.startsWith(t.slice(1)))
+        : haystack.includes(t)
+    );
+  });
 }
 
 export function useSavedRoutes() {
@@ -317,6 +682,15 @@ export function useSavedRoutes() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(isSupabaseConfigured);
   const [syncing, setSyncing] = useState<boolean>(false);
+  const [libraryColumns, setLibraryColumns] = useState<boolean>(() => libraryColumnsAvailable());
+
+  useEffect(() => {
+    const listener = () => setLibraryColumns(libraryColumnsAvailable());
+    libraryColumnListeners.add(listener);
+    return () => {
+      libraryColumnListeners.delete(listener);
+    };
+  }, []);
 
   const routesRef = useRef(routes);
   const userRef = useRef(user);
@@ -342,7 +716,9 @@ export function useSavedRoutes() {
 
     setSyncing(true);
     try {
+      if (!supabaseCloud) return;
       const { merged, nextTombstones } = await mergeAndFetchCloudRoutes(
+        supabaseCloud,
         activeUser.id,
         userLocal,
         anonLocal,
@@ -442,8 +818,31 @@ export function useSavedRoutes() {
     };
   }, [syncWithCloud]);
 
+  /**
+   * Single-route cloud write after a local change. Routes the server already refused are not
+   * retried here (only a full sync tries them again), so autosave can never loop on a refusal.
+   */
+  const writeRouteToCloud = useCallback((activeUser: User, route: SavedRouteSummary) => {
+    if (!supabaseCloud || route.cloudRejected) return;
+    void upsertRows(supabaseCloud, activeUser.id, [route]).then((outcome) => {
+      if (outcome !== 'rejected' || userRef.current?.id !== activeUser.id) return;
+      const flagged = applyPushResult(routesRef.current, {
+        synced: new Set(),
+        rejected: new Set([route.roomId]),
+      });
+      if (flagged === routesRef.current) return;
+      routesRef.current = flagged;
+      setRoutes(flagged);
+      saveLocalSavedRoutes(flagged, activeUser.id);
+    });
+  }, []);
+
   const upsertRoute = useCallback(
-    (entry: Omit<SavedRouteSummary, 'pinned' | 'updatedAt'> & { pinned?: boolean }) => {
+    (
+      entry: Omit<SavedRouteSummary, 'pinned' | 'updatedAt' | 'folder' | 'tags' | 'cloudRejected'> & {
+        pinned?: boolean;
+      }
+    ) => {
       syncGenRef.current++;
       const activeUser = userRef.current;
       const scopeUserId = activeUser?.id ?? null;
@@ -459,6 +858,9 @@ export function useSavedRoutes() {
         waypointCount: entry.waypointCount,
         pinned: entry.pinned ?? existing?.pinned ?? false,
         updatedAt: nowIso,
+        folder: existing?.folder ?? null,
+        tags: existing?.tags ?? [],
+        ...(existing?.cloudRejected ? { cloudRejected: true } : {}),
       };
 
       // Clear any previous deletion tombstone if the user actively re-saves this room
@@ -477,15 +879,9 @@ export function useSavedRoutes() {
       setRoutes(nextList);
       saveLocalSavedRoutes(nextList, scopeUserId);
 
-      if (supabase && activeUser) {
-        void supabase
-          .from('saved_routes')
-          .upsert(toCloudRow(activeUser.id, nextItem), {
-            onConflict: 'user_id,room_id',
-          });
-      }
+      if (activeUser) writeRouteToCloud(activeUser, nextItem);
     },
-    []
+    [writeRouteToCloud]
   );
 
   const togglePin = useCallback((roomId: string) => {
@@ -506,14 +902,32 @@ export function useSavedRoutes() {
     setRoutes(nextList);
     saveLocalSavedRoutes(nextList, scopeUserId);
 
-    if (supabase && activeUser) {
-      void supabase
-        .from('saved_routes')
-        .upsert(toCloudRow(activeUser.id, updated), {
-          onConflict: 'user_id,room_id',
-        });
-    }
-  }, []);
+    if (activeUser) writeRouteToCloud(activeUser, updated);
+  }, [writeRouteToCloud]);
+
+  /** Sets a route's folder and/or tags (Pro UI). Bumps updatedAt so LWW carries it to other devices. */
+  const setRouteLibrary = useCallback(
+    (roomId: string, patch: { folder?: string | null; tags?: string[] }) => {
+      syncGenRef.current++;
+      const activeUser = userRef.current;
+      const scopeUserId = activeUser?.id ?? null;
+      const prev = routesRef.current;
+      const target = prev.find((r) => r.roomId === roomId);
+      if (!target) return;
+      const updated: SavedRouteSummary = {
+        ...target,
+        folder: patch.folder !== undefined ? normalizeFolder(patch.folder) : target.folder,
+        tags: patch.tags !== undefined ? normalizeTags(patch.tags) : target.tags,
+        updatedAt: new Date().toISOString(),
+      };
+      const nextList = sortRoutes(prev.map((r) => (r.roomId === roomId ? updated : r)));
+      routesRef.current = nextList;
+      setRoutes(nextList);
+      saveLocalSavedRoutes(nextList, scopeUserId);
+      if (activeUser) writeRouteToCloud(activeUser, updated);
+    },
+    [writeRouteToCloud]
+  );
 
   const removeRoute = useCallback((roomId: string) => {
     syncGenRef.current++;
@@ -529,12 +943,8 @@ export function useSavedRoutes() {
     tombstones[roomId] = new Date().toISOString();
     saveTombstones(tombstones, scopeUserId);
 
-    if (supabase && activeUser) {
-      void supabase
-        .from('saved_routes')
-        .delete()
-        .eq('user_id', activeUser.id)
-        .eq('room_id', roomId);
+    if (supabaseCloud && activeUser) {
+      void supabaseCloud.remove(activeUser.id, [roomId]);
     }
   }, []);
 
@@ -610,8 +1020,11 @@ export function useSavedRoutes() {
     authLoading,
     syncing,
     isCloudEnabled: isSupabaseConfigured,
+    /** False once the cloud table proved to lack `folder`/`tags` (disable that UI this session). */
+    libraryColumns,
     upsertRoute,
     togglePin,
+    setRouteLibrary,
     removeRoute,
     sendMagicLink,
     verifyEmailCode,
