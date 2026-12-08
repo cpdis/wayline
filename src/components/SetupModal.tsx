@@ -4,6 +4,7 @@ import type { UserProfile } from '../types/route';
 import { COLLABORATOR_COLORS } from '../lib/config';
 import type { EffectiveTheme, ThemePreference } from '../lib/theme';
 import type { ConnectionState, SyncTransportMode } from '../sync/RoomContext';
+import { AccountPlanSection } from './AccountPlanSection';
 
 interface SetupModalProps {
   open: boolean;
@@ -252,6 +253,9 @@ export function SetupModal({
                   {statusText}
                 </span>
               </div>
+
+              {/* Plan summary + Manage subscription; hidden on hosts without billing */}
+              <AccountPlanSection />
             </>
           )}
         </div>
