@@ -8,7 +8,7 @@ import {
   type RoomEnv,
 } from './access';
 import { identityFor, type RoomIdentity } from './identity';
-import { handleAccess, handleOwnerAction, handleTicket, ownerActionFromPath } from './routes';
+import { handleAccess, handleOwnerAction, handleTicket, handleVoting, ownerActionFromPath } from './routes';
 
 
 const ROOM_WS_ROUTE = /^\/api\/rooms\/([^/]+)\/ws$/;
@@ -132,7 +132,7 @@ export async function handleRoomRequest(
     const roomId = route[1] ?? '';
     const segment = route[2] ?? '';
     const ownerAction = ownerActionFromPath(segment);
-    if (segment === 'ticket' || segment === 'access' || ownerAction) {
+    if (segment === 'ticket' || segment === 'access' || segment === 'voting' || ownerAction) {
       if (!isValidRoomId(roomId)) {
         return Response.json({ error: 'Invalid room identifier' }, { status: 400 });
       }
@@ -140,6 +140,7 @@ export async function handleRoomRequest(
       const stub = roomStub(roomEnv, roomId);
       if (segment === 'ticket') return handleTicket(request, roomEnv, roomId, stub, who);
       if (segment === 'access') return handleAccess(request, roomEnv, roomId, stub, who);
+      if (segment === 'voting') return handleVoting(request, roomEnv, roomId, stub, who);
       if (ownerAction) return handleOwnerAction(request, roomEnv, roomId, stub, who, ownerAction);
     }
   }
