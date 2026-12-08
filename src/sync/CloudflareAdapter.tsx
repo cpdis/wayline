@@ -249,6 +249,7 @@ function CloudflareBridge({
         createdAt: Date.now(),
         waypoints: cloned,
         ...(prefs?.preferLaneways !== undefined ? { preferLaneways: prefs.preferLaneways } : {}),
+        ...(prefs?.preferRoads !== undefined ? { preferRoads: prefs.preferRoads } : {}),
         ...(prefs?.preferHills !== undefined ? { preferHills: prefs.preferHills } : {}),
       };
       controller.createVariant(variant);
