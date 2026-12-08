@@ -326,11 +326,43 @@ reset role;
 -- service_role (the Worker) can do its job
 set local role service_role;
 select pg_temp.expect(public.is_pro('00000000-0000-4000-8000-00000000000a'), 'service_role can call is_pro');
+-- Named arguments with JSON-style values, as PostgREST calls it for the Worker (worker/billing/routes.ts).
 select pg_temp.expect(
-  public.apply_subscription_event('evt_40', 'subscription.updated',
-    '00000000-0000-4000-8000-00000000000c', 'polar', 'sub_S', 'cus_S', 'prod_founding',
-    'founding_999', 'active', now() + interval '1 year', null, false, now()) = 'applied',
+  public.apply_subscription_event(
+    p_event_id => 'evt_40',
+    p_event_type => 'subscription.updated',
+    p_user_id => '00000000-0000-4000-8000-00000000000c',
+    p_provider => 'polar',
+    p_provider_subscription_id => 'sub_S',
+    p_provider_customer_id => 'cus_S',
+    p_provider_product_id => 'prod_founding',
+    p_plan_code => 'founding_999',
+    p_status => 'active',
+    p_renews_at => '2099-12-08T03:00:00.000Z',
+    p_ends_at => null,
+    p_cancel_at_period_end => false,
+    p_provider_updated_at => '2026-12-08T03:00:06.000Z',
+    p_revoke => false
+  ) = 'applied',
   'service_role can apply events');
+select pg_temp.expect(
+  public.apply_subscription_event(
+    p_event_id => 'evt_41',
+    p_event_type => 'order.refunded',
+    p_user_id => '00000000-0000-4000-8000-00000000000c',
+    p_provider => 'polar',
+    p_provider_subscription_id => 'sub_S',
+    p_provider_customer_id => null,
+    p_provider_product_id => null,
+    p_plan_code => null,
+    p_status => null,
+    p_renews_at => null,
+    p_ends_at => null,
+    p_cancel_at_period_end => false,
+    p_provider_updated_at => null,
+    p_revoke => true
+  ) = 'revoked',
+  'refund call shape (nulls for the subscription fields) is accepted');
 update public.garmin_connections set token_version = token_version + 1
   where user_id = '00000000-0000-4000-8000-00000000000a' and token_version = 0;
 select pg_temp.expect(

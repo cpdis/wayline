@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../env';
@@ -430,6 +431,24 @@ describe('POST /api/billing/webhook', () => {
       p_provider_updated_at: new Date('2026-12-08T03:00:06Z').toISOString(),
       p_revoke: false,
     });
+  });
+
+  it('sends exactly the parameters public.apply_subscription_event declares (PostgREST matches by name)', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const migration = readFileSync(
+      new URL('../../supabase/migrations/20261208090100_subscriptions_billing.sql', import.meta.url),
+      'utf8'
+    );
+    const signature = /create or replace function public\.apply_subscription_event\(([^)]*)\)\s*returns text/.exec(migration)?.[1];
+    const declared = [...(signature ?? '').matchAll(/^\s*(p_[a-z_]+)\s/gm)].map((m) => m[1]);
+    expect(declared.length).toBe(14);
+
+    const backends = stubBackends({ polar: polarOk(), rpc: 'revoked' });
+    await handleBillingRequest(await webhookRequest(polarEvent('subscription.active', polarSubscription())), env);
+    await handleBillingRequest(await webhookRequest(polarEvent('order.refunded', polarOrder())), env);
+    const [grant, refund] = backends.rpcCalls();
+    expect(Object.keys(grant?.body as object).sort()).toEqual([...declared].sort());
+    expect(Object.keys(refund?.body as object).sort()).toEqual([...declared].sort());
   });
 
   it('reports what the database did (duplicate, stale, other_subscription) with 200', async () => {

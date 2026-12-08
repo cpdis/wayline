@@ -162,25 +162,23 @@ const SUBSCRIPTION_EVENTS = new Set([
 ]);
 
 /**
- * The Supabase user id, taken only from what we attached at checkout: `metadata.user_id` (copied
- * by Polar onto the subscription and order) and the customer's `external_id`. Never the email.
- * Both must be UUIDs, and must agree when both are present.
+ * The Supabase user id, taken only from what we attached at checkout, never from the email:
+ * `metadata.user_id` first (set by our server for the signed-in buyer of this very checkout, and
+ * copied by Polar onto the subscription and order), then the customer's `external_id`. The
+ * metadata wins when the two differ, which happens when Polar links the purchase to an older
+ * customer record (for example an account that was deleted and recreated with the same email).
+ * The first id found must be a UUID: a malformed one rejects the event, it does not fall through.
  */
 function resolveUserId(...sources: (Json | null)[]): string | null {
-  const found = new Set<string>();
+  const candidates: unknown[] = [];
   for (const source of sources) {
-    if (!source) continue;
-    const metadata = isObject(source.metadata) ? source.metadata : null;
-    const customer = isObject(source.customer) ? source.customer : null;
-    for (const candidate of [metadata?.user_id, customer?.external_id]) {
-      if (candidate == null) continue;
-      if (!isUuid(candidate)) return null;
-      found.add(candidate.toLowerCase());
-    }
+    if (source && isObject(source.metadata)) candidates.push(source.metadata.user_id);
   }
-  if (found.size !== 1) return null;
-  const [userId] = found;
-  return userId ?? null;
+  for (const source of sources) {
+    if (source && isObject(source.customer)) candidates.push(source.customer.external_id);
+  }
+  const first = candidates.find((candidate) => candidate != null);
+  return isUuid(first) ? first.toLowerCase() : null;
 }
 
 /**

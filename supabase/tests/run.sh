@@ -68,4 +68,28 @@ for file in "$here"/*.test.sql; do
     status=1
   fi
 done
+
+# Concurrency: these need real parallel sessions, so they run outside the transactional test files.
+user="00000000-0000-4000-8000-0000000000c0"
+run_psql -o /dev/null <<SQL
+insert into auth.users (id, email) values ('$user', 'concurrent@example.com');
+insert into public.saved_routes (user_id, room_id) select '$user', 'seed-' || g from generate_series(1, 9) g;
+SQL
+for i in $(seq 1 12); do
+  run_psql -o /dev/null -c "insert into public.saved_routes (user_id, room_id) values ('$user', 'race-$i')" 2>/dev/null &
+done
+for i in $(seq 1 8); do
+  run_psql -At -c "select public.apply_subscription_event('evt_race', 'subscription.active', '$user', 'polar', 'sub_race', null, 'prod', 'founding_999', 'inactive', null, null, false, now())" >>"$work/race.out" 2>/dev/null &
+done
+wait
+routes="$(run_psql -At -c "select count(*) from public.saved_routes where user_id = '$user'")"
+applied="$(grep -c '^applied$' "$work/race.out" || true)"
+duplicates="$(grep -c '^duplicate$' "$work/race.out" || true)"
+if [ "$routes" = "10" ] && [ "$applied" = "1" ] && [ "$duplicates" = "7" ]; then
+  echo "ok   concurrency (12 racing inserts fill exactly the last free slot; 8 racing deliveries apply once)"
+else
+  echo "FAIL concurrency: routes=$routes applied=$applied duplicates=$duplicates" >&2
+  status=1
+fi
+
 exit $status

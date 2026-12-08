@@ -288,13 +288,14 @@ describe('parsePolarEvent: user resolution', () => {
     }
   });
 
-  it('rejects an event whose metadata and customer disagree about the user', () => {
-    const event = parse(
-      polarEvent(
-        'subscription.active',
-        polarSubscription({ metadata: { user_id: '99999999-9999-4999-8999-999999999999' } })
-      )
-    );
+  it('prefers the checkout metadata when the customer record carries an older external id', () => {
+    const buyer = '99999999-9999-4999-8999-999999999999';
+    const event = parse(polarEvent('subscription.active', polarSubscription({ metadata: { user_id: buyer } })));
+    expect(subscriptionChange(event).userId).toBe(buyer);
+  });
+
+  it('does not fall back to the customer when the metadata id is malformed', () => {
+    const event = parse(polarEvent('subscription.active', polarSubscription({ metadata: { user_id: 'not-a-uuid' } })));
     expect(event).toMatchObject({ kind: 'ignored', reason: 'no_user_id' });
   });
 
