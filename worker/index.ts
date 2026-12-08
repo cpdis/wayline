@@ -1,5 +1,6 @@
 import type { Env } from './env';
 import { handleApiRequest } from './api';
+import { configureWorkerPlatform } from './lib/platform';
 import { handleRoomRequest } from './room';
 
 export { RouteRoomDO } from './room';
@@ -12,6 +13,7 @@ export { RouteRoomDO } from './room';
  */
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    configureWorkerPlatform(env);
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/rooms/') || url.pathname.startsWith('/api/admin/rooms/')) {
       return handleRoomRequest(request, env, ctx);

@@ -1,14 +1,141 @@
+import * as discover from '../api/discover';
+import * as elevation from '../api/elevation';
+import * as garmin from '../api/garmin';
+import * as preview from '../api/preview';
+import { renderRoomMeta } from '../api/room-meta';
+import * as routeEndpoint from '../api/route';
 import type { Env } from './env';
+import { crawlerRoomId } from './lib/crawler';
+import { withSecurityHeaders } from './lib/headers';
+import { handleOgRequest } from './lib/og';
+import { configureWorkerPlatform } from './lib/platform';
+
+type Handler = (request: Request) => Promise<Response>;
+interface EndpointModule {
+  GET?: Handler;
+  POST?: Handler;
+}
+
+/** The api/*.ts modules shared with Vercel, by path (one copy of endpoint logic). */
+const ENDPOINTS: Record<string, EndpointModule> = {
+  '/api/discover': discover,
+  '/api/elevation': elevation,
+  '/api/garmin': garmin,
+  '/api/preview': preview,
+  '/api/route': routeEndpoint,
+};
+
+const CANONICAL_HOST = 'wayline.run';
+const GARMIN_ACTION_RE = /^\/api\/garmin\/([^/]+)\/?$/;
+
+function json(body: unknown, status: number, headers: Record<string, string> = {}): Response {
+  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
+}
+
+function dispatch(module: EndpointModule, request: Request): Promise<Response> | Response {
+  const handler =
+    request.method === 'GET' ? module.GET : request.method === 'POST' ? module.POST : undefined;
+  if (handler) return handler(request);
+  const allow = [module.GET && 'GET', module.POST && 'POST'].filter(Boolean).join(', ');
+  return json({ error: 'Method not allowed' }, 405, { Allow: allow });
+}
+
+/** Room-meta reads the built SPA shell from static assets instead of fetching itself over HTTP. */
+function assetsIndexLoader(env: Env, request: Request): () => Promise<string | null> {
+  return async () => {
+    try {
+      const res = await env.ASSETS.fetch(
+        new Request(new URL('/', request.url), { headers: { Accept: 'text/html' } })
+      );
+      if (!res.ok) return null;
+      const html = await res.text();
+      return html.includes('<head>') && html.includes('</head>') ? html : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
+function roomMetaRequest(request: Request, roomId: string): Request {
+  const url = new URL('/api/room-meta', request.url);
+  url.searchParams.set('room', roomId);
+  return new Request(url, { method: 'GET', headers: request.headers });
+}
+
+async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+  const { pathname } = url;
+
+  if (url.hostname === `www.${CANONICAL_HOST}`) {
+    url.protocol = 'https:';
+    url.hostname = CANONICAL_HOST;
+    url.port = '';
+    // 301 as on Vercel for navigations; 308 keeps the method/body for API writes.
+    const status = request.method === 'GET' || request.method === 'HEAD' ? 301 : 308;
+    return Response.redirect(url.toString(), status);
+  }
+
+  if (pathname.startsWith('/api/')) {
+    const exact = ENDPOINTS[pathname.replace(/\/+$/, '')];
+    if (exact) return dispatch(exact, request);
+
+    // vercel.json rewrite: /api/garmin/:action → /api/garmin?action=:action
+    const garminMatch = GARMIN_ACTION_RE.exec(pathname);
+    if (garminMatch) {
+      const rewritten = new URL(request.url);
+      rewritten.pathname = '/api/garmin';
+      let action: string;
+      try {
+        action = decodeURIComponent(garminMatch[1]!);
+      } catch {
+        return json({ error: 'Not found' }, 404);
+      }
+      rewritten.searchParams.set('action', action);
+      return dispatch(garmin, new Request(rewritten, request));
+    }
+
+    if (pathname === '/api/og') {
+      return request.method === 'GET'
+        ? handleOgRequest(request, ctx)
+        : json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
+    }
+    if (pathname === '/api/room-meta') {
+      return renderRoomMeta(request, assetsIndexLoader(env, request));
+    }
+    if (pathname === '/api/liveblocks-auth') {
+      // Pre-cutover tabs still talk to Liveblocks; fail closed so they reload onto the new transport.
+      return json(
+        {
+          error: 'Liveblocks sync has been retired. Reload the page to reconnect.',
+          code: 'TRANSPORT_RETIRED',
+        },
+        410
+      );
+    }
+    return json({ error: 'Not found' }, 404);
+  }
+
+  const roomId = crawlerRoomId(url, request.headers);
+  if (roomId !== null) {
+    return renderRoomMeta(roomMetaRequest(request, roomId), assetsIndexLoader(env, request));
+  }
+
+  return env.ASSETS.fetch(request);
+}
 
 /** Routes every non-room Worker request (ported api/* endpoints, /r/:roomId crawler meta, asset fall-through). */
 export async function handleApiRequest(
   request: Request,
   env: Env,
-  _ctx: ExecutionContext
+  ctx: ExecutionContext
 ): Promise<Response> {
-  const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/')) {
-    return Response.json({ error: 'Not found' }, { status: 404 });
+  configureWorkerPlatform(env);
+  let response: Response;
+  try {
+    response = await routeRequest(request, env, ctx);
+  } catch (err) {
+    console.error('Unhandled API error', err);
+    response = json({ error: 'Internal error' }, 500);
   }
-  return env.ASSETS.fetch(request);
+  return withSecurityHeaders(response);
 }

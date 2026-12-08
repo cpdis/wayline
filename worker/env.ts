@@ -3,6 +3,13 @@ export interface Env {
   ASSETS: Fetcher;
   ROUTE_ROOMS: DurableObjectNamespace;
 
+  /** Workers Rate Limiting bindings, one per per-minute limit used by api/_guard.ts (wrangler.jsonc). */
+  RATE_LIMIT_20: RateLimit;
+  RATE_LIMIT_30: RateLimit;
+  RATE_LIMIT_60: RateLimit;
+  RATE_LIMIT_90: RateLimit;
+  RATE_LIMIT_120: RateLimit;
+
   ADMIN_TOKEN?: string;
   GARMIN_CLIENT_ID?: string;
   GARMIN_CLIENT_SECRET?: string;
