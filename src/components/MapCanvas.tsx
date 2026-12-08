@@ -33,6 +33,7 @@ import {
 } from '../sync/RoomContext';
 import { CommentPopover } from './CommentPopover';
 import { MapOverlay, type OverlayLine } from './MapOverlay';
+import { isProOverlayHit, MapProLayers } from './MapProLayers';
 
 export interface MapCanvasHandle {
   zoomIn: () => void;
@@ -407,6 +408,8 @@ export const MapCanvas = memo(
     const mapRef = useRef<maplibregl.Map | null>(null);
     const overlayRef = useRef<MapOverlay | null>(null);
     const styleLoadedRef = useRef(false);
+    // Map instance for <MapProLayers> (child effects run before this component's init effect).
+    const [proLayersMap, setProLayersMap] = useState<maplibregl.Map | null>(null);
 
     // Incremental diff state for `route` and `variants-bg` GeoJSON sources (Phase 2a)
     const renderedRouteRef = useRef<Map<string, RouteSegment>>(new Map());
@@ -820,6 +823,7 @@ export const MapCanvas = memo(
       );
 
       mapRef.current = map;
+      setProLayersMap(map);
       const overlay = new MapOverlay(map);
       overlay.setDarkMode(isDarkMapRef.current);
       overlayRef.current = overlay;
@@ -951,6 +955,7 @@ export const MapCanvas = memo(
               [pt.x + 10, pt.y + 10],
             ];
             let nextCursor = '';
+            if (isProOverlayHit(map, box)) nextCursor = 'pointer';
             if (activeToolRef.current === 'draw' && map.getLayer('route-casing')) {
               const routeHits = map.queryRenderedFeatures(box, { layers: ['route-casing'] });
               if (routeHits.length > 0) nextCursor = 'copy';
@@ -1015,6 +1020,8 @@ export const MapCanvas = memo(
       // Main map click handler: draw waypoint, insert on route line (20px box), switch variant, or drop comment pin
       map.on('click', (e) => {
         if (performance.now() < suppressNextMapClickUntilRef.current) return;
+        // Pro overlay features (water/toilets/cafes) handle their own clicks in MapProLayers.
+        if (isProOverlayHit(map, e.point)) return;
 
         setSelectedWpId(null);
 
@@ -1079,6 +1086,7 @@ export const MapCanvas = memo(
         overlayRef.current = null;
         map.remove();
         mapRef.current = null;
+        setProLayersMap(null);
         styleLoadedRef.current = false;
         routeInitializedRef.current = false;
         bgInitializedRef.current = false;
@@ -1827,6 +1835,10 @@ export const MapCanvas = memo(
         }`}
       >
         <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+
+        {proLayersMap && (
+          <MapProLayers map={proLayersMap} segments={segments} isDarkMap={isDarkMap} />
+        )}
 
         {/* Live Geo-Anchored Multiplayer Cursors (imperatively managed, zero React renders) */}
         <div ref={cursorsLayerRef} className="cursors-layer" aria-hidden="true" />

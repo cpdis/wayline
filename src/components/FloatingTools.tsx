@@ -17,6 +17,7 @@ import {
 import type { ApiKeysConfig, BasemapId } from '../types/route';
 import { getActiveMapProviderLabel } from '../lib/mapStyles';
 import { useRoomActions, useRoomDocument } from '../sync/RoomContext';
+import { MapDisplayOptions } from './MapDisplayOptions';
 
 interface FloatingToolsProps {
   basemap: BasemapId;
@@ -349,6 +350,7 @@ export const FloatingTools = memo(function FloatingTools({
                 <span>{id === 'outdoors' ? 'Outdoors' : id === 'topo' ? 'Topo' : 'Satellite'}</span>
               </button>
             ))}
+            <MapDisplayOptions layout="inline" />
           </div>
         )}
 
@@ -371,6 +373,7 @@ export const FloatingTools = memo(function FloatingTools({
               </button>
             ))}
           </div>
+          <MapDisplayOptions layout="pill" />
         </div>
       </aside>
     </>
