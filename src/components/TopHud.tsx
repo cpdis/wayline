@@ -85,13 +85,13 @@ export const TopHud = memo(function TopHud({
   const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
   const dotClass = !isOnline
     ? 'offline'
-    : transportMode === 'liveblocks' && connectionState === 'connected'
+    : transportMode !== 'local' && connectionState === 'connected'
       ? 'connected'
       : 'connecting';
 
   const syncLabel = !isOnline
     ? 'Offline'
-    : transportMode === 'liveblocks'
+    : transportMode !== 'local'
       ? connectionState === 'connected'
         ? 'Connected'
         : 'Reconnecting…'

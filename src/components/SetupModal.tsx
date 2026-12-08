@@ -72,7 +72,7 @@ export function SetupModal({
   const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
   const statusTone: 'green' | 'yellow' | 'red' = !isOnline
     ? 'red'
-    : transportMode === 'liveblocks' && connectionState === 'connected'
+    : transportMode !== 'local' && connectionState === 'connected'
       ? 'green'
       : 'yellow';
 
@@ -81,7 +81,7 @@ export function SetupModal({
       ? 'Live sync connected'
       : statusTone === 'red'
         ? 'Offline'
-        : transportMode === 'liveblocks'
+        : transportMode !== 'local'
           ? 'Reconnecting…'
           : 'Local multi-tab mode';
 
