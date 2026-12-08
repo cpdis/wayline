@@ -202,7 +202,7 @@ export async function handleOwnerAction(
   action: OwnerAction
 ): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST');
-  const denied = await guard(request, 'room-owner', 30);
+  const denied = await guard(request, 'room-owner', 60);
   if (denied) return denied;
   const user = await identity.getUser(request, env);
   if (!user) return json({ error: 'Sign in required' }, 401, { 'WWW-Authenticate': 'Bearer' });
