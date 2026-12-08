@@ -7,7 +7,7 @@ import {
   type GarminAccountStore,
 } from '../../api/_garminAccount';
 import type { Env } from '../env';
-import { getAuthedUser, getEntitlements } from './auth';
+import { getAuthedUser, getEntitlements, lookupSubscription } from './auth';
 import { adminRest } from './supabaseAdmin';
 
 /** Service-role PostgREST call; null when Supabase is not configured (adminRest's contract). */
@@ -180,10 +180,12 @@ export function configureGarminAccounts(env: Env): void {
   }
   configureGarminAccountPlatform({
     getUserId: async (request) => (await getAuthedUser(request, env))?.userId ?? null,
-    // getEntitlements fails closed to free. If it ever throws instead, that is `unknown`, which
-    // leaves connections untouched (api/garmin.ts treats only a definite `free` as a lapse).
+    // A lapse moves tokens out of the account and deletes the row, so only a definite answer may
+    // count as `free`: a failed subscription lookup is `unknown` and changes nothing.
     plan: async (userId): Promise<GarminAccountPlan> => {
       try {
+        const lookup = await lookupSubscription(userId, env);
+        if (!lookup.ok) return 'unknown';
         return (await getEntitlements(userId, env)).isPro ? 'pro' : 'free';
       } catch {
         return 'unknown';

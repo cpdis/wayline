@@ -4,6 +4,8 @@ EXTENDS Naturals
 \* Post-fix formal model of src/lib/savedRoutes.ts
 \* Models per-user scoped localStorage, deletion tombstones, strict LWW on pinned,
 \* and monotonic syncGenRef discarding stale in-flight syncs across mutations or sign-out.
+\* The cloud may refuse to INSERT a route (free-plan cap trigger, pushRoutesToCloud): the cloud
+\* row stays absent while the local copy is kept (flagged cloudRejected in the code).
 
 VARIABLES
   activeUser,         \* "none" | "UserA" | "UserB"
@@ -22,12 +24,13 @@ VARIABLES
   syncSnapTs,         \* snapshot of user's local timestamp at sync start
   syncSnapTombTs,     \* snapshot of user's tombstone timestamp at sync start
   userAExplicitDelete,\* TRUE after UserA deletes R1
-  userAExplicitUnpin  \* TRUE after UserA unpins R1
+  userAExplicitUnpin, \* TRUE after UserA unpins R1
+  capRejected         \* TRUE once the cloud refused to insert R1 for UserA
 
 vars == <<activeUser, clock, localA_state, localA_ts, tombA_ts, localB_state,
           cloudA_state, cloudA_ts, cloudB_state, syncGen, syncInFlightFor,
           syncInFlightGen, syncSnapState, syncSnapTs, syncSnapTombTs,
-          userAExplicitDelete, userAExplicitUnpin>>
+          userAExplicitDelete, userAExplicitUnpin, capRejected>>
 
 Init ==
   /\ activeUser = "UserA"
@@ -47,6 +50,7 @@ Init ==
   /\ syncSnapTombTs = 0
   /\ userAExplicitDelete = FALSE
   /\ userAExplicitUnpin = FALSE
+  /\ capRejected = FALSE
 
 \* UserA unpins R1 locally: bumps updatedAt (clock+1) and increments syncGen so stale syncs drop
 UserAUnpinsLocal ==
@@ -61,7 +65,7 @@ UserAUnpinsLocal ==
   /\ userAExplicitUnpin' = TRUE
   /\ UNCHANGED <<activeUser, tombA_ts, localB_state, cloudA_state, cloudA_ts, cloudB_state,
                  syncInFlightFor, syncInFlightGen, syncSnapState, syncSnapTs, syncSnapTombTs,
-                 userAExplicitDelete>>
+                 userAExplicitDelete, capRejected>>
 
 \* UserA deletes R1 locally: writes tombstone at clock+1 and increments syncGen
 UserADeletesLocal ==
@@ -77,7 +81,7 @@ UserADeletesLocal ==
   /\ userAExplicitDelete' = TRUE
   /\ UNCHANGED <<activeUser, localB_state, cloudA_state, cloudA_ts, cloudB_state,
                  syncInFlightFor, syncInFlightGen, syncSnapState, syncSnapTs, syncSnapTombTs,
-                 userAExplicitUnpin>>
+                 userAExplicitUnpin, capRejected>>
 
 \* Start sync for active user (reads strictly from activeUser's scoped storage!)
 StartSync ==
@@ -91,7 +95,7 @@ StartSync ==
   /\ syncSnapTs' = IF activeUser = "UserA" THEN localA_ts ELSE 0
   /\ syncSnapTombTs' = IF activeUser = "UserA" THEN tombA_ts ELSE 0
   /\ UNCHANGED <<activeUser, clock, localA_state, localA_ts, tombA_ts, localB_state,
-                 cloudA_state, cloudA_ts, cloudB_state, userAExplicitDelete, userAExplicitUnpin>>
+                 cloudA_state, cloudA_ts, cloudB_state, userAExplicitDelete, userAExplicitUnpin, capRejected>>
 
 \* Complete sync for UserA:
 \* 1. If syncInFlightGen /= syncGen OR activeUser /= "UserA", discard stale result!
@@ -102,7 +106,8 @@ CompleteSyncForA ==
   /\ IF syncInFlightGen /= syncGen \/ activeUser /= "UserA"
      THEN UNCHANGED <<activeUser, clock, localA_state, localA_ts, tombA_ts, localB_state,
                       cloudA_state, cloudA_ts, cloudB_state, syncGen, syncInFlightGen,
-                      syncSnapState, syncSnapTs, syncSnapTombTs, userAExplicitDelete, userAExplicitUnpin>>
+                      syncSnapState, syncSnapTs, syncSnapTombTs, userAExplicitDelete, userAExplicitUnpin,
+                      capRejected>>
      ELSE
        LET cloudSuppressed == (syncSnapTombTs > 0 /\ cloudA_ts <= syncSnapTombTs)
            effCloudState == IF cloudSuppressed THEN "absent" ELSE cloudA_state
@@ -117,14 +122,19 @@ CompleteSyncForA ==
              ELSE IF effCloudState = "absent" THEN syncSnapTs
              ELSE IF syncSnapTs > effCloudTs THEN syncSnapTs
              ELSE effCloudTs
+           isInsert      == mergedState /= "absent" /\ effCloudState = "absent"
        IN
-         /\ localA_state' = mergedState
-         /\ localA_ts' = mergedTs
-         /\ cloudA_state' = mergedState
-         /\ cloudA_ts' = mergedTs
-         /\ UNCHANGED <<activeUser, clock, tombA_ts, localB_state, cloudB_state, syncGen,
-                        syncInFlightGen, syncSnapState, syncSnapTs, syncSnapTombTs,
-                        userAExplicitDelete, userAExplicitUnpin>>
+         \E accepted \in BOOLEAN :
+           LET refused == isInsert /\ ~accepted
+           IN
+             /\ localA_state' = mergedState
+             /\ localA_ts' = mergedTs
+             /\ cloudA_state' = IF refused THEN cloudA_state ELSE mergedState
+             /\ cloudA_ts' = IF refused THEN cloudA_ts ELSE mergedTs
+             /\ capRejected' = (capRejected \/ refused)
+             /\ UNCHANGED <<activeUser, clock, tombA_ts, localB_state, cloudB_state, syncGen,
+                            syncInFlightGen, syncSnapState, syncSnapTs, syncSnapTombTs,
+                            userAExplicitDelete, userAExplicitUnpin>>
 
 \* Complete sync for UserB: reads strictly from localB_state (never touches UserA's storage)
 CompleteSyncForB ==
@@ -133,7 +143,7 @@ CompleteSyncForB ==
   /\ IF syncInFlightGen /= syncGen \/ activeUser /= "UserB"
      THEN UNCHANGED <<activeUser, clock, localA_state, localA_ts, tombA_ts, localB_state,
                       cloudA_state, cloudA_ts, cloudB_state, syncGen, syncInFlightGen,
-                      syncSnapState, syncSnapTs, syncSnapTombTs, userAExplicitDelete, userAExplicitUnpin>>
+                      syncSnapState, syncSnapTs, syncSnapTombTs, userAExplicitDelete, userAExplicitUnpin, capRejected>>
      ELSE
        LET merged == IF localB_state = "absent" THEN cloudB_state ELSE localB_state
        IN
@@ -142,7 +152,7 @@ CompleteSyncForB ==
          /\ UNCHANGED <<activeUser, clock, localA_state, localA_ts, tombA_ts,
                         cloudA_state, cloudA_ts, syncGen, syncInFlightGen,
                         syncSnapState, syncSnapTs, syncSnapTombTs,
-                        userAExplicitDelete, userAExplicitUnpin>>
+                        userAExplicitDelete, userAExplicitUnpin, capRejected>>
 
 \* SignOut clears activeUser's localStorage cache and bumps syncGen to invalidate in-flight syncs
 SignOut ==
@@ -155,7 +165,7 @@ SignOut ==
   /\ localB_state' = IF activeUser = "UserB" THEN "absent" ELSE localB_state
   /\ UNCHANGED <<clock, tombA_ts, cloudA_state, cloudA_ts, cloudB_state,
                  syncInFlightFor, syncInFlightGen, syncSnapState, syncSnapTs, syncSnapTombTs,
-                 userAExplicitDelete, userAExplicitUnpin>>
+                 userAExplicitDelete, userAExplicitUnpin, capRejected>>
 
 \* UserB signs in on the same shared browser
 SignInUserB ==
@@ -164,7 +174,7 @@ SignInUserB ==
   /\ UNCHANGED <<clock, localA_state, localA_ts, tombA_ts, localB_state,
                  cloudA_state, cloudA_ts, cloudB_state, syncGen, syncInFlightFor,
                  syncInFlightGen, syncSnapState, syncSnapTs, syncSnapTombTs,
-                 userAExplicitDelete, userAExplicitUnpin>>
+                 userAExplicitDelete, userAExplicitUnpin, capRejected>>
 
 Next ==
   \/ UserAUnpinsLocal
@@ -184,5 +194,10 @@ Inv_UnpinNotReverted ==
 
 Inv_DeletedRouteNeverResurrects ==
   userAExplicitDelete => (localA_state = "absent")
+
+\* A route the cloud refused to store (free cap) is never dropped from the local list,
+\* unless the user deleted it or signed out (which clears that user's cache by design).
+Inv_RefusedRouteKeptLocally ==
+  (capRejected /\ ~userAExplicitDelete /\ activeUser = "UserA") => (localA_state /= "absent")
 
 ====

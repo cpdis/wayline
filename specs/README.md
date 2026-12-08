@@ -6,7 +6,7 @@ These TLA+ specifications formally model Wayline's four highest-risk concurrent 
 | --- | --- | --- |
 | `RouteEngineRetry.tla` | `src/lib/routeEngine.ts` | `Inv_SpinnerOffDuringBackoff`, `Inv_NoToastSpamWithoutUserEdit`, `Inv_SuccessClearsStaleBackoffTimer` |
 | `WaypointDragPresence.tla` | `src/components/MapCanvas.tsx` | `Inv_NoPhantomSoftLockWhenIdle`, `Inv_NoOrphanedOverlayWhenWpDeleted` |
-| `SavedRoutesSync.tla` | `src/lib/savedRoutes.ts` | `Inv_NoCrossAccountLeak`, `Inv_UnpinNotReverted`, `Inv_DeletedRouteNeverResurrects` |
+| `SavedRoutesSync.tla` | `src/lib/savedRoutes.ts` | `Inv_NoCrossAccountLeak`, `Inv_UnpinNotReverted`, `Inv_DeletedRouteNeverResurrects`, `Inv_RefusedRouteKeptLocally` |
 | `LocalAdapterSync.tla` | `src/sync/LocalAdapter.tsx` | `Inv_NoStaleDocRollback`, `Inv_PeerWorkPreservedAcrossLocalUndo` |
 
 ## Running TLC locally

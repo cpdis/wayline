@@ -30,7 +30,7 @@ export function PrivacyPage() {
             <ShieldCheck size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
               <h1>Privacy Policy</h1>
-              <p className="privacy-updated">Last updated: December 6, 2026 · wayline.run</p>
+              <p className="privacy-updated">Last updated: December 8, 2026 · wayline.run</p>
             </div>
           </div>
 
@@ -57,6 +57,19 @@ export function PrivacyPage() {
                 room link can collaborate.
               </li>
               <li>
+                <strong>Account and subscription (optional):</strong> If you sign in, we store your
+                email address and your saved route list (titles, sport, distance, folders and
+                tags) so it syncs across devices. If you buy Wayline Pro, we store your plan,
+                its status and renewal or end dates, and the customer and subscription IDs our
+                payment provider gives us. We never receive or store card details.
+              </li>
+              <li>
+                <strong>Imported files:</strong> GPX, TCX and FIT files you import are read
+                inside your browser. The file itself is not uploaded. Only the route you choose
+                to create from it (waypoints and the track geometry) is saved to the room, like
+                any route you draw.
+              </li>
+              <li>
                 <strong>Optional location access:</strong> If you grant browser geolocation
                 permission, your coordinates are used solely to center the map on your current
                 location. Wayline does not track or store background location history.
@@ -70,11 +83,24 @@ export function PrivacyPage() {
             <ul>
               <li>
                 <strong>Supabase</strong> — optional passwordless email sign-in (magic link /
-                one-time code) and cloud synchronization for your saved route list.
+                one-time code), cloud synchronization for your saved route list, your Pro
+                subscription status, and (Pro only, if you turn it on) your encrypted Garmin
+                tokens.
+              </li>
+              <li>
+                <strong>Cloudflare</strong> — web application and API hosting (Workers) and
+                real-time route rooms (Durable Objects), including room contents and live cursor
+                positions.
               </li>
               <li>
                 <strong>Liveblocks</strong> — real-time multiplayer state and cursor
-                synchronization for route rooms.
+                synchronization for route rooms. Being retired: rooms are moving to Cloudflare,
+                and Liveblocks will be removed from this list once the move is complete.
+              </li>
+              <li>
+                <strong>Polar</strong> — payments for Wayline Pro, as merchant of record. Polar
+                processes your payment details and billing address; Wayline only receives your
+                subscription status, never your card details.
               </li>
               <li>
                 <strong>Mapbox</strong> — map tile rendering (Outdoors, Night, and Satellite
@@ -85,7 +111,8 @@ export function PrivacyPage() {
                 proxied through Wayline&apos;s server functions.
               </li>
               <li>
-                <strong>Vercel</strong> — web application and serverless API hosting.
+                <strong>Vercel</strong> — web application and serverless API hosting (being
+                replaced by Cloudflare).
               </li>
             </ul>
           </section>
@@ -105,9 +132,20 @@ export function PrivacyPage() {
                 your Garmin health metrics, wellness data, or recorded activity history.
               </li>
               <li>
+                <strong>Where Garmin tokens are kept:</strong> By default your Garmin OAuth tokens
+                are kept encrypted in a cookie in your browser only. If you have Wayline Pro and
+                turn on cross-device Garmin, the encrypted tokens are instead stored in your
+                Wayline account (Supabase) so Send to Garmin works on all your devices. They are
+                encrypted before they are stored, and are removed when you disconnect Garmin or
+                your Pro plan ends (they move back to that browser&apos;s cookie).
+              </li>
+              <li>
                 <strong>Third parties receiving Garmin data:</strong> Garmin OAuth tokens and
-                explicit course push payloads are handled exclusively by Wayline&apos;s serverless
-                functions hosted on <strong>Vercel</strong> in order to communicate directly with{' '}
+                explicit course push payloads are handled exclusively by Wayline&apos;s server
+                functions hosted on <strong>Cloudflare</strong> (previously{' '}
+                <strong>Vercel</strong>), with encrypted tokens stored in{' '}
+                <strong>Supabase</strong> only for the Pro cross-device option above, in order to
+                communicate directly with{' '}
                 <strong>Garmin International, Inc.</strong>&apos;s official APIs. No other
                 third-party vendor, integration partner, analytics provider, or AI service receives
                 Garmin user data.
@@ -136,8 +174,10 @@ export function PrivacyPage() {
               You can access, edit, or delete your saved routes at any time from the{' '}
               <em>My Routes</em> menu, export any route in standard GPX or TCX formats directly from
               the workspace, clear local browser preferences via your browser settings, and withdraw
-              Garmin consent at any time as described above. For privacy inquiries or full account
-              deletion requests, contact us via the project repository at{' '}
+              Garmin consent at any time as described above. You can cancel a Pro subscription at
+              any time from the billing portal (see our <a href="/terms">Terms of Service</a>).
+              For privacy inquiries or full account deletion requests, contact us via the project
+              repository at{' '}
               <a
                 href="https://github.com/cpdis/wayline"
                 target="_blank"
