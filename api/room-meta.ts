@@ -13,6 +13,10 @@ let cachedIndexHtml: string | null = null;
 let cachedIndexHtmlAt = 0;
 const INDEX_CACHE_TTL_MS = 5 * 60_000;
 
+/** Returns the built SPA `index.html` (with `<head>`), or null to fall back to standalone meta HTML. */
+export type IndexHtmlLoader = (origin: string) => Promise<string | null>;
+
+/** Vercel: fetch the deployed index.html over HTTP (cached per instance for five minutes). */
 async function loadBaseIndexHtml(origin: string): Promise<string | null> {
   const now = Date.now();
   if (cachedIndexHtml && now - cachedIndexHtmlAt < INDEX_CACHE_TTL_MS) {
@@ -87,6 +91,14 @@ function buildStandaloneHtml(meta: {
 }
 
 export async function GET(request: Request): Promise<Response> {
+  return renderRoomMeta(request, loadBaseIndexHtml);
+}
+
+/** Crawler-facing room page with route-specific Open Graph tags; the index.html source is injected. */
+export async function renderRoomMeta(
+  request: Request,
+  loadIndexHtml: IndexHtmlLoader
+): Promise<Response> {
   const reqUrl = new URL(request.url);
   const roomId = (reqUrl.searchParams.get('room') || '').trim();
   const origin =
@@ -96,7 +108,7 @@ export async function GET(request: Request): Promise<Response> {
 
   const [preview, baseHtml] = await Promise.all([
     ROOM_ID_RE.test(roomId) ? fetchRoutePreview(roomId) : Promise.resolve(null),
-    loadBaseIndexHtml(origin),
+    loadIndexHtml(origin),
   ]);
 
   const canonicalUrl = ROOM_ID_RE.test(roomId)
