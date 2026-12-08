@@ -43,6 +43,8 @@ export interface MapCanvasHandle {
   setHoverPoint: (lngLat: [number, number] | null) => void;
   /** Frames arbitrary [lng, lat] coordinates (e.g. an imported track preview). */
   fitCoords: (coords: [number, number][]) => void;
+  /** The MapLibre instance, for self-contained overlays (e.g. the loop generator preview). */
+  getMap: () => maplibregl.Map | null;
 }
 
 export interface BackgroundVariantOverlay {
@@ -735,6 +737,7 @@ export const MapCanvas = memo(
         zoomIn: () => mapRef.current?.zoomIn({ duration: 220 }),
         zoomOut: () => mapRef.current?.zoomOut({ duration: 220 }),
         resetNorth: () => mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 300 }),
+        getMap: () => mapRef.current,
         setHoverPoint: (lngLat: [number, number] | null) => {
           overlayRef.current?.setDot(lngLat, activeColorRef.current);
         },

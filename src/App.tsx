@@ -37,6 +37,7 @@ import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
 import { queueRoomSeed } from './lib/roomSeed';
 import { RoomSeedApplier } from './components/RoomSeedApplier';
 import { TrackDropOverlay, useTrackFileDrop } from './components/TrackFileDrop';
+import { useBilling } from './lib/entitlements';
 import type { ImportDoneInfo } from './components/ImportRouteDialog';
 import {
   buildRoutePreviewPayload,
@@ -85,6 +86,9 @@ const RoutesModal = lazyWithReload(
 );
 const ImportRouteDialog = lazyWithReload(() =>
   import('./components/ImportRouteDialog').then((m) => ({ default: m.ImportRouteDialog }))
+);
+const LoopGeneratorPanel = lazyWithReload(() =>
+  import('./components/LoopGeneratorPanel').then((m) => ({ default: m.LoopGeneratorPanel }))
 );
 const PrivacyPage = lazyWithReload(() =>
   import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
@@ -807,6 +811,16 @@ function RouteStudioWorkspace({
   }, []);
   const handleCloseImport = useCallback(() => setImportFile(null), []);
 
+  // Smart loop generator (Pro): hidden where billing is absent and in view-only rooms.
+  const { billingAvailable } = useBilling();
+  const [loopOpenRequested, setLoopOpenRequested] = useState(false);
+  const [loopPicking, setLoopPicking] = useState(false);
+  const showLoopGenerator = billingAvailable && canEditRoom;
+  const loopOpen = loopOpenRequested && showLoopGenerator;
+  const getLoopMap = useCallback(() => mapRef.current?.getMap() ?? null, []);
+  const handleToggleLoopGenerator = useCallback(() => setLoopOpenRequested((v) => !v), []);
+  const handleCloseLoopGenerator = useCallback(() => setLoopOpenRequested(false), []);
+
   // "Duplicate route": snapshot this room, open a fresh room id, replay it there (RoomSeedApplier)
   const handleDuplicateRoom = useCallback(() => {
     const freshId = generateRoomId();
@@ -907,7 +921,7 @@ function RouteStudioWorkspace({
 
       <MapCanvas
         ref={mapRef}
-        activeTool={activeTool}
+        activeTool={loopOpen && loopPicking ? 'select' : activeTool}
         basemap={basemap}
         isDark={theme.isDark}
         apiKeys={apiKeys}
@@ -999,6 +1013,8 @@ function RouteStudioWorkspace({
         onLocateMe={handleLocateMe}
         onResetNorth={handleResetNorth}
         onFitRoute={handleFitRoute}
+        onOpenLoopGenerator={showLoopGenerator ? handleToggleLoopGenerator : undefined}
+        loopGeneratorOpen={loopOpen}
       />
 
       <ElevationDrawer
@@ -1115,6 +1131,17 @@ function RouteStudioWorkspace({
               onPreview={handleImportPreview}
               onImported={handleImported}
               onClose={handleCloseImport}
+              onNotify={showToast}
+            />
+          )}
+          {loopOpen && (
+            <LoopGeneratorPanel
+              apiKeys={apiKeys}
+              unit={unit}
+              getMap={getLoopMap}
+              getActiveSegmentKeys={getActiveSegmentKeys}
+              onPickingChange={setLoopPicking}
+              onClose={handleCloseLoopGenerator}
               onNotify={showToast}
             />
           )}
