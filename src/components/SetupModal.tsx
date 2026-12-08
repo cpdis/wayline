@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Monitor, Moon, Sun, User, X } from 'lucide-react';
 import type { UserProfile } from '../types/route';
 import { COLLABORATOR_COLORS } from '../lib/config';
@@ -15,6 +15,16 @@ interface SetupModalProps {
   transportMode: SyncTransportMode;
   connectionState: ConnectionState;
   onSaveProfile: (profile: UserProfile) => void;
+  welcomeMode?: boolean;
+}
+
+function getPreviewInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0];
+  const second = parts[1];
+  if (!first) return '?';
+  if (!second) return first.slice(0, 2).toUpperCase();
+  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
 export function SetupModal({
@@ -27,9 +37,35 @@ export function SetupModal({
   transportMode,
   connectionState,
   onSaveProfile,
+  welcomeMode = false,
 }: SetupModalProps) {
   const [name, setName] = useState(profile.name);
   const [color, setColor] = useState(profile.color);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open || !welcomeMode) return;
+    const isCoarsePointer =
+      typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+    if (isCoarsePointer) return;
+    const el = nameInputRef.current;
+    if (el) {
+      el.focus();
+      el.select();
+    }
+  }, [open, welcomeMode]);
 
   if (!open) return null;
 
@@ -66,6 +102,8 @@ export function SetupModal({
     onClose();
   };
 
+  const previewInitials = getPreviewInitials(name || profile.name);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <form
@@ -73,12 +111,12 @@ export function SetupModal({
         style={{ maxWidth: 400 }}
         role="dialog"
         aria-modal="true"
-        aria-label="Profile & Settings"
+        aria-label={welcomeMode ? 'Welcome to Wayline' : 'Profile & Settings'}
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSave}
       >
         <div className="modal-header">
-          <h2>Profile &amp; Settings</h2>
+          <h2>{welcomeMode ? 'Welcome to Wayline' : 'Profile & Settings'}</h2>
           <button
             type="button"
             className="hud-btn icon-only"
@@ -90,6 +128,13 @@ export function SetupModal({
         </div>
 
         <div className="modal-body">
+          {welcomeMode && (
+            <p className="welcome-subtitle">
+              Pick a display name and color so friends can recognize your cursor and comments on the
+              map.
+            </p>
+          )}
+
           {/* Identity */}
           <div className="field-group">
             <div className="field-label">
@@ -97,14 +142,25 @@ export function SetupModal({
                 <User size={14} /> Display Name &amp; Color
               </span>
             </div>
-            <input
-              id="profile-name-input"
-              className="text-input"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Your name"
-            />
-            <div className="color-swatches" style={{ marginTop: 4 }}>
+            <div className="profile-name-row">
+              <div
+                className="profile-avatar-preview"
+                style={{ backgroundColor: color }}
+                aria-hidden="true"
+              >
+                {previewInitials}
+              </div>
+              <input
+                ref={nameInputRef}
+                id="profile-name-input"
+                className="text-input"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your name"
+                maxLength={32}
+              />
+            </div>
+            <div className="color-swatches" style={{ marginTop: 6 }}>
               {COLLABORATOR_COLORS.map((swatch) => (
                 <button
                   key={swatch}
@@ -118,99 +174,105 @@ export function SetupModal({
             </div>
           </div>
 
-          {/* Appearance (3-state: System / Light / Dark) */}
-          <div className="field-group">
-            <div className="field-label">
-              <span>Appearance</span>
-              {themePreference === 'system' && (
-                <span className="field-hint">
-                  System ({systemTheme === 'dark' ? 'Dark' : 'Light'})
-                </span>
-              )}
-            </div>
-            <div
-              className="segmented"
-              role="radiogroup"
-              aria-label="Color theme"
-              style={{ width: '100%' }}
-            >
-              {(
-                [
-                  { id: 'system', label: 'System', icon: Monitor },
-                  { id: 'light', label: 'Light', icon: Sun },
-                  { id: 'dark', label: 'Dark', icon: Moon },
-                ] as const
-              ).map(({ id, label, icon: Icon }) => {
-                const selected = themePreference === id;
-                return (
-                  <button
-                    key={id}
-                    id={`theme-${id}-btn`}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={`seg-item ${selected ? 'active' : ''}`}
-                    style={{ flex: 1, justifyContent: 'center' }}
-                    onClick={() => onChangeTheme(id)}
-                  >
-                    <Icon size={13.5} />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          {!welcomeMode && (
+            <>
+              {/* Appearance (3-state: System / Light / Dark) */}
+              <div className="field-group">
+                <div className="field-label">
+                  <span>Appearance</span>
+                  {themePreference === 'system' && (
+                    <span className="field-hint">
+                      System ({systemTheme === 'dark' ? 'Dark' : 'Light'})
+                    </span>
+                  )}
+                </div>
+                <div
+                  className="segmented"
+                  role="radiogroup"
+                  aria-label="Color theme"
+                  style={{ width: '100%' }}
+                >
+                  {(
+                    [
+                      { id: 'system', label: 'System', icon: Monitor },
+                      { id: 'light', label: 'Light', icon: Sun },
+                      { id: 'dark', label: 'Dark', icon: Moon },
+                    ] as const
+                  ).map(({ id, label, icon: Icon }) => {
+                    const selected = themePreference === id;
+                    return (
+                      <button
+                        key={id}
+                        id={`theme-${id}-btn`}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={`seg-item ${selected ? 'active' : ''}`}
+                        style={{ flex: 1, justifyContent: 'center' }}
+                        onClick={() => onChangeTheme(id)}
+                      >
+                        <Icon size={13.5} />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-          {/* Minimal green / yellow / red service status indicator */}
-          <div
-            className="info-box"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '10px 12px',
-            }}
-          >
-            <span style={{ fontWeight: 500, color: 'var(--ink-800)' }}>Sync Status</span>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 7,
-                fontSize: 12.5,
-                fontWeight: 600,
-                color: 'var(--ink-800)',
-              }}
-            >
-              <span
+              {/* Minimal green / yellow / red service status indicator */}
+              <div
+                className="info-box"
                 style={{
-                  width: 9,
-                  height: 9,
-                  borderRadius: 999,
-                  backgroundColor: statusDotColor,
-                  boxShadow: `0 0 0 3px color-mix(in srgb, ${statusDotColor} 22%, transparent)`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '10px 12px',
                 }}
-              />
-              {statusText}
-            </span>
-          </div>
+              >
+                <span style={{ fontWeight: 500, color: 'var(--ink-800)' }}>Sync Status</span>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: 'var(--ink-800)',
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 9,
+                      height: 9,
+                      borderRadius: 999,
+                      backgroundColor: statusDotColor,
+                      boxShadow: `0 0 0 3px color-mix(in srgb, ${statusDotColor} 22%, transparent)`,
+                    }}
+                  />
+                  {statusText}
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
-        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-          <a
-            href="/privacy"
-            className="field-hint"
-            style={{ textDecoration: 'none', color: 'var(--ink-500)', fontWeight: 500 }}
-          >
-            Privacy
-          </a>
+        <div className="modal-footer" style={{ justifyContent: welcomeMode ? 'flex-end' : 'space-between' }}>
+          {!welcomeMode && (
+            <a
+              href="/privacy"
+              className="field-hint"
+              style={{ textDecoration: 'none', color: 'var(--ink-500)', fontWeight: 500 }}
+            >
+              Privacy
+            </a>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button type="button" className="hud-btn" onClick={onClose}>
-              Cancel
+              {welcomeMode ? 'Skip' : 'Cancel'}
             </button>
             <button id="save-setup-btn" type="submit" className="hud-btn primary">
               <Check size={14.5} />
-              <span>Save</span>
+              <span>{welcomeMode ? 'Start Mapping' : 'Save'}</span>
             </button>
           </div>
         </div>

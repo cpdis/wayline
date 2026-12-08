@@ -2331,6 +2331,177 @@ a,
   animation: spin 0.9s linear infinite;
 }
 
+/* ---------- First-Load Welcome Profile & Coachmark Popovers ---------- */
+
+.welcome-subtitle {
+  margin: -4px 0 0;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--ink-600);
+}
+
+.profile-name-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.profile-avatar-preview {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+  transition: background-color 140ms var(--ease);
+}
+
+.coachmark-popover {
+  position: fixed;
+  z-index: 35;
+  width: 276px;
+  max-width: calc(100vw - 24px);
+  padding: 13px 14px 12px;
+  border-radius: 14px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-float);
+  color: var(--ink-950);
+  animation: coachmarkIn 210ms var(--ease);
+}
+
+@keyframes coachmarkIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.coachmark-caret {
+  position: absolute;
+  top: -6px;
+  width: 11px;
+  height: 11px;
+  transform: translateX(-50%) rotate(45deg);
+  background: var(--surface-solid);
+  border-top: 1px solid var(--border-strong);
+  border-left: 1px solid var(--border-strong);
+  border-top-left-radius: 2px;
+  pointer-events: none;
+}
+
+.coachmark-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.coachmark-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.coachmark-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--ink-950);
+}
+
+.coachmark-close {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-400);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-right: -4px;
+  transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+
+.coachmark-close:hover {
+  background: var(--surface-hover);
+  color: var(--ink-800);
+}
+
+.coachmark-body {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--ink-600);
+}
+
+.coachmark-footer {
+  margin-top: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.coachmark-btn-ghost {
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-600);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+
+.coachmark-btn-ghost:hover {
+  background: var(--surface-hover);
+  color: var(--ink-950);
+}
+
+.coachmark-btn-action {
+  height: 28px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms var(--ease), transform 100ms var(--ease);
+}
+
+.coachmark-btn-action:hover {
+  background: var(--accent-hover);
+}
+
+.coachmark-btn-action:active {
+  transform: scale(0.97);
+}
+
 /* ---------- Mobile-Native Touch & Reduced-Motion Polish (aiforui.dev) ---------- */
 
 @media (pointer: coarse) {

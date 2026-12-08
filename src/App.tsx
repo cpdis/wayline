@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, Sparkles } from 'lucide-react';
+import { Eye, Route, Sparkles, Watch } from 'lucide-react';
 import type {
   ActiveTool,
   ApiKeysConfig,
@@ -20,11 +20,15 @@ import type {
 } from './types/route';
 import {
   generateRoomId,
+  hasStoredUserProfile,
   loadApiKeys,
   loadDistanceUnit,
+  loadOnboardingState,
   loadUserProfile,
+  type OnboardingState,
   resolveRoomIdFromUrl,
   saveDistanceUnit,
+  saveOnboardingState,
   saveUserProfile,
 } from './lib/config';
 import { RouteEngine, type VariantInput } from './lib/routeEngine';
@@ -51,6 +55,7 @@ import { TopHud } from './components/TopHud';
 import { VariantBar } from './components/VariantBar';
 import { FloatingTools } from './components/FloatingTools';
 import { ElevationDrawer, type ComparisonVariantSeries } from './components/ElevationDrawer';
+import { CoachmarkPopover } from './components/CoachmarkPopover';
 import {
   MapCanvas,
   type BackgroundVariantOverlay,
@@ -119,6 +124,8 @@ function RouteStudioWorkspace({
   profile,
   apiKeys,
   onSaveProfile,
+  onboarding,
+  onUpdateOnboarding,
   theme,
   savedRoutes,
   onSelectRoom,
@@ -128,6 +135,8 @@ function RouteStudioWorkspace({
   profile: UserProfile;
   apiKeys: ApiKeysConfig;
   onSaveProfile: (profile: UserProfile) => void;
+  onboarding: OnboardingState;
+  onUpdateOnboarding: (patch: Partial<OnboardingState>) => void;
   theme: ReturnType<typeof useTheme>;
   savedRoutes: ReturnType<typeof useSavedRoutes>;
   onSelectRoom: (nextRoomId: string) => void;
@@ -197,9 +206,12 @@ function RouteStudioWorkspace({
     return { hasParam: true, openExport: false, toast: detail };
   });
 
-  const [setupOpen, setSetupOpen] = useState(false);
+  const shouldShowWelcomeOnLoad = !onboarding.profileCompleted && !initialGarminReturn.openExport;
+  const [setupOpen, setSetupOpen] = useState(() => shouldShowWelcomeOnLoad);
+  const [setupWelcomeMode, setSetupWelcomeMode] = useState(() => shouldShowWelcomeOnLoad);
   const [exportOpen, setExportOpen] = useState(() => initialGarminReturn.openExport);
   const [routesOpen, setRoutesOpen] = useState(false);
+  const [activeHint, setActiveHint] = useState<'routes' | 'export' | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [toast, setToast] = useState<string | null>(() => initialGarminReturn.toast);
 
@@ -626,12 +638,74 @@ function RouteStudioWorkspace({
     handleToolChange('draw');
   }, [handleToolChange]);
 
-  const handleOpenExport = useCallback(() => setExportOpen(true), []);
+  const handleOpenExport = useCallback(() => {
+    setActiveHint((prev) => (prev === 'export' ? null : prev));
+    if (!onboarding.exportHintDismissed) {
+      onUpdateOnboarding({ exportHintDismissed: true });
+    }
+    setExportOpen(true);
+  }, [onboarding.exportHintDismissed, onUpdateOnboarding]);
   const handleCloseExport = useCallback(() => setExportOpen(false), []);
-  const handleOpenSetup = useCallback(() => setSetupOpen(true), []);
-  const handleCloseSetup = useCallback(() => setSetupOpen(false), []);
-  const handleOpenRoutes = useCallback(() => setRoutesOpen(true), []);
+
+  const handleOpenSetup = useCallback(() => {
+    setSetupWelcomeMode(false);
+    setSetupOpen(true);
+  }, []);
+  const handleCloseSetup = useCallback(() => {
+    setSetupOpen(false);
+    setSetupWelcomeMode(false);
+    if (!onboarding.profileCompleted) {
+      onUpdateOnboarding({ profileCompleted: true });
+    }
+  }, [onboarding.profileCompleted, onUpdateOnboarding]);
+
+  const handleOpenRoutes = useCallback(() => {
+    setActiveHint((prev) => (prev === 'routes' ? null : prev));
+    if (!onboarding.routesHintDismissed) {
+      onUpdateOnboarding({ routesHintDismissed: true });
+    }
+    setRoutesOpen(true);
+  }, [onboarding.routesHintDismissed, onUpdateOnboarding]);
   const handleCloseRoutes = useCallback(() => setRoutesOpen(false), []);
+
+  const handleDismissHint = useCallback(() => {
+    if (activeHint === 'routes') {
+      onUpdateOnboarding({ routesHintDismissed: true });
+    } else if (activeHint === 'export') {
+      onUpdateOnboarding({ exportHintDismissed: true });
+    }
+    setActiveHint(null);
+  }, [activeHint, onUpdateOnboarding]);
+
+  const anyModalOpen = setupOpen || exportOpen || routesOpen;
+
+  // Sequentially surface contextual tips for My Routes (top-left) and Garmin/GPX export (top-right)
+  useEffect(() => {
+    if (anyModalOpen || !onboarding.profileCompleted || activeHint !== null) return;
+
+    if (!onboarding.routesHintDismissed) {
+      const delayMs = waypoints.length >= 1 ? 2200 : 5000;
+      const timer = window.setTimeout(() => {
+        setActiveHint('routes');
+      }, delayMs);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (!onboarding.exportHintDismissed) {
+      const delayMs = waypoints.length >= 2 ? 2000 : 10000;
+      const timer = window.setTimeout(() => {
+        setActiveHint('export');
+      }, delayMs);
+      return () => window.clearTimeout(timer);
+    }
+  }, [
+    anyModalOpen,
+    activeHint,
+    onboarding.profileCompleted,
+    onboarding.routesHintDismissed,
+    onboarding.exportHintDismissed,
+    waypoints.length,
+  ]);
 
   const handleZoomIn = useCallback(() => mapRef.current?.zoomIn(), []);
   const handleZoomOut = useCallback(() => mapRef.current?.zoomOut(), []);
@@ -669,9 +743,9 @@ function RouteStudioWorkspace({
   const handleSaveProfileWithToast = useCallback(
     (p: UserProfile) => {
       onSaveProfile(p);
-      showToast(`Saved profile as ${p.name}`);
+      showToast(setupWelcomeMode ? `Welcome, ${p.name}!` : `Saved profile as ${p.name}`);
     },
-    [onSaveProfile, showToast]
+    [onSaveProfile, setupWelcomeMode, showToast]
   );
 
   return (
@@ -780,6 +854,37 @@ function RouteStudioWorkspace({
         onHoverPoint={handleHoverPoint}
       />
 
+      {/* Contextual onboarding coachmarks pointing at top-left Routes and top-right GPX/Garmin */}
+      {!anyModalOpen && activeHint === 'routes' && (
+        <CoachmarkPopover
+          targetId="open-routes-btn"
+          align="left"
+          icon={<Route size={15} strokeWidth={2.2} />}
+          title="Save & sync your routes"
+          description={
+            savedRoutes.user
+              ? 'Your routes are saved here and synced to your account across devices.'
+              : 'Your routes are saved here automatically. Sign in with email to save and sync them across devices.'
+          }
+          actionLabel="My Routes"
+          onAction={handleOpenRoutes}
+          onDismiss={handleDismissHint}
+        />
+      )}
+
+      {!anyModalOpen && activeHint === 'export' && (
+        <CoachmarkPopover
+          targetId="export-gpx-btn"
+          align="right"
+          icon={<Watch size={15} strokeWidth={2.2} />}
+          title="Send straight to Garmin"
+          description="Download a GPX file or connect Garmin Connect here to send your course directly to your watch."
+          actionLabel={waypoints.length >= 2 ? 'Open Export' : undefined}
+          onAction={waypoints.length >= 2 ? handleOpenExport : undefined}
+          onDismiss={handleDismissHint}
+        />
+      )}
+
       {/* Mount modals only while open (Phase 3d) */}
       <Suspense fallback={null}>
         {setupOpen && (
@@ -793,6 +898,7 @@ function RouteStudioWorkspace({
             transportMode={transportMode}
             connectionState={connectionState}
             onSaveProfile={handleSaveProfileWithToast}
+            welcomeMode={setupWelcomeMode}
           />
         )}
 
@@ -848,7 +954,14 @@ export default function App() {
   const [roomId, setRoomId] = useState<string>(() =>
     isPrivacyRoute ? '' : resolveRoomIdFromUrl()
   );
-  const [profile, setProfile] = useState<UserProfile>(() => loadUserProfile());
+  const [initialSession] = useState(() => {
+    const hadStoredProfile = hasStoredUserProfile();
+    const initialProfile = loadUserProfile();
+    const initialOnboarding = loadOnboardingState(hadStoredProfile);
+    return { initialProfile, initialOnboarding };
+  });
+  const [profile, setProfile] = useState<UserProfile>(initialSession.initialProfile);
+  const [onboarding, setOnboarding] = useState<OnboardingState>(initialSession.initialOnboarding);
   const [apiKeys, setApiKeys] = useState<ApiKeysConfig>(() => loadApiKeys());
   const theme = useTheme();
   const savedRoutes = useSavedRoutes();
@@ -885,6 +998,14 @@ export default function App() {
   const handleSaveProfile = useCallback((next: UserProfile) => {
     saveUserProfile(next);
     setProfile(next);
+  }, []);
+
+  const handleUpdateOnboarding = useCallback((patch: Partial<OnboardingState>) => {
+    setOnboarding((prev) => {
+      const next = { ...prev, ...patch };
+      saveOnboardingState(next);
+      return next;
+    });
   }, []);
 
   const [liveblocksDisabled, setLiveblocksDisabled] = useState(false);
@@ -924,6 +1045,8 @@ export default function App() {
             profile={profile}
             apiKeys={apiKeys}
             onSaveProfile={handleSaveProfile}
+            onboarding={onboarding}
+            onUpdateOnboarding={handleUpdateOnboarding}
             theme={theme}
             savedRoutes={savedRoutes}
             onSelectRoom={handleSelectRoom}
@@ -941,6 +1064,8 @@ export default function App() {
         profile={profile}
         apiKeys={apiKeys}
         onSaveProfile={handleSaveProfile}
+        onboarding={onboarding}
+        onUpdateOnboarding={handleUpdateOnboarding}
         theme={theme}
         savedRoutes={savedRoutes}
         onSelectRoom={handleSelectRoom}

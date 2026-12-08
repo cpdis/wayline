@@ -4,6 +4,13 @@ import { getLastOpenedRoomId } from './savedRoutes';
 const STORAGE_KEYS_CONFIG = 'wayline:api_keys_v1';
 const STORAGE_USER_PROFILE = 'wayline:user_profile_v1';
 const STORAGE_UNIT = 'wayline:distance_unit_v1';
+const STORAGE_ONBOARDING = 'wayline:onboarding_v1';
+
+export interface OnboardingState {
+  profileCompleted: boolean;
+  routesHintDismissed: boolean;
+  exportHintDismissed: boolean;
+}
 
 export const COLLABORATOR_COLORS = [
   '#2563EB', // Cobalt
@@ -160,4 +167,44 @@ export function loadDistanceUnit(): DistanceUnit {
 
 export function saveDistanceUnit(unit: DistanceUnit): void {
   localStorage.setItem(STORAGE_UNIT, unit);
+}
+
+export function hasStoredUserProfile(): boolean {
+  try {
+    return Boolean(localStorage.getItem(STORAGE_USER_PROFILE));
+  } catch {
+    return false;
+  }
+}
+
+export function saveOnboardingState(state: OnboardingState): void {
+  try {
+    localStorage.setItem(STORAGE_ONBOARDING, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota or private mode restrictions
+  }
+}
+
+export function loadOnboardingState(hadStoredProfile: boolean): OnboardingState {
+  try {
+    const raw = localStorage.getItem(STORAGE_ONBOARDING);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<OnboardingState>;
+      return {
+        profileCompleted: Boolean(parsed.profileCompleted),
+        routesHintDismissed: Boolean(parsed.routesHintDismissed),
+        exportHintDismissed: Boolean(parsed.exportHintDismissed),
+      };
+    }
+  } catch {
+    // Fall back to defaults
+  }
+
+  const initial: OnboardingState = {
+    profileCompleted: hadStoredProfile,
+    routesHintDismissed: false,
+    exportHintDismissed: false,
+  };
+  saveOnboardingState(initial);
+  return initial;
 }
