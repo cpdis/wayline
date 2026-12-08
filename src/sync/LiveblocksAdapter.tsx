@@ -40,6 +40,7 @@ import {
   RoomDocumentContext,
   RoomPresenceStoreContext,
   sanitizeHexColor,
+  type AppendWaypointInput,
   type ConnectionState,
   type MutablePresenceStore,
   type RoomActionsContextValue,
@@ -485,6 +486,43 @@ function LiveblocksBridge({
     [addWaypointMut]
   );
 
+  // One mutation, so Liveblocks records the whole batch as a single history (undo) entry.
+  const appendWaypointsMut = useMutation(
+    ({ storage }, variantId: string, points: AppendWaypointInput[]) => {
+      if (points.length === 0) return;
+      const added: Waypoint[] = points.map((p) => ({
+        id: createId('wp'),
+        lng: p.lng,
+        lat: p.lat,
+        modeFromPrev: p.mode,
+      }));
+
+      if (variantId === MAIN_VARIANT_ID) {
+        const byId = storage.get('waypointsById');
+        for (const wp of added) byId.set(wp.id, wp);
+        const order = ensureWaypointOrderList(storage);
+        for (const wp of added) order.push(wp.id);
+        return;
+      }
+
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      varMap.set(variantId, {
+        ...existing,
+        waypoints: [...existing.waypoints, ...added],
+      });
+    },
+    []
+  );
+
+  const appendWaypoints = useCallback(
+    (points: AppendWaypointInput[]) => {
+      appendWaypointsMut(activeVariantIdRef.current, points);
+    },
+    [appendWaypointsMut]
+  );
+
   const insertWaypointAtMut = useMutation(
     (
       { storage },
@@ -914,6 +952,7 @@ function LiveblocksBridge({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
@@ -945,6 +984,7 @@ function LiveblocksBridge({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,

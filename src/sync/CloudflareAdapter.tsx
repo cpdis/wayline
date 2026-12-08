@@ -24,6 +24,7 @@ import {
   RoomActionsContext,
   RoomDocumentContext,
   RoomPresenceStoreContext,
+  type AppendWaypointInput,
   type RoomAccessActions,
   type RoomAccessOutcome,
   type RoomActionsContextValue,
@@ -289,6 +290,10 @@ function CloudflareBridge({
       controller.addWaypoint(activeVariantIdRef.current, lng, lat, mode),
     [controller]
   );
+  const appendWaypoints = useCallback(
+    (points: AppendWaypointInput[]) => controller.appendWaypoints(activeVariantIdRef.current, points),
+    [controller]
+  );
   const insertWaypointAt = useCallback(
     (index: number, lng: number, lat: number, mode?: RoutingMode) =>
       controller.insertWaypointAt(activeVariantIdRef.current, index, lng, lat, mode),
@@ -432,6 +437,7 @@ function CloudflareBridge({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
@@ -466,6 +472,7 @@ function CloudflareBridge({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,

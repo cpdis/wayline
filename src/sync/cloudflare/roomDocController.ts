@@ -360,6 +360,25 @@ export class RoomDocController {
     });
   }
 
+  /** Appends every point in one transaction, so it is one undo step and one sync update. */
+  appendWaypoints(variantId: string, points: readonly { lng: number; lat: number; mode: RoutingMode }[]): void {
+    if (points.length === 0) return;
+    this.edit(() => {
+      const added: Waypoint[] = points.map((p) => ({
+        id: createId('wp'),
+        lng: p.lng,
+        lat: p.lat,
+        modeFromPrev: p.mode,
+      }));
+      if (variantId === MAIN_VARIANT_ID) {
+        for (const wp of added) this.roots.waypointsById.set(wp.id, wp);
+        this.roots.waypointOrder.push(added.map((wp) => wp.id));
+        return;
+      }
+      this.updateVariant(variantId, (v) => ({ ...v, waypoints: [...v.waypoints, ...added] }));
+    });
+  }
+
   insertWaypointAt(variantId: string, index: number, lng: number, lat: number, mode?: RoutingMode): void {
     this.edit(() => {
       const id = createId('wp');

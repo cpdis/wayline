@@ -20,6 +20,7 @@ import {
   RoomDocumentContext,
   RoomPresenceStoreContext,
   sanitizeHexColor,
+  type AppendWaypointInput,
   type MutablePresenceStore,
   type RoomActionsContextValue,
   type RoomDocumentContextValue,
@@ -567,6 +568,18 @@ export function LocalRoomShell({
     [updateTargetWaypoints]
   );
 
+  // One commit, so one undo step and one broadcast for the whole batch.
+  const appendWaypoints = useCallback(
+    (points: AppendWaypointInput[]) => {
+      if (points.length === 0) return;
+      updateTargetWaypoints((list) => [
+        ...list,
+        ...points.map((p) => ({ id: createId('wp'), lng: p.lng, lat: p.lat, modeFromPrev: p.mode })),
+      ]);
+    },
+    [updateTargetWaypoints]
+  );
+
   const insertWaypointAt = useCallback(
     (index: number, lng: number, lat: number, mode?: RoutingMode) => {
       updateTargetWaypoints((list, d) => {
@@ -850,6 +863,7 @@ export function LocalRoomShell({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
@@ -881,6 +895,7 @@ export function LocalRoomShell({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,

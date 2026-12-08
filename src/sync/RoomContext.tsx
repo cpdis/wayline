@@ -239,6 +239,13 @@ export interface RoomDocumentContextValue extends RoomAccessState {
   canRedo: boolean;
 }
 
+/** One point for `appendWaypoints`: the mode is the leg from the previous point. */
+export interface AppendWaypointInput {
+  lng: number;
+  lat: number;
+  mode: RoutingMode;
+}
+
 export interface RoomActionsContextValue extends RoomAccessActions {
   updatePresence: (patch: Partial<UserPresence>) => void;
   setTitle: (title: string) => void;
@@ -259,6 +266,12 @@ export interface RoomActionsContextValue extends RoomAccessActions {
   adoptVariantAsMain: (id: string) => void;
 
   addWaypoint: (lng: number, lat: number, mode?: RoutingMode) => void;
+  /**
+   * Appends several points to the end of the active route (Main or the active variant) as ONE
+   * undoable edit and one sync write. Used by "Add to the end of this route" on import, where N
+   * separate `addWaypoint` calls would mean N undo steps (and overflow the Local 40-step history).
+   */
+  appendWaypoints: (points: AppendWaypointInput[]) => void;
   insertWaypointAt: (index: number, lng: number, lat: number, mode?: RoutingMode) => void;
   moveWaypoint: (id: string, lng: number, lat: number) => void;
   removeWaypoint: (id: string) => void;
