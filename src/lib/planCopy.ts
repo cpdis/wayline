@@ -174,10 +174,10 @@ export const PRO_FEATURES: readonly ProFeatureLine[] = [
   { text: 'View-only share links and room locking', comingSoon: false },
   { text: 'GPX, FIT and TCX import to remix with friends', comingSoon: false },
   { text: 'Garmin connected once, on all your devices', comingSoon: false },
+  { text: 'Personal and crew heatmaps', comingSoon: false },
   { text: 'Water fountain, toilet and cafe map overlay', comingSoon: true },
   { text: 'Surface and gradient route colouring', comingSoon: true },
   { text: 'Race-day pace and aid-station ETA cards', comingSoon: true },
   { text: 'Variant voting for your group', comingSoon: true },
-  { text: 'Personal and crew heatmaps', comingSoon: true },
   { text: 'Smart loop generator', comingSoon: true },
 ];
