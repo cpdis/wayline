@@ -1,6 +1,5 @@
 import {
   Component,
-  lazy,
   Suspense,
   type ReactNode,
   useCallback,
@@ -41,6 +40,11 @@ import {
   publishRoutePreview,
 } from './lib/routePreview';
 import {
+  consumeReopenModal,
+  isChunkLoadError,
+  lazyWithReload,
+} from './lib/lazyWithReload';
+import {
   MAIN_ROUTE_COLOR,
   MAIN_VARIANT_ID,
   selectSlowOthers,
@@ -62,17 +66,20 @@ import {
   type MapCanvasHandle,
 } from './components/MapCanvas';
 
-// Code-split modals and secondary pages so the initial route-studio bundle stays lean (Phase 3d / 4)
-const SetupModal = lazy(() =>
-  import('./components/SetupModal').then((m) => ({ default: m.SetupModal }))
+// Code-split modals and secondary pages with stale-deploy auto-recovery
+const SetupModal = lazyWithReload(
+  () => import('./components/SetupModal').then((m) => ({ default: m.SetupModal })),
+  'setup'
 );
-const ExportModal = lazy(() =>
-  import('./components/ExportModal').then((m) => ({ default: m.ExportModal }))
+const ExportModal = lazyWithReload(
+  () => import('./components/ExportModal').then((m) => ({ default: m.ExportModal })),
+  'export'
 );
-const RoutesModal = lazy(() =>
-  import('./components/RoutesModal').then((m) => ({ default: m.RoutesModal }))
+const RoutesModal = lazyWithReload(
+  () => import('./components/RoutesModal').then((m) => ({ default: m.RoutesModal })),
+  'routes'
 );
-const PrivacyPage = lazy(() =>
+const PrivacyPage = lazyWithReload(() =>
   import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
 );
 
@@ -94,27 +101,61 @@ class SyncErrorBoundary extends Component<
 
   render() {
     if (this.state.error) {
+      const chunkErr = isChunkLoadError(this.state.error);
       return (
         <div className="loading-screen">
           <div className="loading-card" style={{ flexDirection: 'column', alignItems: 'flex-start', maxWidth: 420 }}>
-            <div className="loading-title">Live sync temporarily unavailable</div>
+            <div className="loading-title">
+              {chunkErr ? 'Wayline was just updated' : 'Live sync temporarily unavailable'}
+            </div>
             <div style={{ fontSize: 12.5, color: 'var(--ink-600)', lineHeight: 1.5 }}>
-              {this.state.error.message || 'Unable to connect to live multiplayer right now.'}
+              {chunkErr
+                ? 'A newer version of Wayline is live. Reload to continue with your route intact.'
+                : this.state.error.message || 'Unable to connect to live multiplayer right now.'}
             </div>
             <button
               type="button"
               className="hud-btn primary"
               onClick={() => {
+                if (chunkErr) {
+                  window.location.reload();
+                  return;
+                }
                 this.setState({ error: null });
                 this.props.onResetToLocal();
               }}
             >
-              Continue in Local Mode
+              {chunkErr ? 'Reload Page' : 'Continue in Local Mode'}
             </button>
           </div>
         </div>
       );
     }
+    return this.props.children;
+  }
+}
+
+class ModalErrorBoundary extends Component<
+  { onRecover: (message: string) => void; children: ReactNode },
+  ErrorBoundaryState
+> {
+  state: ErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    this.setState({ error: null });
+    this.props.onRecover(
+      isChunkLoadError(error)
+        ? 'Wayline was just updated or is offline — reload to open this panel.'
+        : 'Something went wrong opening that panel. Please try again.'
+    );
+  }
+
+  render() {
+    if (this.state.error) return null;
     return this.props.children;
   }
 }
@@ -206,11 +247,15 @@ function RouteStudioWorkspace({
     return { hasParam: true, openExport: false, toast: detail };
   });
 
-  const shouldShowWelcomeOnLoad = !onboarding.profileCompleted && !initialGarminReturn.openExport;
-  const [setupOpen, setSetupOpen] = useState(() => shouldShowWelcomeOnLoad);
+  const [reopenModal] = useState(() => consumeReopenModal());
+  const shouldShowWelcomeOnLoad =
+    !onboarding.profileCompleted && !initialGarminReturn.openExport && !reopenModal;
+  const [setupOpen, setSetupOpen] = useState(() => shouldShowWelcomeOnLoad || reopenModal === 'setup');
   const [setupWelcomeMode, setSetupWelcomeMode] = useState(() => shouldShowWelcomeOnLoad);
-  const [exportOpen, setExportOpen] = useState(() => initialGarminReturn.openExport);
-  const [routesOpen, setRoutesOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(
+    () => initialGarminReturn.openExport || reopenModal === 'export'
+  );
+  const [routesOpen, setRoutesOpen] = useState(() => reopenModal === 'routes');
   const [activeHint, setActiveHint] = useState<'routes' | 'export' | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [toast, setToast] = useState<string | null>(() => initialGarminReturn.toast);
@@ -668,6 +713,17 @@ function RouteStudioWorkspace({
   }, [onboarding.routesHintDismissed, onUpdateOnboarding]);
   const handleCloseRoutes = useCallback(() => setRoutesOpen(false), []);
 
+  const handleModalRecover = useCallback(
+    (message: string) => {
+      setSetupOpen(false);
+      setSetupWelcomeMode(false);
+      setExportOpen(false);
+      setRoutesOpen(false);
+      showToast(message);
+    },
+    [showToast]
+  );
+
   const handleDismissHint = useCallback(() => {
     if (activeHint === 'routes') {
       onUpdateOnboarding({ routesHintDismissed: true });
@@ -886,57 +942,59 @@ function RouteStudioWorkspace({
       )}
 
       {/* Mount modals only while open (Phase 3d) */}
-      <Suspense fallback={null}>
-        {setupOpen && (
-          <SetupModal
-            open={setupOpen}
-            onClose={handleCloseSetup}
-            profile={profile}
-            themePreference={theme.preference}
-            systemTheme={theme.systemTheme}
-            onChangeTheme={theme.setPreference}
-            transportMode={transportMode}
-            connectionState={connectionState}
-            onSaveProfile={handleSaveProfileWithToast}
-            welcomeMode={setupWelcomeMode}
-          />
-        )}
+      <ModalErrorBoundary onRecover={handleModalRecover}>
+        <Suspense fallback={null}>
+          {setupOpen && (
+            <SetupModal
+              open={setupOpen}
+              onClose={handleCloseSetup}
+              profile={profile}
+              themePreference={theme.preference}
+              systemTheme={theme.systemTheme}
+              onChangeTheme={theme.setPreference}
+              transportMode={transportMode}
+              connectionState={connectionState}
+              onSaveProfile={handleSaveProfileWithToast}
+              welcomeMode={setupWelcomeMode}
+            />
+          )}
 
-        {exportOpen && (
-          <ExportModal
-            open={exportOpen}
-            onClose={handleCloseExport}
-            meta={exportMeta}
-            segments={activeSegments}
-            comments={comments}
-            unit={unit}
-            onExported={showToast}
-          />
-        )}
+          {exportOpen && (
+            <ExportModal
+              open={exportOpen}
+              onClose={handleCloseExport}
+              meta={exportMeta}
+              segments={activeSegments}
+              comments={comments}
+              unit={unit}
+              onExported={showToast}
+            />
+          )}
 
-        {routesOpen && (
-          <RoutesModal
-            open={routesOpen}
-            onClose={handleCloseRoutes}
-            currentRoomId={roomId}
-            routes={savedRoutes.routes}
-            unit={unit}
-            user={savedRoutes.user}
-            authLoading={savedRoutes.authLoading}
-            syncing={savedRoutes.syncing}
-            isCloudEnabled={savedRoutes.isCloudEnabled}
-            onSelectRoom={onSelectRoom}
-            onCreateNewRoom={onCreateNewRoom}
-            onTogglePin={savedRoutes.togglePin}
-            onRemoveRoute={savedRoutes.removeRoute}
-            onSendMagicLink={savedRoutes.sendMagicLink}
-            onVerifyEmailCode={savedRoutes.verifyEmailCode}
-            onSignOut={savedRoutes.signOut}
-            onRefreshCloud={savedRoutes.refreshCloud}
-            onNotify={showToast}
-          />
-        )}
-      </Suspense>
+          {routesOpen && (
+            <RoutesModal
+              open={routesOpen}
+              onClose={handleCloseRoutes}
+              currentRoomId={roomId}
+              routes={savedRoutes.routes}
+              unit={unit}
+              user={savedRoutes.user}
+              authLoading={savedRoutes.authLoading}
+              syncing={savedRoutes.syncing}
+              isCloudEnabled={savedRoutes.isCloudEnabled}
+              onSelectRoom={onSelectRoom}
+              onCreateNewRoom={onCreateNewRoom}
+              onTogglePin={savedRoutes.togglePin}
+              onRemoveRoute={savedRoutes.removeRoute}
+              onSendMagicLink={savedRoutes.sendMagicLink}
+              onVerifyEmailCode={savedRoutes.verifyEmailCode}
+              onSignOut={savedRoutes.signOut}
+              onRefreshCloud={savedRoutes.refreshCloud}
+              onNotify={showToast}
+            />
+          )}
+        </Suspense>
+      </ModalErrorBoundary>
 
       {toast && (
         <div className="toast" role="status" aria-live="polite">
