@@ -24,15 +24,23 @@ LIVEBLOCKS_SECRET_KEY=
 ADMIN_TOKEN=
 
 # Phase 2: accounts, billing (Polar) and room access
+# Billing answers 503 (and the SPA hides its upgrade UI) until SUPABASE_URL, the service role key,
+# the access token, the webhook secret, POLAR_SERVER and a valid active product are all set.
+# Service role key: verifies entitlements and applies webhook events. Never ship it to the client.
 SUPABASE_SERVICE_ROLE_KEY=
+# Organization access token with scopes checkouts:write, customer_sessions:write,
+# subscriptions:read, subscriptions:write. Sandbox and production tokens are different.
 POLAR_ACCESS_TOKEN=
+# Signing secret of the webhook endpoint (whsec_...), from the same environment as the token.
 POLAR_WEBHOOK_SECRET=
-# "sandbox" or "production"
+# "sandbox" or "production" (required; picks sandbox-api.polar.sh or api.polar.sh)
 POLAR_SERVER=
-# Product new checkouts use (Founding Runner now, Standard later)
+# Product new checkouts use (Founding Runner now, Standard later). Must equal one of the two below.
 POLAR_ACTIVE_PRODUCT_ID=
 # Founding and Standard product ids; only these grant Pro
 POLAR_FOUNDING_PRODUCT_ID=
 POLAR_STANDARD_PRODUCT_ID=
+# Local smoke tests only: loopback URL of a mock Polar API (ignored unless 127.0.0.1/localhost).
+POLAR_API_URL=
 # Random 32+ byte secret signing short-lived room tickets
 ROOM_TICKET_SECRET=

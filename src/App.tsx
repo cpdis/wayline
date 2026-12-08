@@ -58,6 +58,7 @@ import { TopHud } from './components/TopHud';
 import { VariantBar } from './components/VariantBar';
 import { FloatingTools } from './components/FloatingTools';
 import { ElevationDrawer, type ComparisonVariantSeries } from './components/ElevationDrawer';
+import { BillingHost } from './components/BillingHost';
 import { CoachmarkPopover } from './components/CoachmarkPopover';
 import {
   MapCanvas,
@@ -1022,6 +1023,9 @@ function RouteStudioWorkspace({
               onNotify={showToast}
             />
           )}
+
+          {/* Wayline Pro prompt + return from checkout; renders nothing where billing is absent */}
+          <BillingHost onNotify={showToast} onRequestSignIn={handleOpenRoutes} />
         </Suspense>
       </ModalErrorBoundary>
 

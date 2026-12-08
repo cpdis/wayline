@@ -19,6 +19,8 @@ export interface Env {
   MAPBOX_TOKEN?: string;
   POLAR_ACCESS_TOKEN?: string;
   POLAR_ACTIVE_PRODUCT_ID?: string;
+  /** Local smoke tests only: loopback URL of a mock Polar API. Ignored unless it is loopback. */
+  POLAR_API_URL?: string;
   POLAR_FOUNDING_PRODUCT_ID?: string;
   POLAR_SERVER?: string;
   POLAR_STANDARD_PRODUCT_ID?: string;
