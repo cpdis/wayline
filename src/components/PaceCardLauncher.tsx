@@ -1,0 +1,55 @@
+import { memo, Suspense, useCallback, useState } from 'react';
+import { Timer } from 'lucide-react';
+import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
+import { openUpgrade, useBilling } from '../lib/entitlements';
+import { lazyWithReload } from '../lib/lazyWithReload';
+import { useRoomDocument } from '../sync/RoomContext';
+import './proTools.css';
+
+const PaceCardModal = lazyWithReload(() =>
+  import('./PaceCardModal').then((m) => ({ default: m.PaceCardModal }))
+);
+
+interface PaceCardLauncherProps {
+  segments: RouteSegment[];
+  sport: Sport;
+  unit: DistanceUnit;
+}
+
+/**
+ * "Pace" button in the course-stats drawer. Pro opens the race-day pace card; free users see a
+ * Pro badge and the upgrade prompt; nothing renders where billing is unavailable. Available in
+ * view-only rooms: the card never changes the room.
+ */
+export const PaceCardLauncher = memo(function PaceCardLauncher({ segments, sport, unit }: PaceCardLauncherProps) {
+  const billing = useBilling();
+  const { meta, activeVariant } = useRoomDocument();
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+
+  if (!billing.billingAvailable) return null;
+  const hasRoute = segments.some((s) => s.coords.length >= 2);
+  const title = activeVariant ? `${meta.title} — ${activeVariant.name}` : meta.title;
+
+  return (
+    <>
+      <button
+        type="button"
+        id="pace-card-btn"
+        className="hud-btn pace-launch-btn"
+        disabled={billing.isPro && !hasRoute}
+        onClick={() => (billing.isPro ? setOpen(true) : openUpgrade('pace-card'))}
+        title={billing.isPro ? 'Race-day pace card: splits and stop ETAs' : 'Race-day pace card (Wayline Pro)'}
+      >
+        <Timer size={13.5} />
+        <span className="hide-sm">Pace</span>
+        {!billing.isPro && <span className="pro-badge">Pro</span>}
+      </button>
+      {open && (
+        <Suspense fallback={null}>
+          <PaceCardModal segments={segments} sport={sport} unit={unit} title={title} onClose={close} />
+        </Suspense>
+      )}
+    </>
+  );
+});
