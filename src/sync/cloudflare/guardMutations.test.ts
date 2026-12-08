@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { INERT_ROOM_ACCESS_ACTIONS, type RoomActionsContextValue } from '../RoomContext';
-import { guardMutations, MUTATING_ACTIONS } from './guardMutations';
+import {
+  INERT_ROOM_ACCESS_ACTIONS,
+  INERT_ROOM_VOTING_ACTIONS,
+  type RoomActionsContextValue,
+} from '../RoomContext';
+import { guardMutations, MUTATING_ACTIONS, VIEWER_ALLOWED_ACTIONS } from './guardMutations';
 
-/** Presence, selection and the owner actions: not document writes, so never blocked. */
-const ALWAYS_ALLOWED = ['updatePresence', 'setActiveVariantId', ...Object.keys(INERT_ROOM_ACCESS_ACTIONS)];
+/** Presence, selection, the owner actions and voting: not document writes, so never blocked. */
+const ALWAYS_ALLOWED: readonly string[] = VIEWER_ALLOWED_ACTIONS;
 
 function fakeActions() {
   const calls: string[] = [];
@@ -48,6 +52,29 @@ describe('guardMutations', () => {
     expect(calls).toHaveLength(ALWAYS_ALLOWED.length);
   });
 
+  it('the viewer-allowed list is exactly presence, selection, the owner actions and voting', () => {
+    expect([...VIEWER_ALLOWED_ACTIONS].sort()).toEqual(
+      ['updatePresence', 'setActiveVariantId', ...Object.keys(INERT_ROOM_ACCESS_ACTIONS), ...Object.keys(INERT_ROOM_VOTING_ACTIONS)].sort()
+    );
+    expect(MUTATING_ACTIONS.filter((name) => ALWAYS_ALLOWED.includes(name))).toEqual([]);
+  });
+
+  it('a viewer\'s vote goes through with its arguments and its result (votes are not document writes)', async () => {
+    const { actions, calls } = fakeActions();
+    const outcome = { ok: true as const };
+    actions.castVote = vi.fn(async (variantId: string, on: boolean) => {
+      calls.push(`castVote(${variantId},${on})`);
+      return outcome;
+    });
+    const guarded = guardMutations(actions, () => false);
+    expect(await guarded.castVote('var_a', true)).toBe(outcome);
+    expect(await guarded.castVote('main', false)).toBe(outcome);
+    // …while the same viewer's document writes stay blocked.
+    guarded.adoptVariantAsMain('var_a');
+    guarded.deleteVariant('var_a');
+    expect(calls).toEqual(['castVote(var_a,true)', 'castVote(main,false)']);
+  });
+
   it('reads the role at call time, so a live downgrade takes effect without re-rendering', () => {
     const { actions, calls } = fakeActions();
     let role: 'edit' | 'view' = 'edit';
@@ -71,7 +98,7 @@ describe('guardMutations', () => {
       reverseRoute: true, makeOutAndBack: true, closeLoop: true, clearRoute: true, cacheSegments: true,
       addComment: true, replyComment: true, toggleResolveComment: true, deleteComment: true, undo: true,
       redo: true, lockRoom: true, unlockRoom: true, getViewLink: true, getEditInviteLink: true,
-      releaseRoomOwnership: true,
+      releaseRoomOwnership: true, castVote: true, setVotingEnabled: true, clearVotes: true,
     };
     const all = Object.keys(contextActions).sort();
     expect([...MUTATING_ACTIONS, ...ALWAYS_ALLOWED].sort()).toEqual(all);

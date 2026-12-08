@@ -220,6 +220,52 @@ export const INERT_ROOM_ACCESS_ACTIONS: RoomAccessActions = {
   releaseRoomOwnership: unsupported,
 };
 
+/**
+ * Variant voting (👍 per route option). Votes are not part of the document: the room's server
+ * records them under the identity on the connection and sends back tallies, so view-only guests
+ * can vote and nobody can forge or erase somebody else's vote by editing.
+ */
+export interface RoomVotingState {
+  /** False on transports without server-mediated votes (Liveblocks, Local): hide all voting UI. */
+  supported: boolean;
+  /** Voting Mode is on for this room. */
+  enabled: boolean;
+  /** Vote count per variant id (`MAIN_VARIANT_ID` for Main). Options without votes are absent. */
+  tallies: Record<string, number>;
+  /** Variant ids this user has voted for. */
+  mine: string[];
+}
+
+export interface RoomVotingActions {
+  /** Casts (`on`) or withdraws this user's vote for one option. Allowed for view-only guests. */
+  castVote: (variantId: string, on: boolean) => Promise<RoomAccessOutcome>;
+  /** Turns Voting Mode on or off (Pro organizer / room owner). Turning it off keeps the votes. */
+  setVotingEnabled: (enabled: boolean) => Promise<RoomAccessOutcome>;
+  /** Deletes every vote in the room (same people as `setVotingEnabled`). */
+  clearVotes: () => Promise<RoomAccessOutcome>;
+}
+
+/** Voting state for transports without it. */
+export const INERT_ROOM_VOTING: RoomVotingState = {
+  supported: false,
+  enabled: false,
+  tallies: {},
+  mine: [],
+};
+
+const votingUnsupported = async (): Promise<RoomAccessOutcome<never>> => ({
+  ok: false,
+  code: 'unsupported',
+  message: 'Voting is not available on this connection.',
+});
+
+/** Voting actions for transports without it: they do nothing and say so. */
+export const INERT_ROOM_VOTING_ACTIONS: RoomVotingActions = {
+  castVote: votingUnsupported,
+  setVotingEnabled: votingUnsupported,
+  clearVotes: votingUnsupported,
+};
+
 export interface RoomDocumentContextValue extends RoomAccessState {
   roomId: string;
   transportMode: SyncTransportMode;
@@ -237,9 +283,10 @@ export interface RoomDocumentContextValue extends RoomAccessState {
   sharedSegments: Record<string, RouteSegment>;
   canUndo: boolean;
   canRedo: boolean;
+  voting: RoomVotingState;
 }
 
-export interface RoomActionsContextValue extends RoomAccessActions {
+export interface RoomActionsContextValue extends RoomAccessActions, RoomVotingActions {
   updatePresence: (patch: Partial<UserPresence>) => void;
   setTitle: (title: string) => void;
   setSport: (sport: Sport) => void;

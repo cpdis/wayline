@@ -25,6 +25,8 @@ import {
   type RoomDocumentContextValue,
   INERT_ROOM_ACCESS,
   INERT_ROOM_ACCESS_ACTIONS,
+  INERT_ROOM_VOTING,
+  INERT_ROOM_VOTING_ACTIONS,
 } from './RoomContext';
 
 interface LocalDocState {
@@ -809,6 +811,8 @@ export function LocalRoomShell({
       roomId,
       // This transport never locks: everyone edits and the owner actions are inert.
       ...INERT_ROOM_ACCESS,
+      // No server-mediated votes on this transport: voting UI stays hidden.
+      voting: INERT_ROOM_VOTING,
       transportMode: 'local',
       connectionState: 'local',
       meta: doc.meta,
@@ -866,6 +870,7 @@ export function LocalRoomShell({
       undo,
       redo,
       ...INERT_ROOM_ACCESS_ACTIONS,
+      ...INERT_ROOM_VOTING_ACTIONS,
     }),
     [
       updatePresence,
