@@ -18,15 +18,46 @@ import type {
 } from '../types/route';
 import { createId } from '../lib/config';
 import { serializeSegment } from '../lib/routing';
+import { useEntitlements } from '../lib/entitlements';
 import {
   MAIN_VARIANT_ID,
   RoomActionsContext,
   RoomDocumentContext,
   RoomPresenceStoreContext,
+  type RoomAccessActions,
+  type RoomAccessOutcome,
   type RoomActionsContextValue,
   type RoomDocumentContextValue,
 } from './RoomContext';
-import { createRoomSession, roomSocketUrl, type RoomSession } from './cloudflare/roomSession';
+import {
+  consumeInviteFromLocation,
+  editInviteLink,
+  ownerAction,
+  requestRoomTicket,
+  RoomAccessError,
+  roomSocketUrl,
+  viewLinkFor,
+  wantsViewMode,
+} from './cloudflare/roomAccess';
+import { guardMutations } from './cloudflare/guardMutations';
+import { createRoomSession, type RoomSession } from './cloudflare/roomSession';
+
+/** What the last ticket said about this connection (not rendered, so kept in a ref). */
+interface TicketInfo {
+  /** The server verified a signed-in user for the current socket. */
+  signedIn: boolean;
+  /** False when the server runs without tickets (local dev): there is no identity to refresh. */
+  ticketed: boolean;
+}
+
+async function accessOutcome<T extends object>(run: () => Promise<T>): Promise<RoomAccessOutcome<T>> {
+  try {
+    return { ok: true, ...(await run()) };
+  } catch (err) {
+    if (err instanceof RoomAccessError) return { ok: false, code: err.code, message: err.message };
+    return { ok: false, code: 'unavailable', message: 'Something went wrong. Please try again.' };
+  }
+}
 
 interface CloudflareRoomShellProps {
   roomId: string;
@@ -56,16 +87,59 @@ function CloudflareBridge({
   roomId,
   profile,
   session,
+  ticketInfo,
+  onResetSession,
   children,
 }: {
   roomId: string;
   profile: UserProfile;
   session: RoomSession;
+  ticketInfo: React.RefObject<TicketInfo>;
+  /** Replaces the session with a fresh one (new document, new ticket) without unmounting the app. */
+  onResetSession: () => void;
   children: React.ReactNode;
 }) {
   const { controller, presenceStore, updatePresence } = session;
 
   const status = useSyncExternalStore(session.subscribeStatus, session.getStatus);
+  const { role, locked, isOwner, stale } = status;
+  // Read at call time from the session, so an action racing a role change sees the current role.
+  const canEdit = useCallback(() => session.getStatus().role === 'edit', [session]);
+
+  // The server refused one of our writes (the role changed under us): start from its state again.
+  useEffect(() => {
+    if (stale) onResetSession();
+  }, [stale, onResetSession]);
+
+  // Signing in or out changes who the socket should be: reconnect once so the ticket reflects it.
+  const { loading: authLoading, signedIn } = useEntitlements();
+  const lastAuthResetRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (authLoading || !status.synced) return;
+    const info = ticketInfo.current;
+    if (!info.ticketed || info.signedIn === signedIn || lastAuthResetRef.current === signedIn) return;
+    lastAuthResetRef.current = signedIn;
+    onResetSession();
+  }, [authLoading, signedIn, status.synced, ticketInfo, onResetSession]);
+
+  const accessActions: RoomAccessActions = useMemo(() => {
+    const changeLock = (action: 'lock' | 'unlock' | 'release') =>
+      accessOutcome(async () => {
+        const view = await ownerAction(roomId, action);
+        // Connected sockets hear about it from the room; this socket only counts as the owner's if
+        // it was opened signed in, so otherwise reconnect to pick up the verified identity.
+        if (view.isOwner && !ticketInfo.current.signedIn) onResetSession();
+        return {};
+      });
+    return {
+      lockRoom: () => changeLock('lock'),
+      unlockRoom: () => changeLock('unlock'),
+      releaseRoomOwnership: () => changeLock('release'),
+      getViewLink: () => viewLinkFor(roomId),
+      getEditInviteLink: (options) =>
+        accessOutcome(async () => ({ url: (await editInviteLink(roomId, options)).url })),
+    };
+  }, [roomId, ticketInfo, onResetSession]);
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const history = useSyncExternalStore(controller.subscribeHistory, controller.getHistory);
   const { meta, mainWaypoints, variants, comments, sharedSegments } = snapshot;
@@ -305,6 +379,10 @@ function CloudflareBridge({
     () => ({
       roomId,
       transportMode: 'cloudflare',
+      role,
+      isOwner,
+      locked,
+      accessControl: true,
       connectionState,
       meta,
       waypoints,
@@ -319,6 +397,9 @@ function CloudflareBridge({
     }),
     [
       roomId,
+      role,
+      isOwner,
+      locked,
       connectionState,
       meta,
       waypoints,
@@ -334,7 +415,10 @@ function CloudflareBridge({
   );
 
   const actionsValue: RoomActionsContextValue = useMemo(
-    () => ({
+    () =>
+      guardMutations(
+        {
+      ...accessActions,
       updatePresence,
       setTitle,
       setSport,
@@ -363,8 +447,12 @@ function CloudflareBridge({
       deleteComment,
       undo,
       redo,
-    }),
+        },
+        canEdit
+      ),
     [
+      canEdit,
+      accessActions,
       updatePresence,
       setTitle,
       setSport,
@@ -410,11 +498,15 @@ function SessionGate({
   roomId,
   profile,
   session,
+  ticketInfo,
+  onResetSession,
   children,
 }: {
   roomId: string;
   profile: UserProfile;
   session: RoomSession;
+  ticketInfo: React.RefObject<TicketInfo>;
+  onResetSession: () => void;
   children: React.ReactNode;
 }) {
   const status = useSyncExternalStore(session.subscribeStatus, session.getStatus);
@@ -424,7 +516,13 @@ function SessionGate({
   }
   if (!status.synced) return <RoomLoadingScreen roomId={roomId} />;
   return (
-    <CloudflareBridge roomId={roomId} profile={profile} session={session}>
+    <CloudflareBridge
+      roomId={roomId}
+      profile={profile}
+      session={session}
+      ticketInfo={ticketInfo}
+      onResetSession={onResetSession}
+    >
       {children}
     </CloudflareBridge>
   );
@@ -435,7 +533,11 @@ function SessionGate({
  * behind the RoomContext boundary; selected at build time by VITE_SYNC_TRANSPORT=cloudflare.
  */
 export function CloudflareRoomShell({ roomId, profile, children }: CloudflareRoomShellProps) {
+  /** The session being rendered. A replacement takes over only once it has synced. */
   const [session, setSession] = useState<RoomSession | null>(null);
+  const ticketInfo = useRef<TicketInfo>({ signedIn: false, ticketed: false });
+  const startSessionRef = useRef<() => void>(() => {});
+  const resetSession = useCallback(() => startSessionRef.current(), []);
 
   const profileRef = useRef(profile);
   useEffect(() => {
@@ -444,18 +546,88 @@ export function CloudflareRoomShell({ roomId, profile, children }: CloudflareRoo
 
   // Sessions live in an effect (not a state initialiser) so StrictMode's double mount cannot leak a socket.
   useEffect(() => {
-    const p = profileRef.current;
-    const next = createRoomSession(roomSocketUrl(roomId, p.userId), p);
-    setSession(next);
+    let active: RoomSession | null = null;
+    /** A replacement that has not synced yet, with the way to abandon it. */
+    let pending: { session: RoomSession; cancel: () => void } | null = null;
+
+    const start = () => {
+      const p = profileRef.current;
+      // An invite link's token leaves the address bar before anything else can read the URL.
+      consumeInviteFromLocation(roomId);
+      const viewMode = wantsViewMode();
+      const next = createRoomSession(
+        // Every (re)connection needs its own ticket: they are single-use and last 60 seconds.
+        async () => {
+          const ticket = await requestRoomTicket(roomId, p.userId, { viewMode });
+          ticketInfo.current = { signedIn: ticket.signedIn, ticketed: ticket.ticket !== null };
+          return roomSocketUrl(roomId, ticket);
+        },
+        p,
+        {},
+        viewMode
+      );
+
+      // A newer replacement supersedes one that is still connecting.
+      pending?.cancel();
+      pending = null;
+
+      const promote = () => {
+        const previous = active;
+        active = next;
+        setSession(next);
+        previous?.destroy();
+      };
+      if (active === null) {
+        promote();
+        return;
+      }
+      // Replacing a live session (role change, sign-in): the old one stays on screen until the
+      // new one has the document, so the app is never unmounted.
+      const unsubscribe = next.subscribeStatus(() => {
+        const { synced, fatalError } = next.getStatus();
+        if (pending?.session !== next || !(synced || fatalError)) return;
+        pending = null;
+        unsubscribe();
+        promote();
+      });
+      pending = {
+        session: next,
+        cancel: () => {
+          unsubscribe();
+          next.destroy();
+        },
+      };
+    };
+
+    // An invite link opened while already in the room only changes the fragment (no page load):
+    // take the token and reconnect with it.
+    const onHashChange = () => {
+      if (consumeInviteFromLocation(roomId)) start();
+    };
+    window.addEventListener('hashchange', onHashChange);
+
+    startSessionRef.current = start;
+    start();
     return () => {
-      next.destroy();
-      setSession((current) => (current === next ? null : current));
+      window.removeEventListener('hashchange', onHashChange);
+      startSessionRef.current = () => {};
+      pending?.cancel();
+      pending = null;
+      active?.destroy();
+      active = null;
+      setSession(null);
     };
   }, [roomId]);
 
   if (!session) return <RoomLoadingScreen roomId={roomId} />;
   return (
-    <SessionGate roomId={roomId} profile={profile} session={session}>
+    <SessionGate
+      roomId={roomId}
+      profile={profile}
+      session={session}
+      ticketInfo={ticketInfo}
+      onResetSession={resetSession}
+    >
       {children}
     </SessionGate>
   );

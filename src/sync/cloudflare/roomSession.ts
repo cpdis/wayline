@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import type { RoomRole } from '../../../shared/protocol';
+import { ERROR_READ_ONLY, type RoomRole } from '../../../shared/protocol';
 import type { Collaborator, UserPresence, UserProfile } from '../../types/route';
 import { createPresenceStore, type ConnectionState, type MutablePresenceStore } from '../RoomContext';
 import { buildInitialPresence, normalizePresence, parseRemotePresence } from './presence';
@@ -11,6 +11,15 @@ export interface RoomSessionStatus {
   /** True once the first server state has been applied (the room can be rendered). */
   synced: boolean;
   role: RoomRole;
+  /** The room is locked: guests without the owner's invite are view-only. */
+  locked: boolean;
+  /** This connection belongs to the room's (verified) owner. */
+  isOwner: boolean;
+  /**
+   * The server refused a write from this session (its role changed under it), so the local
+   * document may hold edits the room never accepted. The shell replaces the session.
+   */
+  stale: boolean;
   /** Set when the session cannot continue; the shell surfaces it through its error boundary. */
   fatalError: string | null;
 }
@@ -25,21 +34,17 @@ export interface RoomSession {
   destroy: () => void;
 }
 
-export function roomSocketUrl(roomId: string, userId: string): string {
-  const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const query = new URLSearchParams({ uid: userId });
-  return `${scheme}//${window.location.host}/api/rooms/${encodeURIComponent(roomId)}/ws?${query}`;
-}
-
 /**
  * Everything one open room needs, with no React in it: the Y.Doc, its controller, the socket
  * provider and the imperative presence store. Peer presence flows socket → presence store
  * directly, so cursor traffic never renders the shell.
  */
 export function createRoomSession(
-  url: string,
+  url: RoomSocketOptions['url'],
   profile: UserProfile,
-  socketOptions: Partial<RoomSocketOptions> = {}
+  socketOptions: Partial<RoomSocketOptions> = {},
+  /** Read-only by choice (`?mode=view`): the session is view even where the server allows edit. */
+  viewByChoice = false
 ): RoomSession {
   const doc = new Y.Doc();
   const controller = new RoomDocController(doc);
@@ -48,9 +53,13 @@ export function createRoomSession(
   let status: RoomSessionStatus = {
     connectionState: 'connecting',
     synced: false,
-    role: 'edit',
+    role: viewByChoice ? 'view' : 'edit',
+    locked: false,
+    isOwner: false,
+    stale: false,
     fatalError: null,
   };
+  const effectiveRole = (role: RoomRole): RoomRole => (viewByChoice ? 'view' : role);
   const statusListeners = new Set<() => void>();
   const setStatus = (patch: Partial<RoomSessionStatus>) => {
     status = { ...status, ...patch };
@@ -68,10 +77,13 @@ export function createRoomSession(
     getPresenceJson: () => JSON.stringify(presenceStore.getSelf()),
     onStatus: (next) => setStatus({ connectionState: next }),
     onSynced: () => setStatus({ synced: true }),
-    onHello: (_connId, role) => {
+    onHello: (_connId, role, _peers, access) => {
       peers.clear();
       publishPeers();
-      if (role !== status.role) setStatus({ role });
+      const next = effectiveRole(role);
+      if (next !== status.role || access.locked !== status.locked || access.isOwner !== status.isOwner) {
+        setStatus({ role: next, locked: access.locked, isOwner: access.isOwner });
+      }
     },
     onPresence: (connId, json) => {
       const presence = parseRemotePresence(json);
@@ -87,10 +99,15 @@ export function createRoomSession(
       peers.clear();
       publishPeers();
     },
-    onRole: (role) => setStatus({ role }),
+    onRole: (role) => setStatus({ role: effectiveRole(role) }),
+    onRoomState: (access) => {
+      if (access.locked !== status.locked || access.isOwner !== status.isOwner) setStatus(access);
+    },
     onError: (error) => {
       if (!error.retryable && error.code === 'frame_too_large') {
         setStatus({ fatalError: error.message });
+      } else if (error.code === ERROR_READ_ONLY) {
+        if (!status.stale) setStatus({ stale: true });
       } else {
         console.warn(`[wayline] room sync: ${error.code} — ${error.message}`);
       }

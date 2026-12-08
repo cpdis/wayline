@@ -12,6 +12,8 @@ interface CommentPopoverProps {
   onReply: (commentId: string, text: string) => void;
   onToggleResolve: (commentId: string) => void;
   onDelete: (commentId: string) => void;
+  /** View-only: the thread can be read, but not replied to, resolved or deleted. */
+  readOnly?: boolean;
 }
 
 function formatTime(ts: number): string {
@@ -32,10 +34,13 @@ export function CommentPopover({
   onReply,
   onToggleResolve,
   onDelete,
+  readOnly = false,
 }: CommentPopoverProps) {
   const [text, setText] = useState('');
 
   if (!comment && !draftCoord) return null;
+  // A viewer has nothing to do with a draft pin.
+  if (readOnly && !comment) return null;
 
   // Keep popover comfortably clear of the 30px comment pin badge & inside viewport
   const left = Math.max(14, Math.min(window.innerWidth - 324, screenPos.x + 38));
@@ -71,7 +76,7 @@ export function CommentPopover({
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          {comment && (
+          {comment && !readOnly && (
             <>
               <button
                 type="button"
@@ -132,27 +137,29 @@ export function CommentPopover({
         </div>
       )}
 
-      <form className="comment-reply-form" onSubmit={handleSubmit}>
-        <input
-          className="comment-reply-input"
-          autoFocus
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={comment ? 'Reply to thread…' : 'Leave a note about this spot…'}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose();
-          }}
-        />
-        <button
-          type="submit"
-          className="hud-btn primary icon-only"
-          style={{ width: 32, height: 32, padding: 0 }}
-          disabled={!text.trim()}
-          title="Post comment"
-        >
-          <Send size={14} />
-        </button>
-      </form>
+      {!readOnly && (
+        <form className="comment-reply-form" onSubmit={handleSubmit}>
+          <input
+            className="comment-reply-input"
+            autoFocus
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={comment ? 'Reply to thread…' : 'Leave a note about this spot…'}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') onClose();
+            }}
+          />
+          <button
+            type="submit"
+            className="hud-btn primary icon-only"
+            style={{ width: 32, height: 32, padding: 0 }}
+            disabled={!text.trim()}
+            title="Post comment"
+          >
+            <Send size={14} />
+          </button>
+        </form>
+      )}
     </div>
   );
 }

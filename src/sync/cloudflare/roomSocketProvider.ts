@@ -33,8 +33,18 @@ export interface SocketLike {
   close(code?: number, reason?: string): void;
 }
 
+/** Lock state as the server reports it for this connection. */
+export interface RoomAccessInfo {
+  locked: boolean;
+  isOwner: boolean;
+}
+
 export interface RoomSocketOptions {
-  url: string;
+  /**
+   * The WebSocket URL, or a function resolving a fresh one for every (re)connection: room
+   * tickets are single-use and last 60 seconds, so each attempt needs its own.
+   */
+  url: string | (() => Promise<string>);
   doc: Y.Doc;
   /** Serialised local presence, read at send time so a burst of changes costs one stringify. */
   getPresenceJson: () => string;
@@ -42,12 +52,14 @@ export interface RoomSocketOptions {
   /** Fired once, when the first server state has been applied. */
   onSynced: () => void;
   /** A (re)connection was accepted: every previously known peer is gone, `peers` are present. */
-  onHello: (connId: number, role: RoomRole, peers: number[]) => void;
+  onHello: (connId: number, role: RoomRole, peers: number[], access: RoomAccessInfo) => void;
   onPresence: (connId: number, json: string) => void;
   onPeerLeave: (connId: number) => void;
   /** The socket dropped: nobody is known to be present any more. */
   onPeersLost: () => void;
   onRole: (role: RoomRole) => void;
+  /** The room was locked or unlocked, or its ownership changed, while connected. */
+  onRoomState?: (access: RoomAccessInfo) => void;
   onError: (error: RoomSocketError) => void;
   createSocket?: (url: string) => SocketLike;
   presenceThrottleMs?: number;
@@ -86,6 +98,8 @@ export class RoomSocketProvider {
   private syncedThisConnection = false;
   private destroyed = false;
   private stopped = false;
+  /** Bumped per connection attempt so a slow URL (ticket) lookup cannot open a stale socket. */
+  private connectSeq = 0;
 
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
@@ -165,10 +179,28 @@ export class RoomSocketProvider {
 
   private connect(): void {
     if (this.destroyed || this.stopped) return;
-    const create = this.opts.createSocket ?? ((url: string) => new WebSocket(url) as unknown as SocketLike);
+    const seq = ++this.connectSeq;
+    const { url } = this.opts;
+    if (typeof url === 'string') {
+      this.openSocket(url);
+      return;
+    }
+    url().then(
+      (resolved) => {
+        if (seq === this.connectSeq && !this.destroyed && !this.stopped) this.openSocket(resolved);
+      },
+      () => {
+        // No ticket (offline, rate limited, server error): retry with backoff like a failed socket.
+        if (seq === this.connectSeq) this.scheduleReconnect();
+      }
+    );
+  }
+
+  private openSocket(url: string): void {
+    const create = this.opts.createSocket ?? ((target: string) => new WebSocket(target) as unknown as SocketLike);
     let socket: SocketLike;
     try {
-      socket = create(this.opts.url);
+      socket = create(url);
     } catch {
       this.scheduleReconnect();
       return;
@@ -319,7 +351,10 @@ export class RoomSocketProvider {
     switch (message.kind) {
       case 'hello':
         this.role = message.role;
-        this.opts.onHello(message.connId, message.role, message.peers);
+        this.opts.onHello(message.connId, message.role, message.peers, {
+          locked: message.locked === true,
+          isOwner: message.isOwner === true,
+        });
         this.sendPresenceImmediately();
         break;
       case 'presence-request':
@@ -331,6 +366,9 @@ export class RoomSocketProvider {
       case 'role-changed':
         this.role = message.role;
         this.opts.onRole(message.role);
+        break;
+      case 'room-state':
+        this.opts.onRoomState?.({ locked: message.locked, isOwner: message.isOwner });
         break;
       case 'error':
         this.opts.onError({ code: message.code, message: message.message, retryable: message.retryable });

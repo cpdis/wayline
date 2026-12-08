@@ -224,6 +224,7 @@ function RouteStudioWorkspace({
     sharedSegments,
     transportMode,
     connectionState,
+    role,
   } = useRoomDocument();
   const { updatePresence, cacheSegments, undo, redo } = useRoomActions();
   const slowOthers = usePresence(selectSlowOthers, slowPeersEqual);
@@ -868,6 +869,7 @@ function RouteStudioWorkspace({
         followingId={activeFollowingId}
         onToggleFollow={handleToggleFollow}
         onCopyShareLink={handleCopyShareLink}
+        onNotify={showToast}
         onOpenExport={handleOpenExport}
         onOpenSetup={handleOpenSetup}
         onOpenRoutes={handleOpenRoutes}
@@ -901,7 +903,7 @@ function RouteStudioWorkspace({
       )}
 
       {/* Helpful floating empty hint before first points are placed */}
-      {waypoints.length === 0 && (
+      {waypoints.length === 0 && role === 'edit' && (
         <div className={`empty-hint ${drawerExpanded ? '' : 'drawer-collapsed'}`}>
           <Sparkles size={14} style={{ color: activeColor }} />
           <span>

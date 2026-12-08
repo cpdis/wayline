@@ -23,6 +23,8 @@ import {
   type MutablePresenceStore,
   type RoomActionsContextValue,
   type RoomDocumentContextValue,
+  INERT_ROOM_ACCESS,
+  INERT_ROOM_ACCESS_ACTIONS,
 } from './RoomContext';
 
 interface LocalDocState {
@@ -805,6 +807,8 @@ export function LocalRoomShell({
   const docValue: RoomDocumentContextValue = useMemo(
     () => ({
       roomId,
+      // This transport never locks: everyone edits and the owner actions are inert.
+      ...INERT_ROOM_ACCESS,
       transportMode: 'local',
       connectionState: 'local',
       meta: doc.meta,
@@ -861,6 +865,7 @@ export function LocalRoomShell({
       deleteComment,
       undo,
       redo,
+      ...INERT_ROOM_ACCESS_ACTIONS,
     }),
     [
       updatePresence,

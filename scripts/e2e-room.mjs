@@ -120,7 +120,7 @@ async function stopWorker() {
 // Test client
 
 class Client {
-  constructor(roomId, { role, uid = 'usr_e2e1', origin = ORIGIN, autoSync = true, replyStep2 = true } = {}) {
+  constructor(roomId, { role, uid = 'usr_e2e1', origin = ORIGIN, autoSync = true, replyStep2 = true, ticket, query: extraQuery } = {}) {
     this.doc = new Y.Doc();
     this.frames = [];
     this.texts = [];
@@ -133,8 +133,14 @@ class Client {
     this.peers = new Map();
     this.events = [];
     this.errors = [];
-    const query = new URLSearchParams({ uid });
+    this.role = null;
+    this.roomState = null;
+    this.serverStep1Count = 0;
+    // With a ticket the URL carries nothing else: identity comes from the ticket alone.
+    const query = new URLSearchParams(ticket ? { ticket } : { uid });
     if (role) query.set('role', role);
+    for (const [key, value] of Object.entries(extraQuery ?? {})) query.set(key, value);
+    this.url = `/api/rooms/${roomId}/ws?${query}`;
     this.ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/rooms/${roomId}/ws?${query}`, {
       headers: origin ? { Origin: origin } : {},
     });
@@ -171,6 +177,7 @@ class Client {
     if (frame.type === 'sync') {
       if (frame.subType === P.SYNC_STEP1) {
         this.gotServerStep1 = true;
+        this.serverStep1Count += 1;
         if (this.replyStep2) {
           this.ws.send(P.encodeSyncFrame(P.SYNC_STEP2, Y.encodeStateAsUpdate(this.doc, frame.payload)));
         }
@@ -184,7 +191,13 @@ class Client {
     } else if (frame.type === 'control') {
       const m = frame.message;
       this.events.push(m);
-      if (m.kind === 'hello') this.hello = m;
+      if (m.kind === 'hello') {
+        this.hello = m;
+        this.role = m.role;
+        this.roomState = { locked: m.locked, isOwner: m.isOwner };
+      }
+      if (m.kind === 'role-changed') this.role = m.role;
+      if (m.kind === 'room-state') this.roomState = { locked: m.locked, isOwner: m.isOwner };
       if (m.kind === 'peer-leave') this.peers.delete(m.connId);
       if (m.kind === 'error') this.errors.push(m);
     }
@@ -258,6 +271,51 @@ async function wsHandshakeStatus(roomId, opts) {
   } catch (err) {
     return Number(String(err.message).replace('HTTP ', '')) || err.message;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phase 2 access helpers. `Bearer test:<userId>:<pro|free>` is the loopback-only stand-in for a
+// Supabase JWT (worker/room/identity.ts), active only with ROOM_TEST_AUTH=1.
+
+const OWNER_ID = '3f0c9a52-7d1e-4b7a-9d55-0c1f6f1f2a10';
+const RIVAL_ID = '9b2d6c1e-0a4f-4e0b-8a3c-5d7e9f1a2b3c';
+const as = (userId, plan) => ({ Authorization: `Bearer test:${userId}:${plan}` });
+const OWNER_PRO = as(OWNER_ID, 'pro');
+const OWNER_FREE = as(OWNER_ID, 'free');
+const RIVAL_PRO = as(RIVAL_ID, 'pro');
+const RIVAL_FREE = as(RIVAL_ID, 'free');
+const newSecret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+
+async function roomApi(roomId, action, { headers = {}, body, method = 'POST', origin = ORIGIN } = {}) {
+  const res = await fetch(`${BASE}/api/rooms/${roomId}/${action}`, {
+    method,
+    headers: { ...(origin ? { Origin: origin } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+async function getTicket(roomId, { headers, uid = 'usr_e2e1', ...rest } = {}) {
+  const res = await roomApi(roomId, 'ticket', { headers, body: { uid, ...rest } });
+  if (res.status !== 200) throw new Error(`ticket HTTP ${res.status}: ${JSON.stringify(res.body)}`);
+  return res.body;
+}
+
+/** Ticket, then socket: what the browser client does on every (re)connect. */
+async function join(roomId, ticketOptions = {}, clientOptions = {}) {
+  const issued = await getTicket(roomId, ticketOptions);
+  const client = await new Client(roomId, { ticket: issued.ticket, ...clientOptions }).ready();
+  client.issued = issued;
+  return client;
+}
+
+/** Sends one document write as a raw Update frame, the way a tampered client would. */
+function rawWrite(client, key, value) {
+  const scratch = new Y.Doc();
+  Y.applyUpdate(scratch, Y.encodeStateAsUpdate(client.doc));
+  const before = Y.encodeStateVector(scratch);
+  scratch.getMap('meta').set(key, value);
+  client.ws.send(P.encodeSyncFrame(P.SYNC_UPDATE, Y.encodeStateAsUpdate(scratch, before)));
 }
 
 const SAMPLE_STORAGE = {
@@ -639,6 +697,304 @@ async function phaseProductionGating(persistDir) {
     c.close();
     check('admin export → 404 when ADMIN_TOKEN is unset', (await fetch(`${BASE}/api/admin/rooms/${room}/export`, { headers: ADMIN })).status === 404);
     check('admin import → 404 when ADMIN_TOKEN is unset', (await importRoom(room, SAMPLE_STORAGE)).status === 404);
+
+    // Phase 2 gating: no ROOM_TICKET_SECRET and no ROOM_TEST_AUTH on this Worker.
+    const issued = await getTicket(room, { headers: OWNER_PRO, uid: 'usr_prod2' });
+    check('without ROOM_TICKET_SECRET the ticket endpoint returns no ticket and an anonymous edit role', issued.ticket === null && issued.role === 'edit' && issued.signedIn === false && issued.userId === 'usr_prod2', JSON.stringify(issued));
+    check('test bearer is not an identity when ROOM_TEST_AUTH is unset → 401', (await roomApi(room, 'lock', { headers: OWNER_PRO })).status === 401);
+    check('…for every owner endpoint', (await Promise.all(['unlock', 'invite', 'claim', 'release'].map((action) => roomApi(room, action, { headers: OWNER_PRO })))).every((r) => r.status === 401));
+    check('GET access → 401 too', (await roomApi(room, 'access', { headers: OWNER_PRO, method: 'GET' })).status === 401);
+  });
+}
+
+const ACCESS_VARS = { ADMIN_TOKEN, ROOM_TICKET_SECRET: 'e2e-ticket-secret', ROOM_TEST_AUTH: '1', ROOM_TEST_VIEW_ROLE: '1' };
+
+async function phaseAccess(persistDir) {
+  await stopWorker();
+  await startWorker(persistDir, ACCESS_VARS);
+
+  const room = rid('lock');
+  const creatorSecret = newSecret();
+  let expiring = null;
+
+  await section('Tickets: required, single-room, single-use, tamper-proof', async () => {
+    check('upgrade without a ticket → 401', (await wsHandshakeStatus(room, {})) === 401);
+    check('identity claimed in the query is not a ticket → 401', (await wsHandshakeStatus(room, { query: { verified: '1', gen: '1', uid: OWNER_ID } })) === 401);
+    check('garbage ticket → 401', (await wsHandshakeStatus(room, { ticket: 'v1.e30.AAAA' })) === 401);
+    check('rejected upgrades did not create the room', (await exportRoom(room)).body.initialized === false);
+
+    const first = await getTicket(room, { headers: OWNER_PRO, creatorSecret });
+    check('new room: ticket says roomIsNew, edit, signed in with the verified id', first.roomIsNew === true && first.role === 'edit' && first.signedIn === true && first.userId === OWNER_ID && first.locked === false, JSON.stringify({ ...first, ticket: '…' }));
+    check('the ticket carries neither the creator secret nor anything but claims', !first.ticket.includes(creatorSecret) && /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(first.ticket));
+
+    const other = rid('lock-other');
+    check('ticket for this room is refused on another room → 401', (await wsHandshakeStatus(other, { ticket: first.ticket })) === 401);
+    check('…and that room was not created', (await exportRoom(other)).body.initialized === false);
+
+    const [version, payload, mac] = first.ticket.split('.');
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    const forged = Buffer.from(JSON.stringify({ ...claims, o: 1, g: 1, e: claims.e + 3_600_000 })).toString('base64url');
+    check('tampered claims with the old signature → 401', (await wsHandshakeStatus(room, { ticket: `${version}.${forged}.${mac}` })) === 401);
+    check('ticket signed with another secret → 401', (await wsHandshakeStatus(room, { ticket: `${version}.${payload}.${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')}` })) === 401);
+
+    const owner = await new Client(room, { ticket: first.ticket }).ready();
+    check('valid ticket → socket, edit, owner not yet claimed', owner.hello.role === 'edit' && owner.hello.locked === false && owner.hello.isOwner === false);
+    check('the upgrade URL carried only the ticket', owner.url === `/api/rooms/${room}/ws?ticket=${first.ticket}`);
+    check('replaying the same ticket → 401', (await wsHandshakeStatus(room, { ticket: first.ticket })) === 401);
+    check('…even after its first socket has gone', (owner.close(), await sleep(200), (await wsHandshakeStatus(room, { ticket: first.ticket })) === 401));
+
+    expiring = { ticket: (await getTicket(room, { uid: 'usr_expire' })).ticket, at: Date.now() };
+  });
+
+  // Long-lived sockets for the scenarios below.
+  let owner, alice, bob;
+  await section('Unlocked room: zero friction for anonymous editors', async () => {
+    alice = await join(room, { uid: 'usr_alice' });
+    bob = await join(room, { uid: 'usr_bob01' });
+    owner = await join(room, { headers: OWNER_PRO, creatorSecret });
+    check('anonymous users get edit with no sign-in, token or secret', alice.hello.role === 'edit' && bob.hello.role === 'edit' && alice.issued.signedIn === false);
+    check('second ticket for an existing room is not roomIsNew', owner.issued.roomIsNew === false);
+    alice.meta.set('title', 'Planned by Alice');
+    await waitFor(() => owner.meta.get('title') === 'Planned by Alice' && bob.meta.get('title') === 'Planned by Alice', 'anonymous edit relays');
+    check('anonymous edits land and relay', true);
+  });
+
+  await section('Claim rules: creator secret + Pro', async () => {
+    check('anonymous caller cannot lock → 401', (await roomApi(room, 'lock')).status === 401);
+    check('identity in the body is ignored → 401', (await roomApi(room, 'lock', { body: { userId: OWNER_ID, isPro: true } })).status === 401);
+    const rivalLock = await roomApi(room, 'lock', { headers: RIVAL_PRO });
+    check('Pro user without the creator secret cannot lock a room someone else created → 403', rivalLock.status === 403 && rivalLock.body.code === 'creator_secret_required', JSON.stringify(rivalLock));
+    const rivalClaim = await roomApi(room, 'claim', { headers: RIVAL_PRO, body: { creatorSecret: newSecret() } });
+    check('Pro user with a wrong creator secret cannot claim → 403', rivalClaim.status === 403 && rivalClaim.body.code === 'creator_secret_required');
+    const freeClaim = await roomApi(room, 'claim', { headers: OWNER_FREE, body: { creatorSecret } });
+    check('free user cannot claim, even with the right secret → 402', freeClaim.status === 402 && freeClaim.body.code === 'pro_required');
+    const freeLock = await roomApi(room, 'lock', { headers: OWNER_FREE, body: { creatorSecret } });
+    check('free user cannot lock → 402', freeLock.status === 402);
+    check('none of that changed the room', alice.roomState.locked === false && alice.role === 'edit' && !alice.events.some((e) => e.kind === 'role-changed' || e.kind === 'room-state'));
+
+    const claimed = await roomApi(room, 'claim', { headers: OWNER_PRO, body: { creatorSecret } });
+    check('the Pro creator claims the room', claimed.status === 200 && claimed.body.isOwner === true && claimed.body.claimed === true && claimed.body.locked === false, JSON.stringify(claimed));
+    await waitFor(() => owner.roomState.isOwner === true, 'owner told it owns the room');
+    check('the owner\'s already-open socket learns it is the owner; guests are not', owner.roomState.isOwner === true && alice.roomState.isOwner === false);
+    check('claiming does not lock', alice.role === 'edit' && alice.roomState.locked === false);
+
+    const results = await Promise.all(['claim', 'lock', 'unlock', 'invite', 'release'].map((action) => roomApi(room, action, { headers: RIVAL_PRO, body: { creatorSecret } })));
+    check('a non-owner Pro user cannot claim, lock, unlock, invite or release an owned room → 403', results.every((r) => r.status === 403 && r.body.code === 'not_owner'), JSON.stringify(results.map((r) => r.status)));
+    const view = await roomApi(room, 'access', { headers: RIVAL_PRO, method: 'GET' });
+    check('GET access shows the rival it is not the owner', view.status === 200 && view.body.isOwner === false && view.body.hasOwner === true && view.body.locked === false && view.body.isPro === true);
+  });
+
+  let inviteToken = '';
+  let carol;
+  await section('Lock: connected editors are downgraded live', async () => {
+    const serverBefore = JSON.stringify((await exportRoom(room)).body.doc);
+    const locked = await roomApi(room, 'lock', { headers: OWNER_PRO });
+    check('owner locks the room', locked.status === 200 && locked.body.locked === true && locked.body.isOwner === true && locked.body.claimed === false);
+    await waitFor(() => alice.role === 'view' && bob.role === 'view', 'guests downgraded');
+    check('connected guests get role-changed → view without reconnecting', alice.events.some((e) => e.kind === 'role-changed' && e.role === 'view') && alice.ws.readyState === WebSocket.OPEN);
+    check('everyone is told the room is locked', alice.roomState.locked === true && bob.roomState.locked === true && owner.roomState.locked === true);
+    check('the owner keeps edit and gets no role change', owner.role === 'edit' && !owner.events.some((e) => e.kind === 'role-changed'));
+
+    // The downgraded socket keeps writing (a tampered or stale client): nothing may land.
+    alice.errors.length = 0;
+    alice.meta.set('title', 'Alice after lock');
+    rawWrite(alice, 'sport', 'bike');
+    alice.ws.send(P.encodeSyncFrame(P.SYNC_STEP2, Y.encodeStateAsUpdate(alice.doc)));
+    await waitFor(() => alice.errors.filter((e) => e.code === P.ERROR_READ_ONLY).length === 3, 'read_only errors');
+    check('each write from a downgraded socket is answered with read_only', true);
+    await sleep(300);
+    check('the downgraded editor\'s writes never reach the server', JSON.stringify((await exportRoom(room)).body.doc) === serverBefore);
+    check('…or other clients', owner.meta.get('title') === 'Planned by Alice' && bob.meta.get('title') === 'Planned by Alice' && owner.meta.get('sport') !== 'bike');
+
+    owner.meta.set('defaultMode', 'direct');
+    await waitFor(() => bob.meta.get('defaultMode') === 'direct', 'owner edit reaches viewer');
+    check('the owner still edits and viewers still receive live updates', (await exportRoom(room)).body.doc.defaultMode === 'direct');
+
+    const guest = await join(room, { uid: 'usr_guest' });
+    check('a new anonymous joiner is view, told the room is locked, and never sent SyncStep1', guest.hello.role === 'view' && guest.hello.locked === true && guest.issued.role === 'view' && guest.gotServerStep1 === false);
+    const rival = await join(room, { headers: RIVAL_PRO });
+    check('a signed-in Pro non-owner is view too', rival.hello.role === 'view' && rival.hello.isOwner === false);
+    const spoof = await join(room, { uid: OWNER_ID });
+    check('an anonymous socket declaring the owner\'s id is view and not the owner', spoof.hello.role === 'view' && spoof.hello.isOwner === false && spoof.issued.signedIn === false);
+    const owner2 = await join(room, { headers: OWNER_FREE });
+    check('the owner joins as edit + owner on a new socket (even with Pro lapsed)', owner2.hello.role === 'edit' && owner2.hello.isOwner === true);
+    for (const c of [guest, rival, spoof, owner2]) c.close();
+  });
+
+  await section('Edit invite: token holders still edit', async () => {
+    check('a free (lapsed) owner cannot mint an invite → 402', (await roomApi(room, 'invite', { headers: OWNER_FREE })).status === 402);
+    const invite = await roomApi(room, 'invite', { headers: OWNER_PRO });
+    inviteToken = invite.body.editToken;
+    check('owner mints an invite; the token is in the URL fragment only', invite.status === 200 && invite.body.inviteUrl === `${ORIGIN.replace('localhost', '127.0.0.1')}/r/${room}#edit=${inviteToken}` && /^[A-Za-z0-9_-]{43}$/.test(inviteToken), JSON.stringify(invite.body));
+    check('minting an invite changes nobody\'s role', alice.role === 'view' && owner.role === 'edit');
+
+    carol = await join(room, { uid: 'usr_carol', editToken: inviteToken });
+    check('edit-token holder joins as edit in the locked room', carol.hello.role === 'edit' && carol.hello.locked === true && carol.hello.isOwner === false && carol.issued.editTokenRejected === false);
+    check('the token never appears in the upgrade URL', !carol.url.includes(inviteToken));
+    carol.meta.set('title', 'Carol co-edits');
+    await waitFor(() => owner.meta.get('title') === 'Carol co-edits' && bob.meta.get('title') === 'Carol co-edits', 'token holder edit relays');
+    check('the token holder\'s edits land', (await exportRoom(room)).body.doc.title === 'Carol co-edits');
+
+    const wrong = await getTicket(room, { uid: 'usr_wrong', editToken: newSecret() });
+    check('a wrong token yields view and is reported as rejected', wrong.role === 'view' && wrong.editTokenRejected === true);
+    const chosen = await join(room, { uid: 'usr_chosen', editToken: inviteToken, mode: 'view' });
+    check('mode=view makes a token holder read-only by choice', chosen.hello.role === 'view');
+    chosen.close();
+  });
+
+  await section('Unlock restores editing live', async () => {
+    const viewer = await join(room, { headers: OWNER_PRO, mode: 'view' });
+    check('the owner can join read-only by choice (still flagged owner)', viewer.hello.role === 'view' && viewer.hello.isOwner === true);
+    const step1Before = bob.serverStep1Count;
+    check('a non-owner cannot unlock → 403', (await roomApi(room, 'unlock', { headers: RIVAL_PRO })).status === 403);
+    check('a lapsed owner can still unlock', (await roomApi(room, 'unlock', { headers: OWNER_FREE })).status === 200);
+    await waitFor(() => alice.role === 'edit' && bob.role === 'edit', 'guests restored');
+    check('guests get role-changed → edit and the unlocked state', bob.events.some((e) => e.kind === 'role-changed' && e.role === 'edit') && bob.roomState.locked === false);
+    await waitFor(() => bob.serverStep1Count === step1Before + 1, 'SyncStep1 on upgrade');
+    check('a restored editor is asked for its state (SyncStep1)', true);
+    bob.meta.set('title', 'Bob after unlock');
+    await waitFor(() => owner.meta.get('title') === 'Bob after unlock', 'restored edit relays');
+    check('a restored editor\'s writes land again', (await exportRoom(room)).body.doc.title === 'Bob after unlock');
+    check('a socket that chose view stays view after unlock', viewer.role === 'view' && !viewer.events.some((e) => e.kind === 'role-changed'));
+    viewer.close();
+
+    const relock = await roomApi(room, 'lock', { headers: OWNER_FREE });
+    check('a lapsed owner cannot lock again → 402, room stays unlocked', relock.status === 402 && bob.roomState.locked === false && bob.role === 'edit');
+    check('the Pro owner locks again', (await roomApi(room, 'lock', { headers: OWNER_PRO })).status === 200);
+    await waitFor(() => alice.role === 'view' && bob.role === 'view', 'guests downgraded again');
+    check('the existing token holder keeps edit across lock/unlock', carol.role === 'edit');
+  });
+
+  let newToken = '';
+  await section('Rotation downgrades sockets that joined with the old token', async () => {
+    const rotated = await roomApi(room, 'invite', { headers: OWNER_PRO });
+    newToken = rotated.body.editToken;
+    check('rotation returns a different token and a new generation', rotated.status === 200 && newToken !== inviteToken && rotated.body.inviteGen === 2, JSON.stringify(rotated.body));
+    await waitFor(() => carol.role === 'view', 'old-token socket downgraded');
+    check('the old-token socket gets role-changed → view live', carol.events.some((e) => e.kind === 'role-changed' && e.role === 'view'));
+    const before = JSON.stringify((await exportRoom(room)).body.doc);
+    carol.errors.length = 0;
+    rawWrite(carol, 'title', 'Carol after rotation');
+    await waitFor(() => carol.errors.some((e) => e.code === P.ERROR_READ_ONLY), 'read_only after rotation');
+    await sleep(200);
+    check('its writes stop landing', JSON.stringify((await exportRoom(room)).body.doc) === before);
+    check('the owner is unaffected by rotation', owner.role === 'edit');
+
+    const stale = await getTicket(room, { uid: 'usr_carol', editToken: inviteToken });
+    check('the old token no longer buys an edit ticket', stale.role === 'view' && stale.editTokenRejected === true);
+    const dave = await join(room, { uid: 'usr_dave1', editToken: newToken });
+    check('the new token does', dave.hello.role === 'edit');
+    dave.meta.set('title', 'Dave has the new link');
+    await waitFor(() => owner.meta.get('title') === 'Dave has the new link', 'new token edit relays');
+    check('…and its edits land', true);
+    dave.close();
+
+    // A ticket issued before a rotation must not smuggle the old grant in afterwards.
+    const preRotation = await getTicket(room, { uid: 'usr_race1', editToken: newToken });
+    const again = await roomApi(room, 'invite', { headers: OWNER_PRO });
+    newToken = again.body.editToken;
+    const raced = await new Client(room, { ticket: preRotation.ticket }).ready();
+    check('an edit ticket issued before a rotation connects as view after it', preRotation.role === 'edit' && raced.hello.role === 'view');
+    raced.close();
+  });
+
+  if (!QUICK) {
+    await section('Hibernation: lock state and socket grants survive eviction', async () => {
+      const before = (await exportRoom(room)).body;
+      console.log('  …idling 25 s so workerd hibernates the Durable Object');
+      await sleep(25_000);
+      const after = (await exportRoom(room)).body;
+      check('the object was evicted and re-constructed', after.instanceStartedAt !== before.instanceStartedAt);
+      check('sockets survived', after.connections === before.connections && alice.ws.readyState === WebSocket.OPEN);
+      alice.errors.length = 0;
+      rawWrite(alice, 'title', 'Alice after hibernation');
+      await waitFor(() => alice.errors.some((e) => e.code === P.ERROR_READ_ONLY), 'still read-only after wake');
+      check('a viewer is still read-only after wake (role restored from the attachment)', (await exportRoom(room)).body.doc.title === 'Dave has the new link');
+      owner.meta.set('title', 'Owner after hibernation');
+      await waitFor(() => alice.meta.get('title') === 'Owner after hibernation', 'owner edit after wake');
+      check('the owner still edits after wake', true);
+      const guest = await join(room, { uid: 'usr_guest2' });
+      check('the room is still locked for a new joiner after wake', guest.hello.role === 'view' && guest.hello.locked === true);
+      guest.close();
+      // Facts (not just the role) survive: unlocking after a wake restores exactly the right sockets.
+      await roomApi(room, 'unlock', { headers: OWNER_PRO });
+      await waitFor(() => alice.role === 'edit' && carol.role === 'edit', 'restored after wake');
+      await roomApi(room, 'lock', { headers: OWNER_PRO });
+      await waitFor(() => alice.role === 'view' && carol.role === 'view', 'downgraded after wake');
+      check('lock/unlock after a wake reaches the hibernated sockets', owner.role === 'edit');
+    });
+
+    await section('Tickets expire after 60 seconds', async () => {
+      const wait = expiring.at + 61_000 - Date.now();
+      if (wait > 0) {
+        console.log(`  …waiting ${Math.ceil(wait / 1000)} s for a ticket to expire`);
+        await sleep(wait);
+      }
+      check('an unused ticket older than 60 s → 401', (await wsHandshakeStatus(room, { ticket: expiring.ticket })) === 401);
+    });
+  }
+
+  const lockedDoc = (await exportRoom(room)).body.doc;
+  const replayAfterRestart = (await getTicket(room, { headers: OWNER_PRO })).ticket;
+  const spent = await new Client(room, { ticket: replayAfterRestart }).ready();
+  for (const c of [owner, alice, bob, carol, spent]) c.close();
+  await sleep(300);
+
+  await section('Restart: ownership, lock and invite reload from SQLite', async () => {
+    await stopWorker();
+    await startWorker(persistDir, ACCESS_VARS);
+    check('document unchanged', JSON.stringify((await exportRoom(room)).body.doc) === JSON.stringify(lockedDoc));
+    check('a ticket spent before the restart is still refused', (await wsHandshakeStatus(room, { ticket: replayAfterRestart })) === 401);
+    const guest = await join(room, { uid: 'usr_guest3' });
+    check('still locked: anonymous joiner is view', guest.hello.role === 'view' && guest.hello.locked === true);
+    const back = await join(room, { headers: OWNER_PRO });
+    check('still owned: the owner edits', back.hello.role === 'edit' && back.hello.isOwner === true);
+    const holder = await join(room, { uid: 'usr_erin1', editToken: newToken });
+    check('the current invite still works', holder.hello.role === 'edit');
+    const old = await getTicket(room, { uid: 'usr_carol', editToken: inviteToken });
+    check('a rotated-away invite is still dead', old.role === 'view' && old.editTokenRejected === true);
+    check('the rival still cannot lock or unlock', (await roomApi(room, 'unlock', { headers: RIVAL_PRO })).status === 403 && (await roomApi(room, 'lock', { headers: RIVAL_PRO })).status === 403);
+    const access = await roomApi(room, 'access', { headers: OWNER_PRO, method: 'GET' });
+    check('GET access reports the persisted state to the owner', access.body.locked === true && access.body.isOwner === true && access.body.hasInvite === true && access.body.inviteGen === 3 && access.body.lockingAvailable === true, JSON.stringify(access.body));
+
+    const released = await roomApi(room, 'release', { headers: OWNER_PRO });
+    check('the owner releases the room: unlocked, unowned, invite gone', released.status === 200 && released.body.locked === false && released.body.hasOwner === false && released.body.isOwner === false);
+    await waitFor(() => guest.role === 'edit' && back.roomState.isOwner === false, 'release reaches sockets');
+    check('release restores everyone to edit live', guest.roomState.locked === false && holder.role === 'edit');
+    check('a rival Pro still needs the creator secret to take a released room', (await roomApi(room, 'lock', { headers: RIVAL_PRO })).body?.code === 'creator_secret_required');
+    for (const c of [guest, back, holder]) c.close();
+  });
+
+  await section('Rooms without a creator secret (migrated): first Pro to lock owns it', async () => {
+    const migrated = rid('lock-mig');
+    check('import a room the way the migration does', (await importRoom(migrated, SAMPLE_STORAGE)).status === 200);
+    const opener = await join(migrated, { uid: 'usr_opener', creatorSecret: newSecret() });
+    check('opening a migrated room with a creator secret records nothing (not roomIsNew)', opener.issued.roomIsNew === false && opener.hello.role === 'edit');
+    check('free user cannot claim it by locking → 402', (await roomApi(migrated, 'lock', { headers: RIVAL_FREE })).status === 402);
+    const claimOnly = await roomApi(migrated, 'claim', { headers: RIVAL_PRO });
+    check('claiming without locking is refused → 403 lock_to_claim', claimOnly.status === 403 && claimOnly.body.code === 'lock_to_claim');
+    const first = await roomApi(migrated, 'lock', { headers: RIVAL_PRO });
+    check('the first signed-in Pro user to lock becomes the owner', first.status === 200 && first.body.claimed === true && first.body.isOwner === true && first.body.locked === true);
+    await waitFor(() => opener.role === 'view', 'opener downgraded');
+    check('…and the room is locked for everyone else, live', opener.roomState.locked === true);
+    const second = await roomApi(migrated, 'lock', { headers: OWNER_PRO });
+    check('a second Pro user cannot take it → 403', second.status === 403 && second.body.code === 'not_owner');
+    check('…nor unlock it', (await roomApi(migrated, 'unlock', { headers: OWNER_PRO })).status === 403 && opener.role === 'view');
+    opener.close();
+
+    const unopened = rid('lock-none');
+    const early = await roomApi(unopened, 'lock', { headers: OWNER_PRO });
+    check('a room nobody has opened cannot be locked → 404', early.status === 404 && early.body.code === 'room_not_found');
+    check('…and is not created by the attempt', (await exportRoom(unopened)).body.initialized === false);
+  });
+
+  await section('Owner endpoints: guards', async () => {
+    check('foreign Origin → 403', (await roomApi(room, 'lock', { headers: OWNER_PRO, origin: 'https://evil.example' })).status === 403);
+    check('ticket from a foreign Origin → 403', (await roomApi(room, 'ticket', { origin: 'https://evil.example', body: {} })).status === 403);
+    check('GET on an action → 405', (await roomApi(room, 'lock', { headers: OWNER_PRO, method: 'GET' })).status === 405);
+    check('invalid room id → 400', (await roomApi('a!b', 'lock', { headers: OWNER_PRO })).status === 400);
+    const res = await fetch(`${BASE}/api/rooms/${room}/ticket`, { method: 'POST', headers: { Origin: ORIGIN } });
+    check('responses are never cached and carry the security headers', res.headers.get('cache-control') === 'no-store' && res.headers.get('x-content-type-options') === 'nosniff');
   });
 }
 
@@ -765,6 +1121,7 @@ async function main() {
     await startWorker(persistDir, CORE_VARS);
     await phaseCore(persistDir);
     await phaseProductionGating(persistDir);
+    await phaseAccess(persistDir);
     await phaseBridge(persistDir);
     await phaseMigrationScript();
   } catch (err) {

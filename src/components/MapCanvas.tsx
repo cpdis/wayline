@@ -338,7 +338,7 @@ function shortestBearingDelta(fromDeg: number, toDeg: number): number {
 export const MapCanvas = memo(
   forwardRef<MapCanvasHandle, MapCanvasProps>(function MapCanvas(
     {
-      activeTool,
+      activeTool: requestedTool,
       basemap,
       isDark = false,
       apiKeys,
@@ -351,7 +351,11 @@ export const MapCanvas = memo(
     },
     ref
   ) {
-    const { meta, waypoints, activeVariantId, comments } = useRoomDocument();
+    const { meta, waypoints, activeVariantId, comments, role } = useRoomDocument();
+    // View-only: the map behaves as in Pan/Inspect mode whatever tool is selected, waypoints
+    // cannot be dragged or opened for editing, and comment threads are read-only.
+    const canEdit = role === 'edit';
+    const activeTool: ActiveTool = canEdit ? requestedTool : 'select';
     const {
       setActiveVariantId,
       updatePresence,
@@ -404,6 +408,7 @@ export const MapCanvas = memo(
 
     // Refs for latest state & callbacks inside MapLibre DOM listeners without re-binding
     const activeToolRef = useRef(activeTool);
+    const canEditRef = useRef(canEdit);
     const isDarkMap = isDark && basemap === 'outdoors';
     const isDarkMapRef = useRef(isDarkMap);
     const waypointsRef = useRef(waypoints);
@@ -433,6 +438,7 @@ export const MapCanvas = memo(
 
     useEffect(() => {
       activeToolRef.current = activeTool;
+      canEditRef.current = canEdit;
       isDarkMapRef.current = isDarkMap;
       waypointsRef.current = waypoints;
       segmentsRef.current = segments;
@@ -1506,7 +1512,7 @@ export const MapCanvas = memo(
           applyMarkerStyle(dotEl);
           rootEl.appendChild(dotEl);
 
-          marker = new maplibregl.Marker({ element: rootEl, draggable: !peerLock })
+          marker = new maplibregl.Marker({ element: rootEl, draggable: canEdit && !peerLock })
             .setLngLat([displayLng, displayLat])
             .addTo(map);
 
@@ -1598,6 +1604,8 @@ export const MapCanvas = memo(
           });
 
           const openWpMenu = () => {
+            // The menu only holds edits (leg mode, remove), so a viewer has no use for it.
+            if (!canEditRef.current) return;
             setSelectedWpId(wp.id);
           };
 
@@ -1624,7 +1632,7 @@ export const MapCanvas = memo(
             return;
           }
 
-          marker.setDraggable(!peerLock);
+          marker.setDraggable(canEdit && !peerLock);
           const curPos = marker.getLngLat();
           if (
             Math.abs(curPos.lng - displayLng) > 1e-6 ||
@@ -1634,7 +1642,7 @@ export const MapCanvas = memo(
           }
         }
       });
-    }, [waypoints, segments, activeColor, peerLocksByWpId, setDragPreviewLine, presenceStore]);
+    }, [waypoints, segments, activeColor, peerLocksByWpId, setDragPreviewLine, presenceStore, canEdit]);
 
     // Reconcile Comment Pin markers
     useEffect(() => {
@@ -1773,11 +1781,12 @@ export const MapCanvas = memo(
             onReply={replyComment}
             onToggleResolve={toggleResolveComment}
             onDelete={deleteComment}
+            readOnly={!canEdit}
           />
         )}
 
         {/* Waypoint Mode / Delete Menu (tap or right-click) */}
-        {selectedWpMenu && wpMenuScreen && (
+        {canEdit && selectedWpMenu && wpMenuScreen && (
           <div
             className="wp-menu"
             style={{ left: wpMenuScreen.left, top: wpMenuScreen.top }}

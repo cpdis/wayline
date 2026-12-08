@@ -44,6 +44,8 @@ import {
   type MutablePresenceStore,
   type RoomActionsContextValue,
   type RoomDocumentContextValue,
+  INERT_ROOM_ACCESS,
+  INERT_ROOM_ACCESS_ACTIONS,
 } from './RoomContext';
 
 const MAX_SYNCED_SEGMENTS = 120;
@@ -866,6 +868,8 @@ function LiveblocksBridge({
   const docValue: RoomDocumentContextValue = useMemo(
     () => ({
       roomId,
+      // This transport never locks: everyone edits and the owner actions are inert.
+      ...INERT_ROOM_ACCESS,
       transportMode: 'liveblocks',
       connectionState,
       meta,
@@ -925,6 +929,7 @@ function LiveblocksBridge({
       deleteComment,
       undo,
       redo,
+      ...INERT_ROOM_ACCESS_ACTIONS,
     }),
     [
       updatePresence,
