@@ -1,0 +1,24 @@
+# Local secrets for `npm run dev:worker` (wrangler dev). Copy to .dev.vars (gitignored) and fill in.
+# In production set each with `npx wrangler secret put NAME` (add `--env staging` for staging).
+# Every value is optional locally; unset ones fall back exactly as on Vercel (public Valhalla, no
+# Garmin, no previews, ...). Also the input for `npm run cf-typegen`.
+
+# Routing / elevation (Stadia Valhalla). Unset: public FOSSGIS Valhalla.
+STADIA_API_KEY=
+# OG image map background (Mapbox Static Images). Unset: plain grid background.
+MAPBOX_TOKEN=
+# Route previews for link unfurls (route_previews table).
+SUPABASE_URL=
+SUPABASE_PUBLISHABLE_KEY=
+# Garmin Connect course export.
+GARMIN_CLIENT_ID=
+GARMIN_CLIENT_SECRET=
+# Cookie encryption key. Must equal Vercel's effective value (Vercel falls back to
+# GARMIN_CLIENT_SECRET when this is unset) or existing Garmin sessions are logged out.
+GARMIN_TOKEN_SECRET=
+# Optional; defaults to https://wayline.run/api/garmin/callback.
+GARMIN_REDIRECT_URI=
+# Liveblocks → Durable Object import (bridge and bulk import).
+LIVEBLOCKS_SECRET_KEY=
+# Bearer token for /api/admin/* (new random value, e.g. `openssl rand -base64 32`).
+ADMIN_TOKEN=

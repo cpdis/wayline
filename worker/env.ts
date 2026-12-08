@@ -21,3 +21,12 @@ export interface Env {
   SUPABASE_PUBLISHABLE_KEY?: string;
   SUPABASE_URL?: string;
 }
+
+type Expect<T extends true> = T;
+/**
+ * Compile-time guard: every binding/secret in wrangler.jsonc and .dev.vars.example (as generated
+ * into worker/worker-configuration.d.ts by `npm run cf-typegen`) must be declared on Env above.
+ */
+export type EnvCoversWranglerConfig = Expect<
+  [Exclude<keyof GeneratedEnv, keyof Env>] extends [never] ? true : false
+>;

@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check (app, api, worker)
+        run: npx tsc -b
+
+      - name: Generated Worker types are current
+        run: npm run cf-typecheck
+
+      - name: Test
+        run: npm test
+
+      # Vercel build (unchanged legacy path until cutover)
+      - name: Build
+        run: npm run build
+
+      # Cloudflare build + bundle; no credentials, nothing is deployed.
+      - name: Worker bundle (wrangler deploy --dry-run)
+        run: npm run deploy:dry-run
+
+      - name: Worker bundle has no native addons
+        run: |
+          if find .wrangler/dry-run -name '*.node' | grep -q .; then
+            echo "Native .node module found in the Worker bundle" >&2
+            exit 1
+          fi
+          if grep -q 'resvg-js' .wrangler/dry-run/index.js; then
+            echo "@resvg/resvg-js leaked into the Worker bundle" >&2
+            exit 1
+          fi
+          ls .wrangler/dry-run/*.wasm

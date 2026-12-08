@@ -5,10 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:worker": "VITE_SYNC_TRANSPORT=cloudflare vite build && wrangler dev",
     "build": "tsc -b && vite build",
     "lint": "oxlint --deny-warnings",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "cf-typegen": "wrangler types worker/worker-configuration.d.ts --include-runtime=false --env-interface GeneratedEnv --env-file .dev.vars.example",
+    "cf-typecheck": "wrangler types worker/worker-configuration.d.ts --include-runtime=false --env-interface GeneratedEnv --env-file .dev.vars.example --check",
+    "deploy": "VITE_SYNC_TRANSPORT=cloudflare vite build && wrangler deploy --env=\"\"",
+    "deploy:staging": "VITE_SYNC_TRANSPORT=cloudflare vite build && wrangler deploy --env staging",
+    "deploy:dry-run": "VITE_SYNC_TRANSPORT=cloudflare vite build && wrangler deploy --env=\"\" --dry-run --outdir .wrangler/dry-run"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",
