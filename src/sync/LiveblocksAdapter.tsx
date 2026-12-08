@@ -311,9 +311,18 @@ function LiveblocksBridge({
     storage.set('sport', nextSport);
   }, []);
 
-  const setDefaultMode = useMutation(({ storage }, mode: RoutingMode) => {
+  const setDefaultModeMut = useMutation(({ storage }, mode: RoutingMode) => {
     storage.set('defaultMode', mode);
   }, []);
+
+  const setDefaultMode = useCallback(
+    (mode: RoutingMode) => {
+      history.disable(() => {
+        setDefaultModeMut(mode);
+      });
+    },
+    [history, setDefaultModeMut]
+  );
 
   const setPreferLaneways = useMutation(({ storage }, enabled: boolean) => {
     storage.set('preferLaneways', enabled);
@@ -762,12 +771,11 @@ function LiveblocksBridge({
     (segments: RouteSegment[], activeKeys?: string[]) => {
       if (segments.length === 0) return;
       const serialized = segments.map(serializeSegment);
-      history.pause();
-      try {
+      // Use history.disable (NOT pause/resume, which commits a new undo frame on resume!)
+      // so background route caching never requires clicking Undo twice.
+      history.disable(() => {
         cacheSegmentsMut(serialized, activeKeys);
-      } finally {
-        history.resume();
-      }
+      });
     },
     [cacheSegmentsMut, history]
   );

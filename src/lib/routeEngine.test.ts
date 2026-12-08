@@ -674,4 +674,127 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     expect(calls).toBeGreaterThan(4);
     engine.dispose();
   });
+
+  it('stitches manual leg endpoints onto adjacent snapped trail legs within 75 m with stable identity', async () => {
+    const wp0 = makeWp(0);
+    const wp1 = makeWp(1);
+    const wp2: Waypoint = { ...makeWp(2), modeFromPrev: 'manual' };
+    const wp3 = makeWp(3);
+
+    // Simulate Valhalla snapping wp1 ~35 m east and wp2 ~25 m north onto nearby paths
+    const snappedWp1 = { lon: wp1.lng + 0.00037, lat: wp1.lat };
+    const snappedWp2 = { lon: wp2.lng, lat: wp2.lat + 0.00022 };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        if (url === '/api/route') {
+          const locs = body.locations as Array<{ lon: number; lat: number }>;
+          const from = locs[0]!;
+          const to = locs[1]!;
+          const isLeg0 = Math.abs(from.lon - wp0.lng) < 1e-6;
+          const leg = isLeg0
+            ? makeValhallaLeg(from, snappedWp1, true)
+            : makeValhallaLeg(snappedWp2, to, true);
+          return new Response(JSON.stringify({ trip: { legs: [leg] } }), {
+            status: 200,
+            headers: { 'X-Wayline-Provider': 'stadia-valhalla' },
+          });
+        }
+        if (url === '/api/elevation') {
+          const shape = (body.shape as unknown[]) ?? [];
+          return new Response(JSON.stringify({ height: shape.map(() => 28) }), { status: 200 });
+        }
+        return new Response('', { status: 404 });
+      })
+    );
+
+    let latestSegs: RouteSegment[] = [];
+    const engine = new RouteEngine({
+      keys: KEYS,
+      onSegments: (_id, segs) => {
+        latestSegs = segs;
+      },
+      onComputed: () => {},
+    });
+
+    const wps = [wp0, wp1, wp2, wp3];
+    engine.setInputs('run', [{ id: 'main', waypoints: wps, prefs: {} }], {});
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(latestSegs).toHaveLength(3);
+    const seg0 = latestSegs[0]!;
+    const seg1 = latestSegs[1]!;
+    const seg2 = latestSegs[2]!;
+    expect(seg0.mode).toBe('trail');
+    expect(seg1.mode).toBe('manual');
+    expect(seg2.mode).toBe('trail');
+
+    const seg0End = seg0.coords[seg0.coords.length - 1]!;
+    const seg1Start = seg1.coords[0]!;
+    const seg1End = seg1.coords[seg1.coords.length - 1]!;
+    const seg2Start = seg2.coords[0]!;
+
+    // Zero floating gap at both Trail -> Manual and Manual -> Trail transitions
+    expect(seg1Start[0]).toBeCloseTo(seg0End[0], 5);
+    expect(seg1Start[1]).toBeCloseTo(seg0End[1], 5);
+    expect(seg1End[0]).toBeCloseTo(seg2Start[0], 5);
+    expect(seg1End[1]).toBeCloseTo(seg2Start[1], 5);
+
+    // Re-running with identical inputs keeps memoized object identity stable
+    engine.setInputs('run', [{ id: 'main', waypoints: wps, prefs: {} }], {});
+    await vi.advanceTimersByTimeAsync(50);
+    expect(latestSegs[1]).toBe(seg1);
+    engine.dispose();
+  });
+
+  it('does not stitch manual leg endpoints when adjacent trail snap exceeds 75 m', async () => {
+    const wp0 = makeWp(0);
+    const wp1 = makeWp(1);
+    const wp2: Waypoint = { ...makeWp(2), modeFromPrev: 'manual' };
+
+    // Simulate a ~125 m snap (beyond the 75 m stitch cap)
+    const farSnappedWp1 = { lon: wp1.lng + 0.00135, lat: wp1.lat };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        if (url === '/api/route') {
+          const locs = body.locations as Array<{ lon: number; lat: number }>;
+          const leg = makeValhallaLeg(locs[0]!, farSnappedWp1, true);
+          return new Response(JSON.stringify({ trip: { legs: [leg] } }), {
+            status: 200,
+            headers: { 'X-Wayline-Provider': 'stadia-valhalla' },
+          });
+        }
+        if (url === '/api/elevation') {
+          const shape = (body.shape as unknown[]) ?? [];
+          return new Response(JSON.stringify({ height: shape.map(() => 20) }), { status: 200 });
+        }
+        return new Response('', { status: 404 });
+      })
+    );
+
+    let latestSegs: RouteSegment[] = [];
+    const engine = new RouteEngine({
+      keys: KEYS,
+      onSegments: (_id, segs) => {
+        latestSegs = segs;
+      },
+      onComputed: () => {},
+    });
+
+    engine.setInputs('run', [{ id: 'main', waypoints: [wp0, wp1, wp2], prefs: {} }], {});
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(latestSegs).toHaveLength(2);
+    const manualStart = latestSegs[1]!.coords[0]!;
+    expect(manualStart[0]).toBeCloseTo(wp1.lng, 5);
+    expect(manualStart[1]).toBeCloseTo(wp1.lat, 5);
+    engine.dispose();
+  });
 });

@@ -419,7 +419,7 @@ export function LocalRoomShell({
 
   const setDefaultMode = useCallback(
     (defaultMode: RoutingMode) => {
-      commitDoc((d) => ({ ...d, meta: { ...d.meta, defaultMode }, updatedAt: Date.now() }));
+      commitDoc((d) => ({ ...d, meta: { ...d.meta, defaultMode }, updatedAt: Date.now() }), false);
     },
     [commitDoc]
   );

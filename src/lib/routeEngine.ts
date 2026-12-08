@@ -6,6 +6,7 @@ import type {
   Sport,
   Waypoint,
 } from '../types/route';
+import { haversineMeters } from './geo';
 import {
   buildLegKey,
   buildPlaceholderSegment,
@@ -17,6 +18,40 @@ import {
   isTransientRoutingError,
   routeContiguousRun,
 } from './routing';
+
+const MANUAL_STITCH_MAX_SNAP_METERS = 75;
+
+function stitchManualCoords(
+  origCoords: [number, number, number][],
+  start: [number, number, number],
+  end: [number, number, number],
+  preserveInteriorElev: boolean
+): [number, number, number][] {
+  if (preserveInteriorElev && origCoords.length > 2) {
+    const lastIdx = origCoords.length - 1;
+    return origCoords.map((c, idx) => {
+      const t = idx / lastIdx;
+      const elev = idx === 0 ? start[2] : idx === lastIdx ? end[2] : c[2];
+      return [
+        start[0] + (end[0] - start[0]) * t,
+        start[1] + (end[1] - start[1]) * t,
+        elev,
+      ];
+    });
+  }
+  const dist = haversineMeters(start[0], start[1], end[0], end[1]);
+  const steps = Math.max(2, Math.min(200, Math.ceil(dist / 30)));
+  const out: [number, number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    out.push([
+      start[0] + (end[0] - start[0]) * t,
+      start[1] + (end[1] - start[1]) * t,
+      start[2] + (end[2] - start[2]) * t,
+    ]);
+  }
+  return out;
+}
 
 export interface VariantInput {
   id: string;
@@ -61,6 +96,8 @@ interface VariantState {
   placeholders: Map<string, RouteSegment>;
   /** Transient geometry-only segments (elevationPending: true) keyed by endpointKey */
   pendingGeometry: Map<string, RouteSegment>;
+  /** Memoized manual segments stitched to neighboring snapped Trail/Direct endpoints */
+  stitchedManual: Map<string, RouteSegment>;
   inFlight: Set<InFlightRun>;
   debounceTimer: ReturnType<typeof setTimeout> | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
@@ -161,6 +198,7 @@ export class RouteEngine {
           lastEmittedRouting: false,
           placeholders: new Map(),
           pendingGeometry: new Map(),
+          stitchedManual: new Map(),
           inFlight: new Set(),
           debounceTimer: null,
           retryTimer: null,
@@ -303,6 +341,7 @@ export class RouteEngine {
     if (wps.length < 2) {
       st.placeholders.clear();
       st.pendingGeometry.clear();
+      st.stitchedManual.clear();
       const empty: RouteSegment[] = [];
       const routing = st.inFlight.size > 0;
       this.emitIfChanged(st, empty, routing);
@@ -369,10 +408,93 @@ export class RouteEngine {
       display[i] = ph;
     }
 
+    const stitched = this.stitchManualTransitions(st, display);
     const canScheduleMore = hasUncoveredDirty && !st.retryExhausted;
     const isRouting = st.inFlight.size > 0 || (canScheduleMore && st.retryTimer === null);
-    this.emitIfChanged(st, display, isRouting);
+    this.emitIfChanged(st, stitched, isRouting);
     return { needsNetwork: canScheduleMore };
+  }
+
+  /**
+   * Anchors `manual` leg endpoints to the snapped road/trail vertex of adjacent
+   * non-manual legs (within 75 m, matching waypoint marker snapping in MapCanvas).
+   * Eliminates floating gaps when transitioning Trail/Direct <-> Manual.
+   */
+  private stitchManualTransitions(st: VariantState, display: RouteSegment[]): RouteSegment[] {
+    const usedCacheKeys = new Set<string>();
+    let out: RouteSegment[] | null = null;
+
+    for (let i = 0; i < display.length; i++) {
+      const seg = display[i];
+      if (!seg || seg.mode !== 'manual' || seg.coords.length < 2) continue;
+
+      const origStart = seg.coords[0]!;
+      const origEnd = seg.coords[seg.coords.length - 1]!;
+      let startAnchor = origStart;
+      let endAnchor = origEnd;
+      let changed = false;
+
+      const prevSeg = i > 0 ? display[i - 1] : undefined;
+      if (prevSeg && prevSeg.mode !== 'manual' && prevSeg.coords.length >= 2) {
+        const prevEnd = prevSeg.coords[prevSeg.coords.length - 1]!;
+        const gap = haversineMeters(origStart[0], origStart[1], prevEnd[0], prevEnd[1]);
+        if (gap > 0.5 && gap <= MANUAL_STITCH_MAX_SNAP_METERS) {
+          startAnchor = [
+            prevEnd[0],
+            prevEnd[1],
+            !prevSeg.elevationPending ? prevEnd[2] : origStart[2],
+          ];
+          changed = true;
+        }
+      }
+
+      const nextSeg = i + 1 < display.length ? display[i + 1] : undefined;
+      if (nextSeg && nextSeg.mode !== 'manual' && nextSeg.coords.length >= 2) {
+        const nextStart = nextSeg.coords[0]!;
+        const gap = haversineMeters(origEnd[0], origEnd[1], nextStart[0], nextStart[1]);
+        if (gap > 0.5 && gap <= MANUAL_STITCH_MAX_SNAP_METERS) {
+          endAnchor = [
+            nextStart[0],
+            nextStart[1],
+            !nextSeg.elevationPending ? nextStart[2] : origEnd[2],
+          ];
+          changed = true;
+        }
+      }
+
+      if (!changed) continue;
+
+      const cacheKey = `${seg.key}|${startAnchor[0].toFixed(6)},${startAnchor[1].toFixed(6)},${startAnchor[2].toFixed(1)}|${endAnchor[0].toFixed(6)},${endAnchor[1].toFixed(6)},${endAnchor[2].toFixed(1)}|${seg.elevationPending ? 'p' : 'e'}|${seg.coords.length}`;
+      usedCacheKeys.add(cacheKey);
+
+      let stitchedSeg = st.stitchedManual.get(cacheKey);
+      if (!stitchedSeg) {
+        const coords = stitchManualCoords(
+          seg.coords,
+          startAnchor,
+          endAnchor,
+          !seg.elevationPending
+        );
+        const distanceMeters = Math.round(
+          haversineMeters(startAnchor[0], startAnchor[1], endAnchor[0], endAnchor[1])
+        );
+        stitchedSeg = {
+          ...seg,
+          coords,
+          distanceMeters,
+        };
+        st.stitchedManual.set(cacheKey, stitchedSeg);
+      }
+
+      if (!out) out = display.slice();
+      out[i] = stitchedSeg;
+    }
+
+    for (const key of st.stitchedManual.keys()) {
+      if (!usedCacheKeys.has(key)) st.stitchedManual.delete(key);
+    }
+
+    return out ?? display;
   }
 
   private emitIfChanged(st: VariantState, next: RouteSegment[], routing: boolean): void {
