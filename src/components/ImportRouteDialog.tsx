@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Crosshair, FileUp, Lock, Shuffle, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRightToLine,
+  Crosshair,
+  FileUp,
+  GitBranch,
+  Lock,
+  Shuffle,
+  X,
+} from 'lucide-react';
 import type { ApiKeysConfig, DistanceUnit, Sport } from '../types/route';
 import { formatDistance, formatElevation } from '../lib/geo';
 import {
@@ -18,11 +27,24 @@ import {
   seedExactSegments,
   type ImportMode,
 } from '../lib/importToRoom';
+import {
+  commitExactAppend,
+  connectorGapMeters,
+  planExactAppend,
+  planRemixAppend,
+  shouldOfferReverse,
+  SNAP_GAP_METERS,
+  type ConnectorChoice,
+} from '../lib/appendImport';
 import { openUpgrade, useEntitlements } from '../lib/entitlements';
 import { useRoomActions, useRoomDocument } from '../sync/RoomContext';
 
+/** Where the imported track goes: a new variant (or Main in an empty room), or onto the active route. */
+export type ImportDestination = 'variant' | 'append';
+
 export interface ImportDoneInfo {
   mode: ImportMode;
+  destination: ImportDestination;
   name: string;
   /** Original geometry (simplified) for the dashed ghost overlay. */
   ghost: [number, number][];
@@ -59,7 +81,7 @@ export function ImportRouteDialog({
   onNotify,
 }: ImportRouteDialogProps) {
   const { isPro } = useEntitlements();
-  const { meta, mainWaypoints, variants } = useRoomDocument();
+  const { meta, mainWaypoints, variants, waypoints, activeVariant, role } = useRoomDocument();
   const actions = useRoomActions();
 
   const [parse, setParse] = useState<ParseState>({ kind: 'parsing' });
@@ -67,6 +89,9 @@ export function ImportRouteDialog({
   const [switchSport, setSwitchSport] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [upgradeAsked, setUpgradeAsked] = useState(false);
+  const [destination, setDestination] = useState<ImportDestination>('variant');
+  const [connector, setConnector] = useState<ConnectorChoice>('route');
+  const [reverseChoice, setReverseChoice] = useState<boolean | null>(null);
   const mountedRef = useRef(true);
   const onPreviewRef = useRef(onPreview);
 
@@ -113,6 +138,22 @@ export function ImportRouteDialog({
   const willSwitchSport = sportDiffers && (switchSport ?? roomEmpty);
   const usable = Boolean(parsed && trace && remix && trace.legs.length > 0 && remix.waypoints.length >= 2);
 
+  // "Add to the end of this route": only onto a route that has an end, and never for viewers.
+  const routeEnd = waypoints.length > 0 ? waypoints[waypoints.length - 1] : undefined;
+  const canAppend = role === 'edit' && !roomEmpty && routeEnd !== undefined;
+  const appending = canAppend && destination === 'append';
+  const routeLabel = activeVariant ? `“${activeVariant.name}”` : 'Main';
+  const trackStart = trace?.anchors[0];
+  const trackEnd = trace?.anchors[trace.anchors.length - 1];
+  const offerReverse = Boolean(
+    routeEnd && trackStart && trackEnd && shouldOfferReverse(routeEnd, trackStart, trackEnd)
+  );
+  // Default on when offered: the file most likely runs the other way.
+  const willReverse = offerReverse && (reverseChoice ?? true);
+  const joinPoint = willReverse ? trackEnd : trackStart;
+  const gapMeters = routeEnd && joinPoint ? connectorGapMeters(routeEnd, joinPoint) : 0;
+  const snapsToEnd = gapMeters < SNAP_GAP_METERS;
+
   const handleCancel = () => {
     onPreview(null);
     onClose();
@@ -131,6 +172,44 @@ export function ImportRouteDialog({
       if (sport !== meta.sport) actions.setSport(sport);
       const asMain = roomEmpty;
 
+      if (appending && routeEnd) {
+        if (mode === 'exact') {
+          const ac = new AbortController();
+          const timer = window.setTimeout(() => ac.abort(), 10_000);
+          const { trace: withEle, filled } = await fillMissingElevation(trace, apiKeys, ac.signal);
+          window.clearTimeout(timer);
+          if (!mountedRef.current) return;
+          const plan = planExactAppend({
+            routeEnd,
+            trace: withEle,
+            reverse: willReverse,
+            sport,
+            defaultMode: meta.defaultMode,
+            connector,
+          });
+          // Exact geometry is cached first, then every anchor is appended as one undo step.
+          commitExactAppend(actions, plan, getActiveSegmentKeys());
+          onNotify(
+            !trace.hasElevation && !filled
+              ? `Added "${name}" to the end of ${routeLabel} — elevation lookup failed, so it is flat.`
+              : `Added "${name}" to the end of ${routeLabel} as an exact trace`
+          );
+        } else {
+          const plan = planRemixAppend({
+            routeEnd,
+            keypoints: remix.waypoints,
+            reverse: willReverse,
+            remixMode: remixRoutingMode(meta.defaultMode),
+            defaultMode: meta.defaultMode,
+            connector,
+          });
+          actions.appendWaypoints(plan.points);
+          onNotify(`Added "${name}" to the end of ${routeLabel} — routing ${plan.points.length} keypoints…`);
+        }
+        onImported({ mode, destination: 'append', name, ghost: remix.ghost });
+        return;
+      }
+
       if (mode === 'exact') {
         const ac = new AbortController();
         const timer = window.setTimeout(() => ac.abort(), 10_000);
@@ -146,14 +225,14 @@ export function ImportRouteDialog({
           onNotify(`Imported "${name}" as an exact trace`);
         }
       } else {
-        const waypoints = buildRemixWaypoints(remix, remixRoutingMode(meta.defaultMode));
-        commitImportedWaypoints(actions, waypoints, name, asMain);
-        onNotify(`Imported "${name}" — routing ${waypoints.length} keypoints…`);
+        const remixWaypoints = buildRemixWaypoints(remix, remixRoutingMode(meta.defaultMode));
+        commitImportedWaypoints(actions, remixWaypoints, name, asMain);
+        onNotify(`Imported "${name}" — routing ${remixWaypoints.length} keypoints…`);
       }
       if (asMain && (!meta.title.trim() || meta.title.trim() === 'Untitled Course')) {
         actions.setTitle(name);
       }
-      onImported({ mode, name, ghost: remix.ghost });
+      onImported({ mode, destination: 'variant', name, ghost: remix.ghost });
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -282,11 +361,107 @@ export function ImportRouteDialog({
                 </button>
               </div>
 
-              <div className="field-hint">
-                {roomEmpty
-                  ? `“${name}” becomes this room's main route.`
-                  : `“${name}” is added as a new variant; your current route is unchanged.`}
-              </div>
+              {canAppend ? (
+                <div className="import-modes" role="radiogroup" aria-label="Where to add it">
+                  <button
+                    id="import-dest-variant-btn"
+                    type="button"
+                    role="radio"
+                    aria-checked={!appending}
+                    className={`import-mode-option ${!appending ? 'selected' : ''}`}
+                    onClick={() => setDestination('variant')}
+                  >
+                    <GitBranch size={16} />
+                    <span className="import-mode-text">
+                      <strong>New variant</strong>
+                      <span className="field-hint">Added alongside; your current route is unchanged.</span>
+                    </span>
+                  </button>
+                  <button
+                    id="import-dest-append-btn"
+                    type="button"
+                    role="radio"
+                    aria-checked={appending}
+                    className={`import-mode-option ${appending ? 'selected' : ''}`}
+                    onClick={() => setDestination('append')}
+                  >
+                    <ArrowRightToLine size={16} />
+                    <span className="import-mode-text">
+                      <strong>Add to the end of this route</strong>
+                      <span className="field-hint">
+                        Joins it onto {routeLabel}, after the last point. One undo removes it again.
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div className="field-hint">
+                  {roomEmpty
+                    ? `“${name}” becomes this room's main route.`
+                    : `“${name}” is added as a new variant; your current route is unchanged.`}
+                </div>
+              )}
+
+              {appending && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {offerReverse && (
+                    <label className="checkbox-row" style={{ gap: 10 }}>
+                      <span>
+                        The file ends nearer your route&apos;s end than it starts. Reverse it so it
+                        continues from there?
+                      </span>
+                      <input
+                        id="import-reverse-checkbox"
+                        type="checkbox"
+                        checked={willReverse}
+                        onChange={(e) => setReverseChoice(e.target.checked)}
+                      />
+                    </label>
+                  )}
+                  {snapsToEnd ? (
+                    <div className="field-hint" data-testid="import-gap">
+                      Starts {Math.round(gapMeters)} m from your route&apos;s end, so it joins
+                      straight on.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <span className="field-hint" data-testid="import-gap">
+                        {formatDistance(gapMeters, unit)} gap from your route&apos;s end to the
+                        file&apos;s start:
+                      </span>
+                      <div
+                        className="segmented"
+                        role="radiogroup"
+                        aria-label="Join the gap"
+                        style={{ width: '100%' }}
+                      >
+                        <button
+                          id="import-gap-route-btn"
+                          type="button"
+                          role="radio"
+                          aria-checked={connector === 'route'}
+                          className={`seg-item ${connector === 'route' ? 'active' : ''}`}
+                          style={{ flex: 1, justifyContent: 'center' }}
+                          onClick={() => setConnector('route')}
+                        >
+                          Route the gap
+                        </button>
+                        <button
+                          id="import-gap-straight-btn"
+                          type="button"
+                          role="radio"
+                          aria-checked={connector === 'straight'}
+                          className={`seg-item ${connector === 'straight' ? 'active' : ''}`}
+                          style={{ flex: 1, justifyContent: 'center' }}
+                          onClick={() => setConnector('straight')}
+                        >
+                          Straight line
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {!isPro && (
                 <div className="info-box" style={{ display: 'flex', gap: 8 }}>
@@ -329,7 +504,9 @@ export function ImportRouteDialog({
                   ? 'Upgrade to import'
                   : roomEmpty
                     ? 'Import route'
-                    : 'Import as variant'}
+                    : appending
+                      ? 'Add to route'
+                      : 'Import as variant'}
             </span>
           </button>
         </div>
