@@ -6,3 +6,6 @@ export const LIVEBLOCKS_ROOM_PREFIX = 'wayline:';
 export function isValidRoomId(value: unknown): value is string {
   return typeof value === 'string' && ROOM_ID_PATTERN.test(value);
 }
+
+/** The Main route's id wherever a variant id is expected (selection, presence, votes). */
+export const MAIN_VARIANT_ID = 'main';

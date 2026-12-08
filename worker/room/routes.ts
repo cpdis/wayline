@@ -42,6 +42,13 @@ export interface RoomOwnerOutcome {
   token: string | null;
 }
 
+/** What the room answers to POST /voting on success. */
+export interface RoomVotingOutcome {
+  enabled: boolean;
+  /** Votes deleted by a `clear` (0 otherwise). */
+  cleared: number;
+}
+
 export interface TicketResponse extends RoomAccessView {
   /** Null when the Worker runs without ROOM_TICKET_SECRET (local dev): connect without a ticket. */
   ticket: string | null;
@@ -230,6 +237,51 @@ export async function handleOwnerAction(
     // The token rides in the fragment so it never reaches a server log or a Referer header.
     ...(token ? { inviteUrl: `${origin}/r/${roomId}#edit=${token}`, editToken: token } : {}),
   });
+}
+
+/**
+ * POST /api/rooms/:id/voting — `{ "enabled": boolean }` turns Voting Mode on or off (turning it
+ * off keeps the votes), `{ "clear": true }` deletes the votes. Same trust model as the owner
+ * endpoints: the caller is the JWT's user, Pro comes from the entitlement lookup, and the room
+ * decides (votes.decideVotingAction). Casting a vote does not go through here at all: it is a
+ * WebSocket frame, free for everyone in the room.
+ */
+export async function handleVoting(
+  request: Request,
+  env: RoomEnv,
+  roomId: string,
+  room: DurableObjectStub,
+  identity: RoomIdentity
+): Promise<Response> {
+  if (request.method !== 'POST') return methodNotAllowed('POST');
+  const denied = await guard(request, 'room-voting', 60);
+  if (denied) return denied;
+  const user = await identity.getUser(request, env);
+  if (!user) return json({ error: 'Sign in required' }, 401, { 'WWW-Authenticate': 'Bearer' });
+  if (!ticketSecret(env)) {
+    // Without tickets no socket carries a verified identity: votes could not be told apart from
+    // their organizer's, and "in the room" could not be established.
+    return json({ error: 'Voting is not configured', code: 'voting_unavailable' }, 503);
+  }
+  const body = await readJsonObject(request);
+  if (!body) return json({ error: 'Malformed request body' }, 400);
+  const hasEnabled = typeof body.enabled === 'boolean';
+  const hasClear = body.clear === true;
+  if (hasEnabled === hasClear) {
+    return json({ error: 'Send either { "enabled": boolean } or { "clear": true }' }, 400);
+  }
+  const action = hasClear ? 'clear' : body.enabled === true ? 'enable' : 'disable';
+
+  const isPro = await identity.isPro(user.userId, env);
+  const result = await askRoom<RoomVotingOutcome & { error?: string; code?: string }>(room, 'voting', roomId, {
+    action,
+    userId: user.userId,
+    isPro,
+  });
+  if (result.status !== 200) {
+    return json({ error: result.body.error ?? 'Request failed', code: result.body.code }, result.status);
+  }
+  return json({ enabled: result.body.enabled, cleared: result.body.cleared });
 }
 
 export function ownerActionFromPath(segment: string): OwnerAction | null {

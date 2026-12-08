@@ -6,9 +6,10 @@ import { applyOwnerAction, digestsEqual, RoomAccessStore, sha256Hex } from './ac
 import type { RoomIdentity } from './identity';
 import { handleRoomRequest } from './router';
 import { RoomPersistence } from './persistence';
-import type { RoomAccessProbe, RoomOwnerOutcome, TicketResponse } from './routes';
+import type { RoomAccessProbe, RoomOwnerOutcome, RoomVotingOutcome, TicketResponse } from './routes';
 import { MemoryRoomStorage } from './testStorage';
 import { randomToken, verifyTicket } from './ticket';
+import { decideVotingAction, isVotingAction, VoteStore } from './votes';
 
 const SECRET = 'routes-test-secret';
 const ROOM = 'room-abcd';
@@ -22,8 +23,11 @@ const OTHER = '9b2d6c1e-0a4f-4e0b-8a3c-5d7e9f1a2b3c';
 class FakeRoom {
   readonly storage = new MemoryRoomStorage();
   readonly store = new RoomAccessStore(this.storage, new RoomPersistence(this.storage));
+  readonly votes = new VoteStore(this.storage, new RoomPersistence(this.storage));
   readonly calls: { path: string; body: Record<string, unknown>; headers: Headers }[] = [];
   initialized = true;
+  /** Verified user ids with a socket open (what the real room reads off its sockets). */
+  readonly present = new Set<string>();
 
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
@@ -53,6 +57,21 @@ class FakeRoom {
       );
       if (!result.ok) return Response.json({ error: result.code, code: result.code }, { status: result.status });
       const outcome: RoomOwnerOutcome = { state: lockStateOf(result.state), claimed: result.claimed, token };
+      return Response.json(outcome);
+    }
+    if (path === '/voting' && isVotingAction(body.action)) {
+      if (!this.initialized) return Response.json({ error: 'nope', code: 'room_not_found' }, { status: 404 });
+      const userId = String(body.userId);
+      const decision = decideVotingAction(
+        { ownerUserId: this.store.read().ownerUserId, enabledBy: this.votes.enabledBy() },
+        { userId, isPro: body.isPro === true, inRoom: this.present.has(userId) },
+        body.action
+      );
+      if (!decision.ok) return Response.json({ error: decision.code, code: decision.code }, { status: decision.status });
+      let cleared = 0;
+      if (body.action === 'clear') cleared = this.votes.clear();
+      else this.votes.setEnabled(body.action === 'enable', userId);
+      const outcome: RoomVotingOutcome = { enabled: this.votes.isEnabled(), cleared };
       return Response.json(outcome);
     }
     return Response.json({ error: 'Not found' }, { status: 404 });
@@ -373,5 +392,98 @@ describe('owner endpoints', () => {
     );
     expect(badRoom.status).toBe(400);
     expect(h.room.store.read().locked).toBe(false);
+  });
+});
+
+describe('POST /api/rooms/:id/voting', () => {
+  it('needs a signed-in caller, and tells the room only the verified id and plan', async () => {
+    const h = harness();
+    const anon = await h.call('POST', 'voting', { body: { enabled: true } });
+    expect(anon.status).toBe(401);
+    expect(anon.headers.get('www-authenticate')).toBe('Bearer');
+    expect(h.room.calls).toHaveLength(0);
+
+    h.room.present.add(OTHER);
+    // Identity in the body is ignored: the caller is whoever the JWT says.
+    const res = await h.call('POST', 'voting', { as: 'other-pro', body: { enabled: true, userId: OWNER, isPro: false, action: 'clear' } });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ enabled: true, cleared: 0 });
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(h.room.calls).toEqual([
+      expect.objectContaining({ path: '/voting', body: { action: 'enable', userId: OTHER, isPro: true } }),
+    ]);
+    expect(h.room.calls[0]?.headers.get('authorization')).toBeNull();
+  });
+
+  it('unowned room: a Pro user in the room toggles; a free user cannot enable; nobody outside the room can', async () => {
+    const h = harness();
+    h.room.present.add(OTHER);
+    const free = await h.call('POST', 'voting', { as: 'other-free', body: { enabled: true } });
+    expect(free.status).toBe(402);
+    expect(free.body.code).toBe('pro_required');
+    expect(h.room.votes.isEnabled()).toBe(false);
+
+    const outside = await h.call('POST', 'voting', { as: 'owner-pro', body: { enabled: true } });
+    expect(outside.status).toBe(403);
+    expect(outside.body.code).toBe('not_in_room');
+
+    expect((await h.call('POST', 'voting', { as: 'other-pro', body: { enabled: true } })).body).toEqual({ enabled: true, cleared: 0 });
+    expect(h.room.votes.enabledBy()).toBe(OTHER);
+  });
+
+  it('a lapsed organizer can turn voting off and clear, but not back on', async () => {
+    const h = harness();
+    h.room.present.add(OTHER);
+    await h.call('POST', 'voting', { as: 'other-pro', body: { enabled: true } });
+    h.room.votes.cast('a:usr_1', 'main', true);
+
+    const off = await h.call('POST', 'voting', { as: 'other-free', body: { enabled: false } });
+    expect(off.status).toBe(200);
+    expect(off.body).toEqual({ enabled: false, cleared: 0 });
+    // Turning it off kept the vote.
+    expect(h.room.storage.count('votes')).toBe(1);
+    expect((await h.call('POST', 'voting', { as: 'other-free', body: { clear: true } })).body).toEqual({ enabled: false, cleared: 1 });
+    const on = await h.call('POST', 'voting', { as: 'other-free', body: { enabled: true } });
+    expect(on.status).toBe(402);
+    expect(h.room.votes.isEnabled()).toBe(false);
+  });
+
+  it('owned room: only the owner; a lapsed owner can turn it off but not on', async () => {
+    const h = harness();
+    await h.call('POST', 'lock', { as: 'owner-pro' });
+    h.room.present.add(OTHER);
+    for (const body of [{ enabled: true }, { enabled: false }, { clear: true }]) {
+      const res = await h.call('POST', 'voting', { as: 'other-pro', body });
+      expect(res.status, JSON.stringify(body)).toBe(403);
+      expect(res.body.code).toBe('not_owner');
+    }
+    expect((await h.call('POST', 'voting', { as: 'owner-free', body: { enabled: true } })).status).toBe(402);
+    // The owner need not be connected.
+    expect((await h.call('POST', 'voting', { as: 'owner-pro', body: { enabled: true } })).body).toEqual({ enabled: true, cleared: 0 });
+    expect((await h.call('POST', 'voting', { as: 'owner-free', body: { enabled: false } })).body).toEqual({ enabled: false, cleared: 0 });
+  });
+
+  it('is refused without ROOM_TICKET_SECRET, before the room is asked', async () => {
+    const h = harness({});
+    const res = await h.call('POST', 'voting', { as: 'owner-pro', body: { enabled: true } });
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe('voting_unavailable');
+    expect(h.room.calls).toHaveLength(0);
+  });
+
+  it('guards: method, origin, body shape, unopened room', async () => {
+    const h = harness();
+    h.room.present.add(OWNER);
+    expect((await h.call('GET', 'voting', { as: 'owner-pro' })).status).toBe(405);
+    expect((await h.call('POST', 'voting', { as: 'owner-pro', origin: 'https://evil.example', body: { enabled: true } })).status).toBe(403);
+    for (const body of [{}, { enabled: 'yes' }, { enabled: 1 }, { clear: false }, { enabled: true, clear: true }, { clear: 'true' }]) {
+      expect((await h.call('POST', 'voting', { as: 'owner-pro', body })).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await h.call('POST', 'voting', { as: 'owner-pro', rawBody: 'nope' })).status).toBe(400);
+    expect(h.room.calls).toHaveLength(0);
+    h.room.initialized = false;
+    const unopened = await h.call('POST', 'voting', { as: 'owner-pro', body: { enabled: true } });
+    expect(unopened.status).toBe(404);
+    expect(unopened.body.code).toBe('room_not_found');
   });
 });

@@ -5,10 +5,15 @@ import {
   encodeControlFrame,
   encodePresenceRelayFrame,
   encodeSyncFrame,
+  encodeVotesFrame,
   ERROR_BAD_FRAME,
   ERROR_DOC_TOO_LARGE,
   ERROR_FRAME_TOO_LARGE,
   ERROR_READ_ONLY,
+  ERROR_VOTE_DISABLED,
+  ERROR_VOTE_LIMIT,
+  ERROR_VOTE_RATE_LIMITED,
+  ERROR_VOTE_UNKNOWN_VARIANT,
   KEEPALIVE_PING,
   KEEPALIVE_PONG,
   SYNC_STEP1,
@@ -29,7 +34,7 @@ import {
   type SocketFacts,
 } from './accessPolicy';
 import { applyOwnerAction, digestsEqual, RoomAccessStore, sha256Hex } from './accessStore';
-import type { RoomAccessProbe, RoomOwnerOutcome } from './routes';
+import type { RoomAccessProbe, RoomOwnerOutcome, RoomVotingOutcome } from './routes';
 import { randomToken } from './ticket';
 import { classifyInboundFrame } from './inbound';
 import { fetchLiveblocksStorage } from './liveblocksBridge';
@@ -41,6 +46,19 @@ import {
   isRoomInitialized,
   META_MIGRATED,
 } from './roomInit';
+import {
+  decideVotingAction,
+  isVotableVariant,
+  isVotingAction,
+  observeVariantRemovals,
+  takeVoteToken,
+  variantIdsToDrop,
+  VoteStore,
+  voterKeyOf,
+  votesMessageFor,
+  type VoteBucket,
+  type VotingDenial,
+} from './votes';
 
 /** Survives hibernation via serializeAttachment; must stay far below the 2 KB attachment limit. */
 interface SocketAttachment {
@@ -54,6 +72,8 @@ interface SocketAttachment {
   verified?: boolean;
   tokenGen?: number | null;
   viewOnly?: boolean;
+  /** Rate limit for this socket's vote frames (votes.takeVoteToken). */
+  voteBucket?: VoteBucket;
 }
 
 function factsOf(attachment: SocketAttachment): SocketFacts {
@@ -75,6 +95,12 @@ const OWNER_DENIALS: Record<OwnerDenial, string> = {
   lock_to_claim: 'Lock the room to become its owner.',
 };
 
+const VOTING_DENIALS: Record<VotingDenial, string> = {
+  not_owner: 'Only the room owner can change voting.',
+  pro_required: 'Wayline Pro required',
+  not_in_room: 'Open this room while signed in to change voting.',
+};
+
 const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
@@ -83,6 +109,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
   /** In-memory only: rebuilt lazily from SQLite after every wake from hibernation. */
   private room: PersistedRoomDoc | null = null;
   private access: RoomAccessStore | null = null;
+  private votes: VoteStore | null = null;
   private initialized = false;
   /** Diagnostic only: changes whenever the object was evicted (hibernation) and woken again. */
   private readonly startedAt = Date.now();
@@ -102,6 +129,8 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         return this.handleAccessProbe(request);
       case '/owner':
         return this.handleOwner(request);
+      case '/voting':
+        return this.handleVoting(request);
       case '/import':
         return this.handleImport(request);
       case '/export':
@@ -118,6 +147,11 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
       room.onUpdate((update, origin) => {
         this.broadcast(encodeSyncFrame(SYNC_UPDATE, update), origin);
       });
+      // Votes follow the document, not a client's word: a deleted variant loses its votes, and
+      // an adopt (seen as a document change) also resets Main's, whose content was replaced.
+      observeVariantRemovals(room.doc, (removals) => {
+        if (this.getVotes().dropVariants(variantIdsToDrop(removals)) > 0) this.broadcastVotes();
+      });
       this.room = room;
     }
     return this.room;
@@ -127,6 +161,12 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
   private getAccess(): RoomAccessStore {
     if (!this.access) this.access = new RoomAccessStore(this.ctx.storage, this.getRoom().persistence);
     return this.access;
+  }
+
+  /** Voting mode and votes: always read from SQLite, so nothing is lost to hibernation. */
+  private getVotes(): VoteStore {
+    if (!this.votes) this.votes = new VoteStore(this.ctx.storage, this.getRoom().persistence);
+    return this.votes;
   }
 
   private isInitialized(): boolean {
@@ -234,6 +274,8 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         isOwner,
       })
     );
+    // Voting state right after hello, for every role. A client from before voting ignores it.
+    this.sendVotes(server, attachment);
     // Only editors are asked for their state: a viewer is never sent SyncStep1.
     if (role === 'edit') {
       server.send(encodeSyncFrame(SYNC_STEP1, Y.encodeStateVector(room.doc)));
@@ -310,6 +352,119 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     this.enforceAccess(state);
     const outcome: RoomOwnerOutcome = { state, claimed: result.claimed, token };
     return Response.json(outcome, { headers: NO_STORE });
+  }
+
+  /**
+   * Worker-only: turn voting on or off, or clear the votes. `userId` and `isPro` were verified by
+   * the Worker; whether that user is in the room is established here, from the live sockets. The
+   * rules live in votes.decideVotingAction.
+   */
+  private async handleVoting(request: Request): Promise<Response> {
+    let body: { action?: unknown; userId?: unknown; isPro?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return Response.json({ error: 'Malformed JSON body' }, { status: 400 });
+    }
+    const { action, userId } = body;
+    if (!isVotingAction(action) || typeof userId !== 'string' || !USER_ID_PATTERN.test(userId)) {
+      return Response.json({ error: 'Invalid voting request' }, { status: 400 });
+    }
+    // No await below: read, decide and write cannot interleave with another event.
+    if (!this.isInitialized()) {
+      return Response.json(
+        { error: 'This room has not been opened yet.', code: 'room_not_found' },
+        { status: 404, headers: NO_STORE }
+      );
+    }
+    const votes = this.getVotes();
+    // Only a verified socket counts: an anonymous one may declare any id, including this user's.
+    const inRoom = this.ctx.getWebSockets().some((ws) => {
+      const attachment = this.attachmentOf(ws);
+      return attachment?.verified === true && attachment.userId === userId;
+    });
+    const decision = decideVotingAction(
+      { ownerUserId: this.getAccess().read().ownerUserId, enabledBy: votes.enabledBy() },
+      { userId, isPro: body.isPro === true, inRoom },
+      action
+    );
+    if (!decision.ok) {
+      return Response.json(
+        { error: VOTING_DENIALS[decision.code], code: decision.code },
+        { status: decision.status, headers: NO_STORE }
+      );
+    }
+    let cleared = 0;
+    if (action === 'clear') cleared = votes.clear();
+    else votes.setEnabled(action === 'enable', userId);
+    this.broadcastVotes();
+    const outcome: RoomVotingOutcome = { enabled: votes.isEnabled(), cleared };
+    return Response.json(outcome, { headers: NO_STORE });
+  }
+
+  /**
+   * Records one vote frame under the identity on the socket (never anything in the frame) and
+   * tells everyone the new tallies. Whatever happens, the sender is sent the current state, so
+   * an optimistic client always converges on what the room actually holds.
+   */
+  private handleVote(ws: WebSocket, attachment: SocketAttachment, variantId: string, on: boolean): void {
+    const now = Date.now();
+    const taken = takeVoteToken(attachment.voteBucket, now);
+    const next: SocketAttachment = { ...attachment, voteBucket: taken.bucket };
+    ws.serializeAttachment(next);
+    if (!taken.allowed) {
+      this.sendError(ws, ERROR_VOTE_RATE_LIMITED, 'You are voting too fast. Try again in a moment.', true);
+      this.sendVotes(ws, next);
+      return;
+    }
+    if (!isVotableVariant(this.getRoom().doc, variantId)) {
+      this.sendError(ws, ERROR_VOTE_UNKNOWN_VARIANT, 'That route option no longer exists.', false);
+      this.sendVotes(ws, next);
+      return;
+    }
+    const result = this.getVotes().cast(voterKeyOf(factsOf(next)), variantId, on, now);
+    if (result === 'added' || result === 'removed') {
+      this.broadcastVotes();
+      return;
+    }
+    if (result !== 'unchanged') {
+      this.sendError(ws, ERROR_VOTE_LIMIT, 'This room has reached its vote limit.', false);
+    }
+    this.sendVotes(ws, next);
+  }
+
+  private voteSnapshot() {
+    const votes = this.getVotes();
+    if (!votes.isEnabled()) return null;
+    const { doc } = this.getRoom();
+    return votes.snapshot((variantId) => isVotableVariant(doc, variantId));
+  }
+
+  /** Voting mode, tallies and this socket's own votes, to one socket. */
+  private sendVotes(ws: WebSocket, attachment: SocketAttachment): void {
+    try {
+      ws.send(encodeVotesFrame(votesMessageFor(this.voteSnapshot(), voterKeyOf(factsOf(attachment)))));
+    } catch {
+      // Socket already gone.
+    }
+  }
+
+  /** The same to every socket, each with its own votes. Sent only when something changed. */
+  private broadcastVotes(): void {
+    const snapshot = this.voteSnapshot();
+    // Most sockets have no vote of their own (always so while voting is off): encode that once.
+    let shared: Uint8Array | null = null;
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = this.attachmentOf(ws);
+      if (!attachment) continue;
+      const message = votesMessageFor(snapshot, voterKeyOf(factsOf(attachment)));
+      try {
+        if (message.mine.length > 0) ws.send(encodeVotesFrame(message));
+        else ws.send((shared ??= encodeVotesFrame(message)));
+      } catch {
+        // A socket mid-close.
+      }
+    }
   }
 
   /**
@@ -393,6 +548,13 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         connections: this.ctx.getWebSockets().length,
         persistence: room.persistence.getStats(),
         doc: initialized ? roomDocToJson(room.doc) : null,
+        // Admin diagnostics: the stored tallies are reported even while voting is off.
+        voting: initialized
+          ? {
+              enabled: this.getVotes().isEnabled(),
+              tallies: this.getVotes().snapshot((id) => isVotableVariant(room.doc, id)).tallies,
+            }
+          : null,
       },
       { headers: NO_STORE }
     );
@@ -404,7 +566,9 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     const attachment = this.attachmentOf(ws);
     if (!attachment) return;
 
-    const action = classifyInboundFrame(attachment.role, new Uint8Array(message));
+    const action = classifyInboundFrame(attachment.role, new Uint8Array(message), undefined, () =>
+      this.getVotes().isEnabled()
+    );
     switch (action.kind) {
       case 'reject-too-large':
         this.sendError(ws, ERROR_FRAME_TOO_LARGE, 'Frame exceeds the 1 MB limit.', false);
@@ -413,7 +577,14 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
       case 'drop':
         if (action.reason === 'read-only') {
           this.sendError(ws, ERROR_READ_ONLY, 'This room is view-only for you.', false);
+        } else if (action.reason === 'voting-disabled') {
+          // A client that missed voting being turned off: tell it, and show it the current state.
+          this.sendError(ws, ERROR_VOTE_DISABLED, 'Voting is not turned on for this room.', false);
+          this.sendVotes(ws, attachment);
         }
+        return;
+      case 'vote':
+        this.handleVote(ws, attachment, action.variantId, action.on);
         return;
       case 'sync-step1': {
         let reply: Uint8Array;

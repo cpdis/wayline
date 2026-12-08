@@ -136,7 +136,7 @@ async function accessSection(browser, alice, bob) {
   const testAuth = (await ownerApi('unlock')).status !== 401;
   if (probe.ticket === null || !testAuth) {
     console.log('  (skipped: start wrangler with --var ROOM_TICKET_SECRET:… --var ROOM_TEST_AUTH:1)');
-    return;
+    return false;
   }
 
   check('every room socket was opened with a ticket and nothing else', [...alice.sockets, ...bob.sockets].every((u) => /\/ws\?ticket=v1\.[\w-]+\.[\w-]+$/.test(u)), alice.sockets.join());
@@ -231,6 +231,79 @@ async function accessSection(browser, alice, bob) {
   await clickMap(bob, 900, 300);
   check('…and their edits land again', await eventually(async () => (await exportDoc()).waypointOrder.length === markersBefore + 2, 'bob waypoint after unlock'));
   await eventually(async () => (await bob.page.locator('.avatar-chip').count()) === 2, 'guests left');
+  return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Variant voting. The script (as the room's Pro owner, over HTTP) turns Voting Mode on; the two
+// pages are anonymous guests who vote with the 👍 pills on the variant tabs.
+
+const MAIN_PILL = '.vote-pill[data-vote-for="main"]';
+const ALT_PILL = '.vote-pill:not([data-vote-for="main"])';
+const pillCount = (user, selector) => user.page.locator(`${selector} .vote-count`).first().innerText();
+const pillPressed = (user, selector) => user.page.locator(selector).first().getAttribute('aria-pressed');
+const mainSelected = (user) => user.page.locator('#variant-main-btn').getAttribute('aria-selected');
+
+async function serverVoting() {
+  const res = await fetch(`${BASE}/api/admin/rooms/${ROOM}/export`, { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } });
+  return (await res.json()).voting;
+}
+
+async function votingSection(alice, bob) {
+  console.log('\nVariant voting');
+  check('no vote pills while voting is off', (await alice.page.locator('.vote-pill').count()) === 0 && (await bob.page.locator('.vote-pill').count()) === 0);
+
+  await alice.page.locator('#branch-variant-btn').click();
+  check('Alice branches an alternate; both pages show two options', await eventually(async () => (await alice.page.locator('.variant-bar [role="tab"]').count()) === 2 && (await bob.page.locator('.variant-bar [role="tab"]').count()) === 2, 'two tabs'));
+  check('Alice is on her branch, Bob is still on Main', (await mainSelected(alice)) === 'false' && (await mainSelected(bob)) === 'true');
+  check('creating a second option alone shows no pills (voting is still off)', (await bob.page.locator('.vote-pill').count()) === 0);
+
+  const on = await ownerApi('voting', { enabled: true });
+  check('the owner turns Voting Mode on', on.status === 200 && on.body.enabled === true, JSON.stringify(on));
+  check('a 👍 pill appears on every tab (Main included) for both pages, live', await eventually(async () => (await alice.page.locator('.vote-pill').count()) === 2 && (await bob.page.locator('.vote-pill').count()) === 2 && (await bob.page.locator(MAIN_PILL).count()) === 1, 'pills'));
+  check('all counts start at zero and nothing is highlighted', (await pillCount(bob, MAIN_PILL)) === '0' && (await pillCount(bob, ALT_PILL)) === '0' && (await bob.page.locator('.vote-pill.mine, .vote-pill.leading').count()) === 0);
+
+  const docBefore = JSON.stringify(await exportDoc());
+  await bob.page.locator(ALT_PILL).click();
+  check('Bob\'s vote shows on his own pill', await eventually(async () => (await pillCount(bob, ALT_PILL)) === '1' && (await pillPressed(bob, ALT_PILL)) === 'true', 'bob pill'));
+  check('…and on Alice\'s page live, not marked as hers', await eventually(async () => (await pillCount(alice, ALT_PILL)) === '1' && (await pillPressed(alice, ALT_PILL)) === 'false', 'alice sees vote'));
+  check('clicking the pill did not switch Bob\'s variant', (await mainSelected(bob)) === 'true' && (await bob.page.locator('.variant-bar [role="tab"][aria-selected="true"]').count()) === 1);
+  check('the voted option is highlighted as mine for Bob and as the leader for both', (await bob.page.locator(`${ALT_PILL}.mine.leading`).count()) === 1 && (await alice.page.locator(`${ALT_PILL}.leading:not(.mine)`).count()) === 1);
+  check('the server recorded one vote, and not in the document', JSON.stringify((await serverVoting()).tallies) === JSON.stringify({ [await bob.page.locator(ALT_PILL).getAttribute('data-vote-for')]: 1 }) && JSON.stringify(await exportDoc()) === docBefore);
+
+  // Keyboard: the pill is a real button, reachable and toggled without a pointer.
+  await alice.page.locator(MAIN_PILL).focus();
+  await alice.page.keyboard.press('Enter');
+  check('Alice votes for Main from the keyboard; Bob sees it', await eventually(async () => (await pillCount(bob, MAIN_PILL)) === '1' && (await pillPressed(alice, MAIN_PILL)) === 'true', 'keyboard vote'));
+  check('…and it did not move Alice off her branch', (await mainSelected(alice)) === 'false');
+  check('a tie has no leader', (await alice.page.locator('.vote-pill.leading').count()) === 0 && (await bob.page.locator('.vote-pill.leading').count()) === 0);
+
+  await bob.page.locator(ALT_PILL).click();
+  check('Bob withdraws his vote by clicking again; Main now leads for both', await eventually(async () => (await pillCount(alice, ALT_PILL)) === '0' && (await pillPressed(bob, ALT_PILL)) === 'false' && (await alice.page.locator(`${MAIN_PILL}.leading`).count()) === 1 && (await bob.page.locator(`${MAIN_PILL}.leading`).count()) === 1, 'withdraw'));
+
+  // View-only guests can vote.
+  check('owner locks the room', (await ownerApi('lock')).status === 200);
+  check('Bob is view-only and still has the pills', await eventually(async () => (await isViewOnlyUi(bob)) && (await bob.page.locator('.vote-pill').count()) === 2, 'view-only with pills'));
+  const lockedDoc = JSON.stringify(await exportDoc());
+  await bob.page.locator(MAIN_PILL).click();
+  check('a view-only guest\'s vote is counted and shown to everyone', await eventually(async () => (await pillCount(alice, MAIN_PILL)) === '2' && (await pillPressed(bob, MAIN_PILL)) === 'true', 'viewer vote'));
+  check('…without changing the document or reloading the session', JSON.stringify(await exportDoc()) === lockedDoc && (await bob.page.locator('.sync-dot.connected').count()) === 1 && (await isViewOnlyUi(bob)));
+  check('owner unlocks', (await ownerApi('unlock')).status === 200);
+  await eventually(() => isEditUi(bob), 'bob edit again');
+
+  await bob.page.reload();
+  await bob.page.waitForSelector('#course-title-input');
+  check('after a reload Bob still sees the tallies and his own vote', await eventually(async () => (await bob.page.locator('.vote-pill').count()) === 2 && (await pillCount(bob, MAIN_PILL)) === '2' && (await pillPressed(bob, MAIN_PILL)) === 'true', 'votes after reload'));
+
+  await bob.page.locator('#share-link-btn').click();
+  await bob.page.waitForSelector('.share-popover');
+  check('no Voting mode toggle where billing is unavailable (this local Worker has none)', (await bob.page.locator('#voting-mode-toggle, #clear-votes-btn').count()) === 0);
+  await bob.page.keyboard.press('Escape');
+
+  const off = await ownerApi('voting', { enabled: false });
+  check('the owner turns Voting Mode off; the pills disappear for both, live', off.status === 200 && (await eventually(async () => (await alice.page.locator('.vote-pill').count()) === 0 && (await bob.page.locator('.vote-pill').count()) === 0, 'pills gone')));
+  check('the votes are kept on the server', JSON.stringify((await serverVoting()).tallies) === JSON.stringify({ main: 2 }));
+  await eventually(async () => (await bob.page.locator('.avatar-chip').count()) === 2, 'two avatars');
 }
 
 const markers = (user) => user.page.locator('.waypoint-marker').count();
@@ -319,7 +392,7 @@ async function main() {
     check('after reload Alice gets the persisted room', await eventually(async () => (await alice.page.inputValue('#course-title-input')) === 'Sunday Long Run' && (await markers(alice)) === 1, 'reload'));
     check('Bob sees exactly two avatars again (no ghost of the old tab)', await eventually(async () => (await bob.page.locator('.avatar-chip').count()) === 2, 'avatars after reload'));
 
-    await accessSection(browser, alice, bob);
+    if (await accessSection(browser, alice, bob)) await votingSection(alice, bob);
 
     console.log('\nPresence and disconnect');
     await alice.page.mouse.move(400, 500);
