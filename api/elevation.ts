@@ -8,7 +8,7 @@ const MAX_POLYLINE_CHARS = 16_000;
 const UPSTREAM_TIMEOUT_MS = 8_500;
 
 export async function POST(request: Request): Promise<Response> {
-  const blocked = guardApiRequest(request, 'elevation', 60);
+  const blocked = await guardApiRequest(request, 'elevation', 60);
   if (blocked) return blocked;
 
   let rawBody: string;

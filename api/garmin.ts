@@ -372,7 +372,7 @@ async function handleStatus(request: Request): Promise<Response> {
 }
 
 async function handleAuth(request: Request): Promise<Response> {
-  const rate = checkRateLimit(request, 'garmin-auth', 20);
+  const rate = await checkRateLimit(request, 'garmin-auth', 20);
   if (!rate.allowed) {
     return jsonWithCookies(
       { error: 'Too many Garmin connection attempts — please wait a moment.' },
@@ -632,7 +632,7 @@ function validateAndSanitizeCourseBody(raw: unknown): SanitizedCoursePayload | s
 }
 
 async function handleSend(request: Request): Promise<Response> {
-  const blocked = guardApiRequest(request, 'garmin-send', 20);
+  const blocked = await guardApiRequest(request, 'garmin-send', 20);
   if (blocked) return blocked;
 
   const config = getGarminConfig();
@@ -822,7 +822,7 @@ async function handleSend(request: Request): Promise<Response> {
 }
 
 async function handleDisconnect(request: Request): Promise<Response> {
-  const blocked = guardApiRequest(request, 'garmin-disconnect', 20);
+  const blocked = await guardApiRequest(request, 'garmin-disconnect', 20);
   if (blocked) return blocked;
 
   const config = getGarminConfig();
