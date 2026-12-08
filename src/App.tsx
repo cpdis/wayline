@@ -66,6 +66,7 @@ import { FloatingTools } from './components/FloatingTools';
 import { ElevationDrawer, type ComparisonVariantSeries } from './components/ElevationDrawer';
 import { BillingHost } from './components/BillingHost';
 import { useBilling } from './lib/entitlements';
+import { HeatmapHost } from './components/HeatmapHost';
 import { CoachmarkPopover } from './components/CoachmarkPopover';
 import {
   MapCanvas,
@@ -1016,6 +1017,8 @@ function RouteStudioWorkspace({
         distanceMarkers={distanceMarkers}
         onToggleDistanceMarkers={handleToggleDistanceMarkers}
       />
+
+      <HeatmapHost onRequestSignIn={handleOpenRoutes} />
 
       <ElevationDrawer
         segments={activeSegments}

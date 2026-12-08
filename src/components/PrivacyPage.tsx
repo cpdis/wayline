@@ -129,7 +129,9 @@ export function PrivacyPage() {
                 solely to push routes you explicitly send from Wayline (title, sport type, GPS
                 coordinates, elevation, turn cues, and optional notes) to your Garmin Connect
                 Courses list. Wayline does <strong>not</strong> request, retrieve, store, or process
-                your Garmin health metrics, wellness data, or recorded activity history.
+                your Garmin health metrics or wellness data. It does not retrieve your recorded
+                activities either, with one exception that is off unless you switch it on yourself:
+                Garmin activity sync for your heatmap, where it is offered (see section 5).
               </li>
               <li>
                 <strong>Where Garmin tokens are kept:</strong> By default your Garmin OAuth tokens
@@ -169,11 +171,73 @@ export function PrivacyPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>5. Access, Correction, Export &amp; Deletion</h2>
+            <h2>5. Heatmaps (Wayline Pro)</h2>
+            <p>
+              A heatmap draws the places you have already run and ridden under the route you are
+              planning. It is optional, and nothing is stored until you import something.
+            </p>
+            <ul>
+              <li>
+                <strong>Your files stay in your browser:</strong> When you import a Garmin or Strava
+                export, a folder, or individual GPX, FIT or TCX files, they are opened and read on
+                your device. The files themselves are never uploaded.
+              </li>
+              <li>
+                <strong>What is stored:</strong> For each activity, a simplified line (accurate to
+                roughly 15 metres), whether it was a run, a ride or something else, the calendar
+                date it started, and its length. Heart rate, pace, power, cadence, elevation,
+                device details, titles, notes and the time of day are discarded before anything
+                leaves your browser. Up to 5,000 activities are kept, in your Wayline account at{' '}
+                <strong>Supabase</strong>, readable only by you.
+              </li>
+              <li>
+                <strong>Privacy zones:</strong> You can mark places such as your home. Every part
+                of a track inside a zone is removed before the track is stored, and the track is
+                split there, never joined across the gap. Zones you add later are applied to tracks
+                already stored. Your zones are saved in your account so the same rule applies on
+                all your devices; they necessarily describe the places you chose to hide, and are
+                readable only by you. A zone hides where a track starts and ends, but many tracks
+                stopping around the same area can still suggest roughly where it is, so use a
+                generous radius.
+              </li>
+              <li>
+                <strong>Crew heatmaps are shared, not anonymous:</strong> A heatmap is private
+                until you turn on <em>Share my heatmap in this room</em>. From then on, the other
+                people in that room who share their own heatmap can see your tracks merged with
+                everyone else&apos;s. Names and dates are left out, but people who know you may
+                recognise your routes, and when only two or three people share, it is easy to tell
+                whose tracks are whose. Your privacy zones still apply. You can stop sharing in a
+                room at any time; within about a minute your tracks are no longer sent to anyone
+                opening that room&apos;s heatmap (someone who already has it open may keep seeing
+                them until they reload).
+              </li>
+              <li>
+                <strong>Garmin activity sync (only where offered, and only if you switch it
+                on):</strong> If this option appears in the heatmap panel and you turn it on,
+                Garmin tells Wayline when you record a new activity and Wayline&apos;s server
+                fetches that activity&apos;s GPS track from Garmin using your connection. Your
+                privacy zones are applied on the server before the track is stored, and only the
+                same simplified line, sport and date are kept. No heart rate or other health data
+                is requested for this, stored, shared, or sent to any AI system. You can turn the
+                sync off in the heatmap panel; disconnecting Garmin or withdrawing the activity
+                permission in Garmin Connect stops it as well.
+              </li>
+              <li>
+                <strong>Deleting:</strong> <em>Delete all my heatmap data</em> in the heatmap panel
+                permanently removes every stored track, your privacy zones and every room share,
+                and switches Garmin activity sync off. This stays available if your Pro plan ends.
+                Stored tracks are otherwise kept until you delete them or your account.
+              </li>
+            </ul>
+          </section>
+
+          <section className="privacy-section">
+            <h2>6. Access, Correction, Export &amp; Deletion</h2>
             <p>
               You can access, edit, or delete your saved routes at any time from the{' '}
               <em>My Routes</em> menu, export any route in standard GPX or TCX formats directly from
-              the workspace, clear local browser preferences via your browser settings, and withdraw
+              the workspace, delete your heatmap data from the heatmap panel, clear local browser
+              preferences via your browser settings, and withdraw
               Garmin consent at any time as described above. You can cancel a Pro subscription at
               any time from the billing portal (see our <a href="/terms">Terms of Service</a>).
               For privacy inquiries or full account deletion requests, contact us via the project
