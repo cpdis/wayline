@@ -81,6 +81,9 @@ const RoutesModal = lazyWithReload(
 const PrivacyPage = lazyWithReload(() =>
   import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
 );
+const TermsPage = lazyWithReload(() =>
+  import('./components/TermsPage').then((m) => ({ default: m.TermsPage }))
+);
 
 // Realtime transport is chosen at build time: Cloudflare builds set VITE_SYNC_TRANSPORT=cloudflare,
 // every other build (Vercel) keeps Liveblocks. The comparison is inlined in each ternary so the
@@ -1035,9 +1038,10 @@ function RouteStudioWorkspace({
 }
 
 export default function App() {
-  const isPrivacyRoute =
-    typeof window !== 'undefined' &&
-    window.location.pathname.replace(/\/+$/, '') === '/privacy';
+  const legalPath =
+    typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') : '';
+  const isTermsRoute = legalPath === '/terms';
+  const isPrivacyRoute = legalPath === '/privacy' || isTermsRoute;
   const [roomId, setRoomId] = useState<string>(() =>
     isPrivacyRoute ? '' : resolveRoomIdFromUrl()
   );
@@ -1104,9 +1108,7 @@ export default function App() {
 
   if (isPrivacyRoute) {
     return (
-      <Suspense fallback={null}>
-        <PrivacyPage />
-      </Suspense>
+      <Suspense fallback={null}>{isTermsRoute ? <TermsPage /> : <PrivacyPage />}</Suspense>
     );
   }
 

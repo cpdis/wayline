@@ -2202,6 +2202,13 @@ a,
   text-decoration: underline;
 }
 
+.privacy-section .terms-placeholder {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--warning);
+  background: var(--warning-soft);
+}
+
 /* ---------- My Routes Button & Saved Routes Modal ---------- */
 
 .brand-mark-btn {
