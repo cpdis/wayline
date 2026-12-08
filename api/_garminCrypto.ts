@@ -2,34 +2,50 @@
  * Garmin OAuth cookie crypto on Web Crypto, so the same code runs on Vercel (Node) and Cloudflare
  * Workers (workerd). Cookie format is frozen: base64url(iv(12) ‖ tag(16) ‖ ciphertext), AES-256-GCM
  * with a key from HKDF-SHA256(secret, salt, info). Cross-implementation vectors live in the test.
+ *
+ * Account-synced tokens (the `garmin_connections` table, Pro) use the same primitives with a
+ * separate key (different HKDF salt and info) and the Wayline user id as additional authenticated
+ * data, so a cookie can never be replayed as a database value (or the reverse) and a row copied
+ * onto another user fails to open.
  */
 
 const HKDF_SALT = 'wayline-garmin-cookie-v1';
 const HKDF_INFO = 'aes-256-gcm';
+const ACCOUNT_HKDF_SALT = 'wayline-garmin-account-v1';
+const ACCOUNT_HKDF_INFO = 'garmin_connections.encrypted_tokens';
+const ACCOUNT_TOKEN_PREFIX = 'v1.';
+const ACCOUNT_AAD_PREFIX = 'wayline:garmin_connections:v1:';
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-let cachedKey: { secret: string; key: Promise<CryptoKey> } | null = null;
+interface KeyPurpose {
+  salt: string;
+  info: string;
+  cached: { secret: string; key: Promise<CryptoKey> } | null;
+}
 
-function deriveKey(secret: string): Promise<CryptoKey> {
-  if (cachedKey && cachedKey.secret === secret) return cachedKey.key;
+const COOKIE_KEY: KeyPurpose = { salt: HKDF_SALT, info: HKDF_INFO, cached: null };
+const ACCOUNT_KEY: KeyPurpose = { salt: ACCOUNT_HKDF_SALT, info: ACCOUNT_HKDF_INFO, cached: null };
+
+function deriveKey(secret: string, purpose: KeyPurpose = COOKIE_KEY): Promise<CryptoKey> {
+  if (purpose.cached && purpose.cached.secret === secret) return purpose.cached.key;
   const key = crypto.subtle
     .importKey('raw', encoder.encode(secret), 'HKDF', false, ['deriveKey'])
     .then((ikm) =>
       crypto.subtle.deriveKey(
-        { name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(HKDF_SALT), info: encoder.encode(HKDF_INFO) },
+        { name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(purpose.salt), info: encoder.encode(purpose.info) },
         ikm,
         { name: 'AES-GCM', length: 256 },
         false,
         ['encrypt', 'decrypt']
       )
     );
-  cachedKey = { secret, key };
+  purpose.cached = { secret, key };
   key.catch(() => {
-    if (cachedKey?.key === key) cachedKey = null;
+    if (purpose.cached?.key === key) purpose.cached = null;
   });
   return key;
 }
@@ -79,16 +95,22 @@ export function timingSafeStringEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export async function encryptCookiePayload<T>(payload: T, secret: string): Promise<string> {
-  const key = await deriveKey(secret);
+function gcmParams(iv: Uint8Array<ArrayBuffer>, aad?: Uint8Array<ArrayBuffer>) {
+  return aad
+    ? { name: 'AES-GCM', iv, tagLength: TAG_BYTES * 8, additionalData: aad }
+    : { name: 'AES-GCM', iv, tagLength: TAG_BYTES * 8 };
+}
+
+/** Seals JSON as base64url(iv ‖ tag ‖ ciphertext). */
+async function seal(
+  payload: unknown,
+  key: CryptoKey,
+  aad?: Uint8Array<ArrayBuffer>
+): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-  // Web Crypto returns ciphertext ‖ tag; the cookie layout is iv ‖ tag ‖ ciphertext.
+  // Web Crypto returns ciphertext ‖ tag; the stored layout is iv ‖ tag ‖ ciphertext.
   const sealed = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv, tagLength: TAG_BYTES * 8 },
-      key,
-      encoder.encode(JSON.stringify(payload))
-    )
+    await crypto.subtle.encrypt(gcmParams(iv, aad), key, encoder.encode(JSON.stringify(payload)))
   );
   const ciphertext = sealed.subarray(0, sealed.length - TAG_BYTES);
   const tag = sealed.subarray(sealed.length - TAG_BYTES);
@@ -99,7 +121,11 @@ export async function encryptCookiePayload<T>(payload: T, secret: string): Promi
   return bytesToBase64Url(out);
 }
 
-export async function decryptCookiePayload<T>(token: string, secret: string): Promise<T | null> {
+async function open<T>(
+  token: string,
+  key: Promise<CryptoKey>,
+  aad?: Uint8Array<ArrayBuffer>
+): Promise<T | null> {
   try {
     const raw = base64UrlToBytes(token);
     if (!raw || raw.length <= IV_BYTES + TAG_BYTES) return null;
@@ -109,16 +135,50 @@ export async function decryptCookiePayload<T>(token: string, secret: string): Pr
     const sealed = new Uint8Array(ciphertext.length + TAG_BYTES);
     sealed.set(ciphertext, 0);
     sealed.set(tag, ciphertext.length);
-    const key = await deriveKey(secret);
-    const decrypted = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv, tagLength: TAG_BYTES * 8 },
-      key,
-      sealed
-    );
+    const decrypted = await crypto.subtle.decrypt(gcmParams(iv, aad), await key, sealed);
     return JSON.parse(decoder.decode(decrypted)) as T;
   } catch {
     return null;
   }
+}
+
+export async function encryptCookiePayload<T>(payload: T, secret: string): Promise<string> {
+  return seal(payload, await deriveKey(secret));
+}
+
+export async function decryptCookiePayload<T>(token: string, secret: string): Promise<T | null> {
+  return open<T>(token, deriveKey(secret));
+}
+
+function accountAad(userId: string): Uint8Array<ArrayBuffer> {
+  return encoder.encode(`${ACCOUNT_AAD_PREFIX}${userId.toLowerCase()}`);
+}
+
+/**
+ * Seals a `garmin_connections.encrypted_tokens` value: `v1.` + base64url(iv ‖ tag ‖ ciphertext),
+ * AES-256-GCM under the account key, bound to `userId` (the row's primary key) as AAD.
+ */
+export async function sealAccountTokens<T>(
+  payload: T,
+  secret: string,
+  userId: string
+): Promise<string> {
+  const key = await deriveKey(secret, ACCOUNT_KEY);
+  return `${ACCOUNT_TOKEN_PREFIX}${await seal(payload, key, accountAad(userId))}`;
+}
+
+/** Null for a wrong secret, a tampered value, an unknown version, or a row sealed for another user. */
+export async function openAccountTokens<T>(
+  sealed: string,
+  secret: string,
+  userId: string
+): Promise<T | null> {
+  if (!sealed.startsWith(ACCOUNT_TOKEN_PREFIX)) return null;
+  return open<T>(
+    sealed.slice(ACCOUNT_TOKEN_PREFIX.length),
+    deriveKey(secret, ACCOUNT_KEY),
+    accountAad(userId)
+  );
 }
 
 export function parseCookies(cookieHeader: string | null): Record<string, string> {
