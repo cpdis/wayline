@@ -36,7 +36,6 @@ class FakeRoom {
         initialized: this.initialized,
         state: lockStateOf(state),
         tokenGen: digestsEqual(state.editTokenHash, tokenHash) ? state.editTokenGen : null,
-        creatorSecretMatches: false,
       };
       return Response.json(probe);
     }
@@ -220,13 +219,14 @@ describe('POST /api/rooms/:id/ticket', () => {
     expect(await upgrade('room-other')).toMatchObject({ ok: false, code: 'ticket_wrong_room' });
   });
 
-  it('tells the room nothing but the edit token to check; never headers or identity', async () => {
+  it('tells the room nothing but the edit token to check; never headers, identity or the creator secret', async () => {
     const h = harness();
-    await h.ticket({ as: 'owner-pro', body: { uid: 'usr_anon01', editToken: randomToken(), creatorSecret: randomToken() } });
+    const creatorSecret = randomToken();
+    await h.ticket({ as: 'owner-pro', body: { uid: 'usr_anon01', editToken: randomToken(), creatorSecret } });
     const sent = h.room.calls[0]!;
     expect(sent.path).toBe('/access');
-    expect(Object.keys(sent.body).sort()).toEqual(['creatorSecret', 'editToken']);
-    expect(sent.body.creatorSecret).toBe(null);
+    expect(Object.keys(sent.body)).toEqual(['editToken']);
+    expect(JSON.stringify(sent.body)).not.toContain(creatorSecret);
     expect(sent.headers.get('authorization')).toBe(null);
   });
 

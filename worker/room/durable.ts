@@ -250,21 +250,19 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
    * The token is hashed first; the read that follows is synchronous.
    */
   private async handleAccessProbe(request: Request): Promise<Response> {
-    let body: { editToken?: unknown; creatorSecret?: unknown };
+    let body: { editToken?: unknown };
     try {
       body = (await request.json()) as typeof body;
     } catch {
       return Response.json({ error: 'Malformed JSON body' }, { status: 400 });
     }
     const tokenHash = typeof body.editToken === 'string' ? await sha256Hex(body.editToken) : null;
-    const creatorHash = typeof body.creatorSecret === 'string' ? await sha256Hex(body.creatorSecret) : null;
 
     const state = this.getAccess().read();
     const probe: RoomAccessProbe = {
       initialized: this.isInitialized(),
       state: lockStateOf(state),
       tokenGen: digestsEqual(state.editTokenHash, tokenHash) ? state.editTokenGen : null,
-      creatorSecretMatches: digestsEqual(state.creatorSecretHash, creatorHash),
     };
     return Response.json(probe, { headers: NO_STORE });
   }

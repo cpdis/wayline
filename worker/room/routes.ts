@@ -32,7 +32,6 @@ export interface RoomAccessProbe {
   state: RoomLockState;
   /** Generation of the presented edit token when it is the current one, else null. */
   tokenGen: number | null;
-  creatorSecretMatches: boolean;
 }
 
 /** What the room answers to POST /owner on success. */
@@ -132,9 +131,9 @@ export async function handleTicket(
   const editToken = secretField(body, 'editToken');
   const creatorSecret = secretField(body, 'creatorSecret');
 
+  // The creator secret is not sent to the room here: only its digest travels, inside the ticket.
   const probe = await askRoom<RoomAccessProbe>(room, 'access', roomId, {
     editToken: secret ? editToken : null,
-    creatorSecret: null,
   });
   if (probe.status !== 200) return json({ error: 'Room unavailable' }, 503, { 'Retry-After': '5' });
   const { initialized, state, tokenGen } = probe.body;
@@ -180,7 +179,7 @@ export async function handleAccess(
   if (!user) return json({ error: 'Sign in required' }, 401, { 'WWW-Authenticate': 'Bearer' });
 
   const [probe, isPro] = await Promise.all([
-    askRoom<RoomAccessProbe>(room, 'access', roomId, { editToken: null, creatorSecret: null }),
+    askRoom<RoomAccessProbe>(room, 'access', roomId, { editToken: null }),
     identity.isPro(user.userId, env),
   ]);
   if (probe.status !== 200) return json({ error: 'Room unavailable' }, 503, { 'Retry-After': '5' });
