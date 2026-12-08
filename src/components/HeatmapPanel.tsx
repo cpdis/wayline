@@ -238,6 +238,8 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      // A dialog on top (the upgrade modal) takes this Escape; the panel stays open beneath it.
+      if (document.querySelector('.modal-backdrop')) return;
       if (heatmap.placingZone) setPlacingZone(false);
       else setHeatmapPanelOpen(false);
     };

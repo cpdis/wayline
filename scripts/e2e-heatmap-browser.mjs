@@ -8,7 +8,8 @@
  *     [--tracks 300] [--screenshots <dir>] [--profile]
  *
  * Nothing real is contacted: every request to the Supabase host is answered by an in-memory fake
- * in this script (page.route), `/api/me/entitlements` is answered as a Pro account, and the crew
+ * in this script (page.route), `/api/me/entitlements` is answered as a Pro account (then as a
+ * lapsed one, then as a host with no billing at all), and the crew
  * and Garmin endpoints are stubbed. The archive is ~300 synthetic GPX files in one ZIP, built with
  * the same test kit the unit tests use.
  *
@@ -352,7 +353,7 @@ async function eventually(fn, label, timeoutMs = 15_000) {
   }
 }
 
-async function openPage(browser, viewport, fake, crewBody, background = '#e4ebe4') {
+async function openPage(browser, viewport, fake, crewBody, plan = 'pro', background = '#e4ebe4') {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const session = {
@@ -392,21 +393,20 @@ async function openPage(browser, viewport, fake, crewBody, background = '#e4ebe4
     return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' }, body: '' });
   });
   await context.route(`${SUPABASE}/**`, fake.handle);
+  const offer = { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member' };
   await context.route('**/api/me/entitlements', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        isPro: true,
-        planCode: 'founding_999',
-        status: 'active',
-        renewsAt: '2027-12-01T00:00:00Z',
-        endsAt: null,
-        cancelAtPeriodEnd: false,
-        savedRouteLimit: null,
-        activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member' },
-      }),
-    })
+    plan === 'none'
+      ? // A host without billing (the Vercel deployment): the endpoint does not exist.
+        route.fulfill({ status: 404, contentType: 'text/html', body: '<!doctype html><title>Not found</title>' })
+      : route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(
+            plan === 'pro'
+              ? { isPro: true, planCode: 'founding_999', status: 'active', renewsAt: '2027-12-01T00:00:00Z', endsAt: null, cancelAtPeriodEnd: false, savedRouteLimit: null, activeOffer: offer }
+              : { isPro: false, planCode: 'free', status: 'canceled', renewsAt: null, endsAt: '2026-11-01T00:00:00Z', cancelAtPeriodEnd: false, savedRouteLimit: 10, activeOffer: offer }
+          ),
+        })
   );
   await context.route('**/api/heatmap/garmin-sync', (route) => route.fulfill({ status: 404, body: 'Not found' }));
   await context.route('**/api/rooms-heatmap/**', (route) =>
@@ -718,6 +718,34 @@ try {
   if (SHOT_DIR) await phone.page.screenshot({ path: join(SHOT_DIR, 'heatmap-phone-map.png') });
   check('no uncaught page errors on phone', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
   await phone.context.close();
+  console.log('\nLapsed plan: view and delete, no import');
+  const lapsedFake = makeFakeSupabase();
+  for (const row of rows) lapsedFake.db.tracks.set(`${row.user_id}|${row.source}|${row.external_activity_id}`, row);
+  const lapsed = await openPage(browser, { width: 1280, height: 800 }, lapsedFake, crewBody, 'lapsed');
+  check('launcher is still shown', await eventually(() => lapsed.page.locator('#heatmap-open-btn').isVisible(), 'launcher'));
+  await lapsed.page.click('#heatmap-open-btn');
+  check('stored tracks are still listed', await eventually(async () => (await lapsed.page.locator('#heatmap-count').innerText()).replace(/[,.\s]/g, '').includes(String(TRACK_COUNT)), 'count'),
+    (await lapsed.page.locator('#heatmap-count').innerText()).replace(/\s+/g, ' '));
+  check('import is replaced by an upgrade prompt', await lapsed.page.locator('#heatmap-upgrade-btn').isVisible());
+  await lapsed.page.setInputFiles('#heatmap-file-input', zipPath);
+  await lapsed.page.waitForTimeout(2500);
+  check('choosing a file uploads nothing', lapsedFake.db.upserts === 0 && (await lapsed.page.locator('#heatmap-import-status').count()) === 0, `${lapsedFake.db.upserts} upserts`);
+  check('and opens the upgrade dialog instead', await lapsed.page.locator('.modal-backdrop').isVisible());
+  if (SHOT_DIR) await lapsed.page.screenshot({ path: join(SHOT_DIR, 'heatmap-lapsed-upgrade.png') });
+  await lapsed.page.keyboard.press('Escape');
+  check('Escape closes the dialog and leaves the panel open', await eventually(async () => (await lapsed.page.locator('.modal-backdrop').count()) === 0, 'dialog closed') && (await lapsed.page.locator('#heatmap-panel').isVisible()));
+  await lapsed.page.locator('#heatmap-delete-all').scrollIntoViewIfNeeded();
+  await lapsed.page.click('#heatmap-delete-all');
+  await lapsed.page.click('#heatmap-delete-confirm');
+  check('delete-all still works', await eventually(() => lapsedFake.db.tracks.size === 0, 'deleted rows'), `${lapsedFake.db.tracks.size} tracks left`);
+  check('no uncaught page errors (lapsed)', lapsed.errors.length === 0, lapsed.errors.slice(0, 3).join(' | '));
+  await lapsed.context.close();
+
+  console.log('\nHost without billing');
+  const noBilling = await openPage(browser, { width: 1280, height: 800 }, makeFakeSupabase(), crewBody, 'none');
+  await noBilling.page.waitForTimeout(3000);
+  check('no heatmap launcher at all', (await noBilling.page.locator('#heatmap-open-btn').count()) === 0);
+  await noBilling.context.close();
 } catch (err) {
   console.error(err);
   exitCode = 1;
