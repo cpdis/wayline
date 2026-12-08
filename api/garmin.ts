@@ -311,11 +311,11 @@ async function fetchGarminUserMeta(accessToken: string): Promise<{
   return { userId, hasCourseImport };
 }
 
-function readSession(request: Request, config: GarminConfig): GarminSession | null {
+async function readSession(request: Request, config: GarminConfig): Promise<GarminSession | null> {
   const cookies = parseCookies(request.headers.get('cookie'));
   const raw = cookies[SESSION_COOKIE_NAME];
   if (!raw) return null;
-  const session = decryptCookiePayload<GarminSession>(raw, config.cookieSecret);
+  const session = await decryptCookiePayload<GarminSession>(raw, config.cookieSecret);
   if (
     !session ||
     typeof session.accessToken !== 'string' ||
@@ -328,9 +328,13 @@ function readSession(request: Request, config: GarminConfig): GarminSession | nu
   return session;
 }
 
-function buildSessionCookie(session: GarminSession, config: GarminConfig, secure: boolean): string {
+async function buildSessionCookie(
+  session: GarminSession,
+  config: GarminConfig,
+  secure: boolean
+): Promise<string> {
   const remainingSec = Math.max(60, Math.floor((session.refreshExpiresAt - Date.now()) / 1000));
-  const encrypted = encryptCookiePayload(session, config.cookieSecret);
+  const encrypted = await encryptCookiePayload(session, config.cookieSecret);
   return serializeCookie(SESSION_COOKIE_NAME, encrypted, {
     maxAge: Math.min(remainingSec, DEFAULT_REFRESH_TTL_SEC),
     path: '/api/garmin',
@@ -346,7 +350,7 @@ async function handleStatus(request: Request): Promise<Response> {
     return jsonWithCookies({ configured: false, connected: false, hasCourseImport: false });
   }
 
-  const session = readSession(request, config);
+  const session = await readSession(request, config);
   if (!session) {
     return jsonWithCookies({ configured: true, connected: false, hasCourseImport: false });
   }
@@ -387,12 +391,12 @@ async function handleAuth(request: Request): Promise<Response> {
     );
   }
 
-  const { verifier, challenge } = generatePkcePair();
+  const { verifier, challenge } = await generatePkcePair();
   const state = generateOAuthState();
 
   const pkceCookie = serializeCookie(
     PKCE_COOKIE_NAME,
-    encryptCookiePayload<PkceCookieState>(
+    await encryptCookiePayload<PkceCookieState>(
       {
         state,
         verifier,
@@ -434,7 +438,7 @@ async function handleCallback(request: Request): Promise<Response> {
   const cookies = parseCookies(request.headers.get('cookie'));
   const rawPkce = cookies[PKCE_COOKIE_NAME];
   const pkce = rawPkce
-    ? decryptCookiePayload<PkceCookieState>(rawPkce, config.cookieSecret)
+    ? await decryptCookiePayload<PkceCookieState>(rawPkce, config.cookieSecret)
     : null;
   const returnTo = sanitizeReturnTo(pkce?.returnTo);
 
@@ -485,7 +489,7 @@ async function handleCallback(request: Request): Promise<Response> {
       hasCourseImport: userMeta.hasCourseImport,
     };
 
-    const sessionCookie = buildSessionCookie(session, config, secure);
+    const sessionCookie = await buildSessionCookie(session, config, secure);
     const resultFlag = session.hasCourseImport ? 'connected' : 'no_permission';
     return redirectWithCookies(appendQueryParams(returnTo, { garmin: resultFlag }), [
       clearPkce,
@@ -640,7 +644,7 @@ async function handleSend(request: Request): Promise<Response> {
     );
   }
 
-  let session = readSession(request, config);
+  let session = await readSession(request, config);
   if (!session) {
     return jsonWithCookies(
       { error: 'Please connect your Garmin account first.', code: 'REAUTH_REQUIRED' },
@@ -692,7 +696,7 @@ async function handleSend(request: Request): Promise<Response> {
     };
     refreshedThisRequest = true;
     outgoingCookies.length = 0;
-    outgoingCookies.push(buildSessionCookie(session, config, secure));
+    outgoingCookies.push(await buildSessionCookie(session, config, secure));
     return true;
   };
 
@@ -747,7 +751,7 @@ async function handleSend(request: Request): Promise<Response> {
           code: 'PERMISSION_REQUIRED',
         },
         412,
-        [buildSessionCookie(updatedSession, config, secure)]
+        [await buildSessionCookie(updatedSession, config, secure)]
       );
     }
 
@@ -792,7 +796,7 @@ async function handleSend(request: Request): Promise<Response> {
     if (!session.hasCourseImport) {
       const updatedSession: GarminSession = { ...session, hasCourseImport: true };
       outgoingCookies.length = 0;
-      outgoingCookies.push(buildSessionCookie(updatedSession, config, secure));
+      outgoingCookies.push(await buildSessionCookie(updatedSession, config, secure));
     }
 
     return jsonWithCookies(
@@ -826,7 +830,7 @@ async function handleDisconnect(request: Request): Promise<Response> {
   const clearSession = clearCookie(SESSION_COOKIE_NAME, secure);
 
   if (config) {
-    let session = readSession(request, config);
+    let session = await readSession(request, config);
     if (session) {
       try {
         if (Date.now() >= session.expiresAt - REFRESH_LEAD_MS) {
