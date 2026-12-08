@@ -135,6 +135,8 @@ class Client {
     this.errors = [];
     this.role = null;
     this.roomState = null;
+    this.votes = null;
+    this.voteFrames = 0;
     this.serverStep1Count = 0;
     // With a ticket the URL carries nothing else: identity comes from the ticket alone.
     const query = new URLSearchParams(ticket ? { ticket } : { uid });
@@ -188,6 +190,10 @@ class Client {
     } else if (frame.type === 'presence') {
       this.peers.set(frame.connId, JSON.parse(frame.json));
       this.events.push({ kind: 'presence', connId: frame.connId });
+    } else if (frame.type === 'votes') {
+      this.votes = { enabled: frame.enabled, tallies: frame.tallies, mine: frame.mine };
+      this.voteFrames += 1;
+      this.events.push({ kind: 'votes' });
     } else if (frame.type === 'control') {
       const m = frame.message;
       this.events.push(m);
@@ -209,6 +215,10 @@ class Client {
 
   sendPresence(presence) {
     this.ws.send(P.encodePresenceFrame(JSON.stringify(presence)));
+  }
+
+  sendVote(variantId, on) {
+    this.ws.send(P.encodeVoteFrame(variantId, on));
   }
 
   get meta() {
@@ -702,6 +712,8 @@ async function phaseProductionGating(persistDir) {
     const issued = await getTicket(room, { headers: OWNER_PRO, uid: 'usr_prod2' });
     check('without ROOM_TICKET_SECRET the ticket endpoint returns no ticket and an anonymous edit role', issued.ticket === null && issued.role === 'edit' && issued.signedIn === false && issued.userId === 'usr_prod2', JSON.stringify(issued));
     check('test bearer is not an identity when ROOM_TEST_AUTH is unset → 401', (await roomApi(room, 'lock', { headers: OWNER_PRO })).status === 401);
+    check('…nor for the voting endpoint → 401', (await roomApi(room, 'voting', { headers: OWNER_PRO, body: { enabled: true } })).status === 401);
+    check('a room that never enabled voting tells a new socket so, right after hello', c.frames[1]?.type === 'votes' && c.votes.enabled === false && Object.keys(c.votes.tallies).length === 0);
     check('…for every owner endpoint', (await Promise.all(['unlock', 'invite', 'claim', 'release'].map((action) => roomApi(room, action, { headers: OWNER_PRO })))).every((r) => r.status === 401));
     check('GET access → 401 too', (await roomApi(room, 'access', { headers: OWNER_PRO, method: 'GET' })).status === 401);
   });
@@ -848,7 +860,8 @@ async function phaseAccess(persistDir) {
     const step1Before = bob.serverStep1Count;
     check('a non-owner cannot unlock → 403', (await roomApi(room, 'unlock', { headers: RIVAL_PRO })).status === 403);
     check('a lapsed owner can still unlock', (await roomApi(room, 'unlock', { headers: OWNER_FREE })).status === 200);
-    await waitFor(() => alice.role === 'edit' && bob.role === 'edit', 'guests restored');
+    // role-changed and room-state are separate frames: wait for both before asserting on either.
+    await waitFor(() => alice.role === 'edit' && bob.role === 'edit' && bob.roomState.locked === false, 'guests restored');
     check('guests get role-changed → edit and the unlocked state', bob.events.some((e) => e.kind === 'role-changed' && e.role === 'edit') && bob.roomState.locked === false);
     await waitFor(() => bob.serverStep1Count === step1Before + 1, 'SyncStep1 on upgrade');
     check('a restored editor is asked for its state (SyncStep1)', true);
@@ -998,6 +1011,301 @@ async function phaseAccess(persistDir) {
   });
 }
 
+// ---------------------------------------------------------------------------------------------
+// Variant voting (plan A3.3): votes are frames recorded by the room, not document writes.
+
+const wpt = (id, lng, lat) => ({ id, lng, lat, modeFromPrev: 'trail' });
+
+function setMainRoute(doc, waypoints) {
+  const order = doc.getArray('waypointOrder');
+  const byId = doc.getMap('waypointsById');
+  for (const id of order.toArray()) byId.delete(id);
+  order.delete(0, order.length);
+  for (const wp of waypoints) byId.set(wp.id, wp);
+  if (waypoints.length > 0) order.push(waypoints.map((wp) => wp.id));
+}
+
+function putVariant(doc, id, waypoints) {
+  doc.getMap('variants').set(id, { id, name: id, color: '#2563EB', authorId: 'usr_e2e1', authorName: 'E2E', createdAt: Date.now(), waypoints });
+}
+
+/** The same single transaction the app's "Adopt" makes: Main replaced by the variant, variant deleted. */
+function adoptVariant(doc, id) {
+  doc.transact(() => {
+    const variant = doc.getMap('variants').get(id);
+    setMainRoute(doc, variant.waypoints.map((wp, i) => wpt(`wp_${id}_${i}`, wp.lng, wp.lat)));
+    doc.getMap('variants').delete(id);
+  });
+}
+
+const tallyString = (tallies) => JSON.stringify(Object.entries(tallies ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+const sees = (client, tallies, mine) =>
+  client.votes !== null &&
+  client.votes.enabled === true &&
+  tallyString(client.votes.tallies) === tallyString(tallies) &&
+  (mine === undefined || JSON.stringify([...client.votes.mine].sort()) === JSON.stringify([...mine].sort()));
+const setVoting = (roomId, headers, body) => roomApi(roomId, 'voting', { headers, body });
+const serverVoting = async (roomId) => (await exportRoom(roomId)).body.voting;
+
+async function phaseVoting(persistDir) {
+  const room = rid('vote');
+  const creatorSecret = newSecret();
+  let owner, alice, viewer;
+
+  await section('Voting mode: off by default, and who may turn it on (unowned room)', async () => {
+    owner = await join(room, { headers: OWNER_PRO, creatorSecret });
+    alice = await join(room, { uid: 'usr_alice' });
+    check('every socket is told the voting state right after hello', owner.frames[0]?.message?.kind === 'hello' && owner.frames[1]?.type === 'votes' && alice.frames[1]?.type === 'votes');
+    check('a new room has voting off and shows no tallies', owner.votes.enabled === false && tallyString(owner.votes.tallies) === '[]' && owner.votes.mine.length === 0);
+
+    setMainRoute(owner.doc, [wpt('wp_m1', 115.8, -31.9), wpt('wp_m2', 115.9, -31.95)]);
+    putVariant(owner.doc, 'var_a', [wpt('wp_a1', 1, 1), wpt('wp_a2', 2, 2)]);
+    putVariant(owner.doc, 'var_b', [wpt('wp_b1', 5, 5), wpt('wp_b2', 6, 6)]);
+    putVariant(owner.doc, 'var_c', [wpt('wp_c1', 7, 7), wpt('wp_c2', 8, 8)]);
+    await waitFor(() => alice.doc.getMap('variants').size === 3, 'variants synced');
+
+    alice.errors.length = 0;
+    alice.sendVote('var_a', true);
+    await waitFor(() => alice.errors.some((e) => e.code === P.ERROR_VOTE_DISABLED), 'vote_disabled');
+    check('a vote while voting is off is refused (vote_disabled) and nothing is stored', tallyString((await serverVoting(room)).tallies) === '[]');
+
+    check('no sign-in → 401', (await setVoting(room, {}, { enabled: true })).status === 401);
+    const outsider = await setVoting(room, RIVAL_PRO, { enabled: true });
+    check('a Pro user who is not in the room cannot turn voting on → 403 not_in_room', outsider.status === 403 && outsider.body.code === 'not_in_room', JSON.stringify(outsider));
+    const impostor = await join(room, { uid: RIVAL_ID });
+    check('…and an anonymous socket declaring that user\'s id does not put them "in the room"', (await setVoting(room, RIVAL_PRO, { enabled: true })).body?.code === 'not_in_room');
+    impostor.close();
+
+    const rival = await join(room, { headers: RIVAL_PRO });
+    const free = await setVoting(room, RIVAL_FREE, { enabled: true });
+    check('a free user in the room cannot turn voting on → 402 pro_required', free.status === 402 && free.body.code === 'pro_required' && (await serverVoting(room)).enabled === false);
+    const before = alice.voteFrames;
+    const on = await setVoting(room, RIVAL_PRO, { enabled: true });
+    check('a signed-in Pro user in the room turns voting on', on.status === 200 && on.body.enabled === true, JSON.stringify(on));
+    await waitFor(() => alice.votes.enabled && owner.votes.enabled && rival.votes.enabled, 'voting on reaches sockets');
+    check('everyone connected hears it live, without reconnecting', alice.voteFrames === before + 1 && alice.ws.readyState === WebSocket.OPEN);
+
+    check('the organizer, lapsed to free, can still turn voting off', (await setVoting(room, RIVAL_FREE, { enabled: false })).body?.enabled === false);
+    await waitFor(() => alice.votes.enabled === false, 'voting off reaches sockets');
+    check('…but not back on → 402', (await setVoting(room, RIVAL_FREE, { enabled: true })).status === 402 && alice.votes.enabled === false);
+    check('another free user cannot turn it off or clear it', (await setVoting(room, RIVAL_PRO, { enabled: true })).status === 200 && (await setVoting(room, OWNER_FREE, { enabled: false })).status === 402 && (await setVoting(room, OWNER_FREE, { clear: true })).status === 402);
+    rival.close();
+  });
+
+  await section('Voting mode: owned room, only the owner toggles', async () => {
+    const locked = await roomApi(room, 'lock', { headers: OWNER_PRO, body: { creatorSecret } });
+    check('the creator claims and locks the room', locked.status === 200 && locked.body.claimed === true && locked.body.locked === true);
+    await waitFor(() => alice.role === 'view', 'alice downgraded');
+    const rival = await join(room, { headers: RIVAL_PRO });
+    const attempts = await Promise.all([{ enabled: false }, { enabled: true }, { clear: true }].map((body) => setVoting(room, RIVAL_PRO, body)));
+    check('a non-owner Pro user in an owned room cannot enable, disable or clear → 403 not_owner', attempts.every((r) => r.status === 403 && r.body.code === 'not_owner'), JSON.stringify(attempts.map((r) => r.status)));
+    check('…and voting stayed on', (await serverVoting(room)).enabled === true && alice.votes.enabled === true);
+    check('a lapsed owner can turn voting off', (await setVoting(room, OWNER_FREE, { enabled: false })).body?.enabled === false);
+    const relapse = await setVoting(room, OWNER_FREE, { enabled: true });
+    check('…but not on → 402', relapse.status === 402 && relapse.body.code === 'pro_required');
+    check('the Pro owner turns it on', (await setVoting(room, OWNER_PRO, { enabled: true })).body?.enabled === true);
+    await waitFor(() => alice.votes.enabled === true && owner.votes.enabled === true, 'voting on again');
+    rival.close();
+  });
+
+  await section('A viewer in a locked room can vote and still cannot write', async () => {
+    viewer = await join(room, { uid: 'usr_viewer1' });
+    check('the guest is view-only and sees voting on', viewer.hello.role === 'view' && viewer.hello.locked === true && viewer.votes.enabled === true && viewer.gotServerStep1 === false);
+
+    viewer.sendVote('var_a', true);
+    await waitFor(() => sees(owner, { var_a: 1 }, []) && sees(alice, { var_a: 1 }, []) && sees(viewer, { var_a: 1 }, ['var_a']), 'viewer vote fan-out');
+    check('a viewer\'s vote is recorded and every socket gets the tally', true);
+    check('each socket is told only its own votes', viewer.votes.mine.join() === 'var_a' && owner.votes.mine.length === 0 && alice.votes.mine.length === 0);
+
+    const serverBefore = JSON.stringify((await exportRoom(room)).body.doc);
+    viewer.errors.length = 0;
+    rawWrite(viewer, 'title', 'Viewer write');
+    viewer.ws.send(P.encodeSyncFrame(P.SYNC_STEP2, Y.encodeStateAsUpdate(viewer.doc)));
+    await waitFor(() => viewer.errors.filter((e) => e.code === P.ERROR_READ_ONLY).length === 2, 'read_only x2');
+    await sleep(200);
+    check('the same socket\'s Update and SyncStep2 are still dropped (read_only)', JSON.stringify((await exportRoom(room)).body.doc) === serverBefore && owner.meta.get('title') !== 'Viewer write');
+    check('votes are nowhere in the document', !JSON.stringify((await exportRoom(room)).body.doc).includes('usr_viewer1') && owner.doc.share.has('votes') === false);
+
+    const frames = viewer.voteFrames;
+    viewer.sendVote('var_a', true);
+    await waitFor(() => viewer.voteFrames === frames + 1, 'idempotent ack');
+    check('voting twice for the same option is still one vote (and is acknowledged)', sees(viewer, { var_a: 1 }, ['var_a']) && tallyString((await serverVoting(room)).tallies) === tallyString({ var_a: 1 }));
+    viewer.sendVote('var_a', false);
+    await waitFor(() => sees(owner, {}, []) && sees(viewer, {}, []), 'withdrawn');
+    check('a vote can be withdrawn', true);
+    viewer.sendVote('var_a', true);
+    viewer.sendVote('main', true);
+    alice.sendVote('main', true);
+    owner.sendVote('var_a', true);
+    owner.sendVote('var_b', true);
+    await waitFor(() => sees(owner, { main: 2, var_a: 2, var_b: 1 }, ['var_a', 'var_b']) && sees(viewer, { main: 2, var_a: 2, var_b: 1 }, ['main', 'var_a']) && sees(alice, { main: 2, var_a: 2, var_b: 1 }, ['main']), 'mixed votes');
+    check('Main is votable; a voter may back several options; signed-in and anonymous votes add up', true);
+
+    viewer.errors.length = 0;
+    viewer.sendVote('var_nope', true);
+    await waitFor(() => viewer.errors.some((e) => e.code === P.ERROR_VOTE_UNKNOWN_VARIANT), 'unknown variant');
+    check('a vote for a variant that does not exist is refused', sees(viewer, { main: 2, var_a: 2, var_b: 1 }));
+    viewer.ws.send(P.encodeVotesFrame({ enabled: true, tallies: { main: 99 }, mine: [] }));
+    await sleep(200);
+    check('a client cannot push tallies upstream (server-only frame is dropped)', tallyString((await serverVoting(room)).tallies) === tallyString({ main: 2, var_a: 2, var_b: 1 }) && sees(owner, { main: 2, var_a: 2, var_b: 1 }));
+  });
+
+  await section('Identity: an anonymous socket cannot vote as, or unvote, a signed-in user', async () => {
+    const spoof = await join(room, { uid: OWNER_ID });
+    check('an anonymous socket declaring the owner\'s id is not shown the owner\'s votes as its own', spoof.issued.signedIn === false && spoof.votes.mine.length === 0 && sees(spoof, { main: 2, var_a: 2, var_b: 1 }));
+    const frames = spoof.voteFrames;
+    spoof.sendVote('var_a', false);
+    spoof.sendVote('var_b', false);
+    await waitFor(() => spoof.voteFrames === frames + 2, 'spoof unvote acks');
+    check('it cannot withdraw the owner\'s votes', sees(owner, { main: 2, var_a: 2, var_b: 1 }, ['var_a', 'var_b']) && tallyString((await serverVoting(room)).tallies) === tallyString({ main: 2, var_a: 2, var_b: 1 }));
+    spoof.sendVote('var_c', true);
+    await waitFor(() => sees(spoof, { main: 2, var_a: 2, var_b: 1, var_c: 1 }, ['var_c']), 'spoof own vote');
+    check('its own vote is a separate anonymous vote, never the owner\'s', sees(owner, { main: 2, var_a: 2, var_b: 1, var_c: 1 }, ['var_a', 'var_b']));
+    const owner2 = await join(room, { headers: OWNER_FREE });
+    check('the real owner on a second device sees exactly their own votes', sees(owner2, { main: 2, var_a: 2, var_b: 1, var_c: 1 }, ['var_a', 'var_b']));
+    spoof.sendVote('var_c', false);
+    await waitFor(() => sees(owner, { main: 2, var_a: 2, var_b: 1 }), 'spoof withdraws');
+    const again = await join(room, { uid: 'usr_viewer1' });
+    check('an anonymous voter reconnecting under the same id keeps their votes', sees(again, { main: 2, var_a: 2, var_b: 1 }, ['main', 'var_a']));
+    for (const c of [spoof, owner2, again]) c.close();
+  });
+
+  await section('Rate limit: per socket, a burst of 12 then one every 2 s', async () => {
+    const spammer = await join(room, { uid: 'usr_spam01' });
+    const base = spammer.voteFrames;
+    for (let i = 0; i < 20; i++) spammer.sendVote('var_c', i % 2 === 0);
+    await waitFor(() => spammer.voteFrames === base + 20, 'an answer to every vote frame');
+    const limited = spammer.errors.filter((e) => e.code === P.ERROR_VOTE_RATE_LIMITED);
+    check('20 rapid vote frames: 12 processed, 8 refused with vote_rate_limited', limited.length === 8 && limited.every((e) => e.retryable === true), String(limited.length));
+    check('every frame was answered with the current state, and the socket stayed open', spammer.ws.readyState === WebSocket.OPEN && sees(spammer, { main: 2, var_a: 2, var_b: 1 }, []));
+    viewer.errors.length = 0;
+    const viewerFrames = viewer.voteFrames;
+    viewer.sendVote('var_b', true);
+    await waitFor(() => sees(viewer, { main: 2, var_a: 2, var_b: 2 }, ['main', 'var_a', 'var_b']), 'other socket unaffected');
+    check('another socket is not slowed down by it', viewer.errors.length === 0 && viewer.voteFrames > viewerFrames);
+    viewer.sendVote('var_b', false);
+    // Two tokens refill in 4 s: exactly enough to vote and withdraw again, and no more.
+    await sleep(4300);
+    spammer.errors.length = 0;
+    spammer.sendVote('var_c', true);
+    await waitFor(() => sees(spammer, { main: 2, var_a: 2, var_b: 1, var_c: 1 }, ['var_c']), 'vote after refill');
+    spammer.sendVote('var_c', false);
+    await waitFor(() => sees(owner, { main: 2, var_a: 2, var_b: 1 }), 'spammer withdraws');
+    check('once tokens have refilled (one per 2 s) the socket may vote again', spammer.errors.length === 0);
+    const frames = spammer.voteFrames;
+    spammer.sendVote('var_c', true);
+    await waitFor(() => spammer.voteFrames === frames + 1, 'third vote answered');
+    check('…but only as many times as tokens refilled', spammer.errors.some((e) => e.code === P.ERROR_VOTE_RATE_LIMITED) && sees(spammer, { main: 2, var_a: 2, var_b: 1 }, []));
+    spammer.close();
+  });
+
+  await section('Turning voting off keeps the votes', async () => {
+    check('owner turns voting off', (await setVoting(room, OWNER_PRO, { enabled: false })).body?.enabled === false);
+    await waitFor(() => viewer.votes.enabled === false && owner.votes.enabled === false, 'off reaches sockets');
+    check('clients are shown nothing while it is off', tallyString(viewer.votes.tallies) === '[]' && viewer.votes.mine.length === 0);
+    const stored = await serverVoting(room);
+    check('…but the room still holds every vote', stored.enabled === false && tallyString(stored.tallies) === tallyString({ main: 2, var_a: 2, var_b: 1 }), JSON.stringify(stored));
+    viewer.errors.length = 0;
+    viewer.sendVote('var_c', true);
+    await waitFor(() => viewer.errors.some((e) => e.code === P.ERROR_VOTE_DISABLED), 'vote while off');
+    check('votes cast while it is off are refused', tallyString((await serverVoting(room)).tallies) === tallyString({ main: 2, var_a: 2, var_b: 1 }));
+    check('owner turns it back on', (await setVoting(room, OWNER_PRO, { enabled: true })).body?.enabled === true);
+    await waitFor(() => sees(viewer, { main: 2, var_a: 2, var_b: 1 }, ['main', 'var_a']) && sees(owner, { main: 2, var_a: 2, var_b: 1 }, ['var_a', 'var_b']), 'tallies return');
+    check('the tallies and everyone\'s own votes come back', true);
+  });
+
+  if (!QUICK) {
+    await section('Hibernation: voting state survives eviction, and voting does not keep the room awake', async () => {
+      const before = (await exportRoom(room)).body;
+      const framesBefore = viewer.voteFrames;
+      console.log('  …idling 25 s so workerd hibernates the Durable Object');
+      await sleep(25_000);
+      check('nothing was sent while idle (no periodic wake for votes)', viewer.voteFrames === framesBefore);
+      const after = (await exportRoom(room)).body;
+      check('the object was evicted and re-constructed', after.instanceStartedAt !== before.instanceStartedAt);
+      check('sockets survived', after.connections === before.connections && viewer.ws.readyState === WebSocket.OPEN);
+      check('voting is still on with the same tallies', after.voting.enabled === true && tallyString(after.voting.tallies) === tallyString({ main: 2, var_a: 2, var_b: 1 }), JSON.stringify(after.voting));
+      viewer.sendVote('main', false);
+      await waitFor(() => sees(viewer, { main: 1, var_a: 2, var_b: 1 }, ['var_a']) && sees(owner, { main: 1, var_a: 2, var_b: 1 }, ['var_a', 'var_b']), 'vote after wake');
+      check('a hibernated viewer socket still votes as itself after the wake (identity from the attachment)', true);
+      viewer.errors.length = 0;
+      rawWrite(viewer, 'title', 'Viewer after wake');
+      await waitFor(() => viewer.errors.some((e) => e.code === P.ERROR_READ_ONLY), 'read-only after wake');
+      check('…and is still read-only', true);
+      viewer.sendVote('main', true);
+      await waitFor(() => sees(owner, { main: 2, var_a: 2, var_b: 1 }), 'restore main vote');
+      const late = await join(room, { uid: 'usr_late01' });
+      check('a joiner after the wake gets voting on and the tallies', sees(late, { main: 2, var_a: 2, var_b: 1 }, []));
+      late.close();
+    });
+  }
+
+  await section('Restart: voting mode and votes reload from SQLite', async () => {
+    for (const c of [owner, alice, viewer]) c.close();
+    await sleep(300);
+    await stopWorker();
+    await startWorker(persistDir, ACCESS_VARS);
+    const stored = await serverVoting(room);
+    check('voting is still on with the same tallies', stored.enabled === true && tallyString(stored.tallies) === tallyString({ main: 2, var_a: 2, var_b: 1 }), JSON.stringify(stored));
+    owner = await join(room, { headers: OWNER_PRO });
+    alice = await join(room, { uid: 'usr_alice' });
+    viewer = await join(room, { uid: 'usr_viewer1' });
+    check('each identity gets its own votes back', sees(owner, { main: 2, var_a: 2, var_b: 1 }, ['var_a', 'var_b']) && sees(alice, { main: 2, var_a: 2, var_b: 1 }, ['main']) && sees(viewer, { main: 2, var_a: 2, var_b: 1 }, ['main', 'var_a']));
+    check('the rival still cannot toggle voting', (await setVoting(room, RIVAL_PRO, { enabled: false })).status === 403);
+  });
+
+  await section('Adopt and delete: votes follow the document', async () => {
+    // Deleting an option discards its votes.
+    owner.doc.getMap('variants').delete('var_b');
+    await waitFor(() => sees(viewer, { main: 2, var_a: 2 }, ['main', 'var_a']) && sees(owner, { main: 2, var_a: 2 }, ['var_a']), 'delete prunes');
+    check('deleting a variant discards its votes for everyone, live', tallyString((await serverVoting(room)).tallies) === tallyString({ main: 2, var_a: 2 }));
+
+    // A viewer cannot fake an adopt: its document writes are dropped, so nothing resets.
+    viewer.errors.length = 0;
+    const forged = new Y.Doc();
+    Y.applyUpdate(forged, Y.encodeStateAsUpdate(viewer.doc));
+    const sv = Y.encodeStateVector(forged);
+    adoptVariant(forged, 'var_a');
+    viewer.ws.send(P.encodeSyncFrame(P.SYNC_UPDATE, Y.encodeStateAsUpdate(forged, sv)));
+    await waitFor(() => viewer.errors.some((e) => e.code === P.ERROR_READ_ONLY), 'forged adopt refused');
+    await sleep(200);
+    check('a viewer sending an adopt-shaped update changes neither the route nor any tally', tallyString((await serverVoting(room)).tallies) === tallyString({ main: 2, var_a: 2 }) && (await exportRoom(room)).body.doc.variants.var_a !== undefined);
+
+    owner.sendVote('var_c', true);
+    await waitFor(() => sees(owner, { main: 2, var_a: 2, var_c: 1 }), 'vote for var_c');
+    adoptVariant(owner.doc, 'var_a');
+    await waitFor(() => sees(viewer, { var_c: 1 }, []) && sees(owner, { var_c: 1 }, ['var_c']) && sees(alice, { var_c: 1 }, []), 'adopt resets');
+    const doc = (await exportRoom(room)).body.doc;
+    check('adopt: the variant became Main and is gone', doc.variants.var_a === undefined && doc.waypointOrder.length === 2 && doc.waypointsById[doc.waypointOrder[0]].lng === 1);
+    check('adopt: the adopted variant\'s votes are discarded AND Main\'s tally resets; other options keep theirs', tallyString((await serverVoting(room)).tallies) === tallyString({ var_c: 1 }));
+    viewer.sendVote('main', true);
+    await waitFor(() => sees(owner, { main: 1, var_c: 1 }), 'vote for the new Main');
+    check('people can vote for the new Main afterwards', true);
+    viewer.errors.length = 0;
+    viewer.sendVote('var_a', true);
+    await waitFor(() => viewer.errors.some((e) => e.code === P.ERROR_VOTE_UNKNOWN_VARIANT), 'adopted id is gone');
+    check('the adopted variant can no longer be voted for', sees(viewer, { main: 1, var_c: 1 }));
+  });
+
+  await section('Clear votes, and endpoint guards', async () => {
+    check('a non-owner cannot clear → 403', (await setVoting(room, RIVAL_PRO, { clear: true })).status === 403);
+    const cleared = await setVoting(room, OWNER_FREE, { clear: true });
+    check('the (lapsed) owner clears the votes', cleared.status === 200 && cleared.body.cleared === 2 && cleared.body.enabled === true, JSON.stringify(cleared.body));
+    await waitFor(() => sees(viewer, {}, []) && sees(owner, {}, []), 'clear reaches sockets');
+    check('everyone starts again from zero, live; voting stays on', tallyString((await serverVoting(room)).tallies) === '[]');
+
+    check('foreign Origin → 403', (await roomApi(room, 'voting', { headers: OWNER_PRO, body: { enabled: false }, origin: 'https://evil.example' })).status === 403);
+    check('GET → 405', (await roomApi(room, 'voting', { headers: OWNER_PRO, method: 'GET' })).status === 405);
+    const bad = await Promise.all([{}, { enabled: 'yes' }, { enabled: true, clear: true }, { clear: false }].map((body) => setVoting(room, OWNER_PRO, body)));
+    check('malformed bodies → 400', bad.every((r) => r.status === 400), JSON.stringify(bad.map((r) => r.status)));
+    const unopened = rid('vote-none');
+    const early = await setVoting(unopened, OWNER_PRO, { enabled: true });
+    check('a room nobody has opened → 404, and is not created by the attempt', early.status === 404 && early.body.code === 'room_not_found' && (await exportRoom(unopened)).body.initialized === false);
+    check('voting is still on after all of that', (await serverVoting(room)).enabled === true);
+    for (const c of [owner, alice, viewer]) c.close();
+  });
+}
+
 async function phaseBridge(persistDir) {
   await new Promise((resolve) => fakeServer.listen(FAKE_LB_PORT, '127.0.0.1', resolve));
   await stopWorker();
@@ -1122,6 +1430,7 @@ async function main() {
     await phaseCore(persistDir);
     await phaseProductionGating(persistDir);
     await phaseAccess(persistDir);
+    await phaseVoting(persistDir);
     await phaseBridge(persistDir);
     await phaseMigrationScript();
   } catch (err) {
