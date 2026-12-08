@@ -238,6 +238,9 @@ function subscribe(listener: () => void): () => void {
 
 const getSnapshot = (): BillingState => state;
 
+/** Store subscription for code outside React (and tests); starts the store like the hooks do. */
+export const subscribeBilling = subscribe;
+
 /** Plan plus whether this host has billing and what it sells. For billing UI. */
 export function useBilling(): BillingState {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

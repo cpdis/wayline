@@ -40,6 +40,7 @@ import {
   viewLinkFor,
   wantsViewMode,
 } from './cloudflare/roomAccess';
+import { createAuthReconnectGate } from './cloudflare/authReconnect';
 import { guardMutations } from './cloudflare/guardMutations';
 import { createRoomSession, type RoomSession } from './cloudflare/roomSession';
 
@@ -114,14 +115,18 @@ function CloudflareBridge({
 
   // Signing in or out changes who the socket should be: reconnect once so the ticket reflects it.
   const { loading: authLoading, signedIn } = useEntitlements();
-  const lastAuthResetRef = useRef<boolean | null>(null);
+  const [authReconnectGate] = useState(createAuthReconnectGate);
   useEffect(() => {
-    if (authLoading || !status.synced) return;
     const info = ticketInfo.current;
-    if (!info.ticketed || info.signedIn === signedIn || lastAuthResetRef.current === signedIn) return;
-    lastAuthResetRef.current = signedIn;
-    onResetSession();
-  }, [authLoading, signedIn, status.synced, ticketInfo, onResetSession]);
+    const reconnect = authReconnectGate({
+      authLoading,
+      signedIn,
+      synced: status.synced,
+      ticketed: info.ticketed,
+      ticketSignedIn: info.signedIn,
+    });
+    if (reconnect) onResetSession();
+  }, [authLoading, signedIn, status.synced, ticketInfo, onResetSession, authReconnectGate]);
 
   const accessActions: RoomAccessActions = useMemo(() => {
     const changeLock = (action: 'lock' | 'unlock' | 'release') =>
