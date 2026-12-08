@@ -6,6 +6,7 @@ import {
   timingSafeEqualStrings,
   type RoomEnv,
 } from './access';
+import { signTicket, type TicketClaims } from './ticket';
 
 const env = (extra: Partial<RoomEnv> = {}) => extra as RoomEnv;
 const req = (url: string, headers: Record<string, string> = {}) => new Request(url, { headers });
@@ -39,30 +40,112 @@ describe('isAllowedSocketOrigin', () => {
   });
 });
 
-describe('resolveRoomAccess', () => {
-  it('gives everyone edit in Phase 1 and keeps a valid claimed user id', () => {
-    expect(resolveRoomAccess(req('https://wayline.run/api/rooms/abcd/ws?uid=usr_abc123'), env())).toEqual({
-      role: 'edit',
+describe('resolveRoomAccess without ROOM_TICKET_SECRET (Phase 1 fallback)', () => {
+  const resolve = async (url: string, e: RoomEnv = env()) => {
+    const result = await resolveRoomAccess(req(url), e, 'abcd');
+    if (!result.ok) throw new Error(result.code);
+    return result.access;
+  };
+
+  it('needs no ticket, keeps a valid claimed user id, and grants nothing verified', async () => {
+    expect(await resolve('https://wayline.run/api/rooms/abcd/ws?uid=usr_abc123')).toEqual({
       userId: 'usr_abc123',
+      verified: false,
+      tokenGen: null,
+      viewOnly: false,
+      creatorHash: null,
+      ticket: null,
     });
   });
 
-  it('replaces a missing or malformed user id', () => {
+  it('never believes identity or grants put in the query string', async () => {
+    const access = await resolve(
+      'https://wayline.run/x?uid=usr_abc123&verified=1&gen=3&isOwner=1&creator=' + 'a'.repeat(64)
+    );
+    expect(access).toMatchObject({ verified: false, tokenGen: null, creatorHash: null });
+  });
+
+  it('replaces a missing or malformed user id', async () => {
     for (const uid of ['', 'a', 'has space', 'x'.repeat(65), '<script>']) {
-      const access = resolveRoomAccess(req(`https://wayline.run/x?uid=${encodeURIComponent(uid)}`), env());
+      const access = await resolve(`https://wayline.run/x?uid=${encodeURIComponent(uid)}`);
       expect(access.userId).toMatch(/^anon_[0-9a-f]{12}$/);
     }
   });
 
-  it('?role=view is ignored unless the test var is set AND the host is loopback', () => {
-    const view = (url: string, e: RoomEnv) => resolveRoomAccess(req(url), e).role;
-    expect(view('https://wayline.run/x?role=view', env())).toBe('edit');
-    expect(view('http://localhost:8787/x?role=view', env())).toBe('edit');
-    expect(view('https://wayline.run/x?role=view', env({ ROOM_TEST_VIEW_ROLE: '1' }))).toBe('edit');
-    expect(view('https://wayline.acct.workers.dev/x?role=view', env({ ROOM_TEST_VIEW_ROLE: '1' }))).toBe('edit');
-    expect(view('http://localhost:8787/x?role=view', env({ ROOM_TEST_VIEW_ROLE: 'true' }))).toBe('edit');
-    expect(view('http://localhost:8787/x?role=view', env({ ROOM_TEST_VIEW_ROLE: '1' }))).toBe('view');
-    expect(view('http://127.0.0.1:8787/x', env({ ROOM_TEST_VIEW_ROLE: '1' }))).toBe('edit');
+  it('?role=view is ignored unless the test var is set AND the host is loopback', async () => {
+    const view = async (url: string, e: RoomEnv) => (await resolve(url, e)).viewOnly;
+    expect(await view('https://wayline.run/x?role=view', env())).toBe(false);
+    expect(await view('http://localhost:8787/x?role=view', env())).toBe(false);
+    expect(await view('https://wayline.run/x?role=view', env({ ROOM_TEST_VIEW_ROLE: '1' }))).toBe(false);
+    expect(await view('https://wayline.acct.workers.dev/x?role=view', env({ ROOM_TEST_VIEW_ROLE: '1' }))).toBe(false);
+    expect(await view('http://localhost:8787/x?role=view', env({ ROOM_TEST_VIEW_ROLE: 'true' }))).toBe(false);
+    expect(await view('http://localhost:8787/x?role=view', env({ ROOM_TEST_VIEW_ROLE: '1' }))).toBe(true);
+    expect(await view('http://127.0.0.1:8787/x', env({ ROOM_TEST_VIEW_ROLE: '1' }))).toBe(false);
+  });
+});
+
+describe('resolveRoomAccess with ROOM_TICKET_SECRET', () => {
+  const SECRET = 'test-ticket-secret';
+  const NOW = 1_800_000_000_000;
+  const e = env({ ROOM_TICKET_SECRET: SECRET });
+  const claims = (extra: Partial<TicketClaims> = {}): TicketClaims => ({
+    roomId: 'abcd',
+    userId: 'usr_abc123',
+    verified: false,
+    role: 'edit',
+    isOwner: false,
+    tokenGen: null,
+    viewOnly: false,
+    creatorHash: null,
+    ticketId: 'ticket-id-0123456789',
+    expiresAt: NOW + 60_000,
+    ...extra,
+  });
+  const resolve = (query: string, roomId = 'abcd', now = NOW) =>
+    resolveRoomAccess(req(`https://wayline.run/api/rooms/${roomId}/ws${query}`), e, roomId, now);
+
+  it('refuses an upgrade without a ticket, whatever else the query claims', async () => {
+    expect(await resolve('')).toEqual({ ok: false, status: 401, code: 'ticket_required' });
+    expect(await resolve('?uid=usr_abc123&verified=1&gen=1')).toMatchObject({ ok: false, code: 'ticket_required' });
+  });
+
+  it('takes identity and grants from the ticket only', async () => {
+    const ticket = await signTicket(
+      claims({ userId: '3f0c9a52-7d1e-4b7a-9d55-0c1f6f1f2a10', verified: true, tokenGen: 4, creatorHash: 'b'.repeat(64) }),
+      SECRET
+    );
+    const result = await resolve(`?ticket=${ticket}&uid=someone_else&gen=9`);
+    expect(result).toEqual({
+      ok: true,
+      access: {
+        userId: '3f0c9a52-7d1e-4b7a-9d55-0c1f6f1f2a10',
+        verified: true,
+        tokenGen: 4,
+        viewOnly: false,
+        creatorHash: 'b'.repeat(64),
+        ticket: { id: 'ticket-id-0123456789', expiresAt: NOW + 60_000 },
+      },
+    });
+  });
+
+  it('carries a chosen view-only session', async () => {
+    const result = await resolve(`?ticket=${await signTicket(claims({ viewOnly: true, role: 'view' }), SECRET)}`);
+    expect(result.ok && result.access.viewOnly).toBe(true);
+  });
+
+  it('rejects expired, wrong-room, tampered and foreign-key tickets', async () => {
+    const good = await signTicket(claims(), SECRET);
+    expect(await resolve(`?ticket=${good}`, 'abcd', NOW + 60_000)).toMatchObject({ ok: false, code: 'ticket_expired' });
+    expect(await resolve(`?ticket=${good}`, 'other-room')).toMatchObject({ ok: false, code: 'ticket_wrong_room' });
+    expect(await resolve(`?ticket=${good.slice(0, -2)}AA`)).toMatchObject({ ok: false, code: 'ticket_bad_signature' });
+    const foreign = await signTicket(claims(), 'another-secret');
+    expect(await resolve(`?ticket=${foreign}`)).toMatchObject({ ok: false, code: 'ticket_bad_signature' });
+    expect(await resolve('?ticket=garbage')).toMatchObject({ ok: false, code: 'ticket_malformed' });
+  });
+
+  it('treats a blank secret as unset', async () => {
+    const result = await resolveRoomAccess(req('https://wayline.run/x?uid=usr_abc123'), env({ ROOM_TICKET_SECRET: '  ' }), 'abcd');
+    expect(result.ok && result.access.ticket).toBe(null);
   });
 });
 

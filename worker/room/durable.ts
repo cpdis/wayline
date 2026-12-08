@@ -20,6 +20,17 @@ import {
 import { roomDocToJson } from '../../shared/roomDoc';
 import { isValidRoomId, USER_ID_PATTERN } from '../../shared/roomId';
 import type { RoomEnv } from './access';
+import {
+  decideSocketRole,
+  isOwnerAction,
+  lockStateOf,
+  type OwnerDenial,
+  type RoomLockState,
+  type SocketFacts,
+} from './accessPolicy';
+import { applyOwnerAction, digestsEqual, RoomAccessStore, sha256Hex } from './accessStore';
+import type { RoomAccessProbe, RoomOwnerOutcome } from './routes';
+import { randomToken } from './ticket';
 import { classifyInboundFrame } from './inbound';
 import { fetchLiveblocksStorage } from './liveblocksBridge';
 import { PersistedRoomDoc, RoomPersistence } from './persistence';
@@ -36,7 +47,33 @@ interface SocketAttachment {
   connId: number;
   userId: string;
   role: RoomRole;
+  /**
+   * Phase 2 facts the role is re-derived from whenever the lock changes. Absent on sockets
+   * accepted before Phase 2, which then count as anonymous.
+   */
+  verified?: boolean;
+  tokenGen?: number | null;
+  viewOnly?: boolean;
 }
+
+function factsOf(attachment: SocketAttachment): SocketFacts {
+  return {
+    userId: attachment.userId,
+    verified: attachment.verified === true,
+    tokenGen: typeof attachment.tokenGen === 'number' ? attachment.tokenGen : null,
+    viewOnly: attachment.viewOnly === true,
+  };
+}
+
+const HEX_SHA256 = /^[0-9a-f]{64}$/;
+const TICKET_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+const OWNER_DENIALS: Record<OwnerDenial, string> = {
+  not_owner: 'Only the room owner can do this.',
+  pro_required: 'Wayline Pro required',
+  creator_secret_required: 'Only the person who created this room can claim it.',
+  lock_to_claim: 'Lock the room to become its owner.',
+};
 
 const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
 const NO_STORE = { 'Cache-Control': 'no-store' };
@@ -45,6 +82,7 @@ const NO_STORE = { 'Cache-Control': 'no-store' };
 export class RouteRoomDO extends DurableObject<RoomEnv> {
   /** In-memory only: rebuilt lazily from SQLite after every wake from hibernation. */
   private room: PersistedRoomDoc | null = null;
+  private access: RoomAccessStore | null = null;
   private initialized = false;
   /** Diagnostic only: changes whenever the object was evicted (hibernation) and woken again. */
   private readonly startedAt = Date.now();
@@ -60,6 +98,10 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     switch (url.pathname) {
       case '/ws':
         return this.handleConnect(request, url);
+      case '/access':
+        return this.handleAccessProbe(request);
+      case '/owner':
+        return this.handleOwner(request);
       case '/import':
         return this.handleImport(request);
       case '/export':
@@ -79,6 +121,12 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
       this.room = room;
     }
     return this.room;
+  }
+
+  /** Ownership and lock state: always read from SQLite, so nothing is lost to hibernation. */
+  private getAccess(): RoomAccessStore {
+    if (!this.access) this.access = new RoomAccessStore(this.ctx.storage, this.getRoom().persistence);
+    return this.access;
   }
 
   private isInitialized(): boolean {
@@ -117,8 +165,32 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     if (!isValidRoomId(roomId) || !USER_ID_PATTERN.test(userId)) {
       return Response.json({ error: 'Invalid room request' }, { status: 400 });
     }
-    const role: RoomRole = url.searchParams.get('role') === 'view' ? 'view' : 'edit';
+    // Every parameter below was set by the Worker from a verified ticket (worker/room/router.ts).
+    const genParam = url.searchParams.get('gen');
+    const tokenGen = genParam !== null && /^\d{1,15}$/.test(genParam) ? Number(genParam) : null;
+    const facts: SocketFacts = {
+      userId,
+      verified: url.searchParams.get('verified') === '1',
+      tokenGen,
+      viewOnly: url.searchParams.get('viewOnly') === '1',
+    };
 
+    // A ticket is good for one connection: spend it before anything else can happen.
+    const ticketId = url.searchParams.get('ticketId');
+    if (ticketId !== null) {
+      const expiresAt = Number(url.searchParams.get('ticketExp'));
+      if (!TICKET_ID.test(ticketId) || !Number.isSafeInteger(expiresAt)) {
+        return Response.json({ error: 'Invalid room request' }, { status: 400 });
+      }
+      if (!this.getAccess().consumeTicket(ticketId, expiresAt)) {
+        return Response.json(
+          { error: 'This room ticket was already used', code: 'ticket_replayed' },
+          { status: 401, headers: NO_STORE }
+        );
+      }
+    }
+
+    const existedBefore = this.isInitialized();
     if (!(await this.ensureInitialized(roomId))) {
       return Response.json(
         { error: 'This room is still being migrated. Please retry shortly.', retryable: true },
@@ -127,17 +199,41 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     }
 
     const room = this.getRoom();
+    const access = this.getAccess();
+    // D2: whoever creates a brand-new room may later claim it. Migrated rooms record no secret.
+    const creatorHash = url.searchParams.get('creator') ?? '';
+    if (
+      !existedBefore &&
+      HEX_SHA256.test(creatorHash) &&
+      room.persistence.getMeta(META_MIGRATED) !== '1'
+    ) {
+      access.recordCreatorSecret(creatorHash);
+    }
+
+    // The ticket's role is advisory: the lock may have changed since it was issued.
+    const state = lockStateOf(access.read());
+    const { role, isOwner } = decideSocketRole(state, facts);
+
     const peers = this.ctx.getWebSockets();
     const peerIds = peers.map((ws) => this.attachmentOf(ws)?.connId).filter((id) => id !== undefined);
 
-    const attachment: SocketAttachment = { connId: allocateConnId(peerIds), userId, role };
+    const attachment: SocketAttachment = { connId: allocateConnId(peerIds), role, ...facts };
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(attachment);
 
-    server.send(encodeControlFrame({ kind: 'hello', connId: attachment.connId, role, peers: peerIds }));
+    server.send(
+      encodeControlFrame({
+        kind: 'hello',
+        connId: attachment.connId,
+        role,
+        peers: peerIds,
+        locked: state.locked,
+        isOwner,
+      })
+    );
     // Only editors are asked for their state: a viewer is never sent SyncStep1.
     if (role === 'edit') {
       server.send(encodeSyncFrame(SYNC_STEP1, Y.encodeStateVector(room.doc)));
@@ -147,6 +243,102 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     this.broadcast(encodeControlFrame({ kind: 'presence-request' }), server);
 
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Worker-only: the room's lock state plus whether a presented edit token is the current one.
+   * The token is hashed first; the read that follows is synchronous.
+   */
+  private async handleAccessProbe(request: Request): Promise<Response> {
+    let body: { editToken?: unknown; creatorSecret?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return Response.json({ error: 'Malformed JSON body' }, { status: 400 });
+    }
+    const tokenHash = typeof body.editToken === 'string' ? await sha256Hex(body.editToken) : null;
+    const creatorHash = typeof body.creatorSecret === 'string' ? await sha256Hex(body.creatorSecret) : null;
+
+    const state = this.getAccess().read();
+    const probe: RoomAccessProbe = {
+      initialized: this.isInitialized(),
+      state: lockStateOf(state),
+      tokenGen: digestsEqual(state.editTokenHash, tokenHash) ? state.editTokenGen : null,
+      creatorSecretMatches: digestsEqual(state.creatorSecretHash, creatorHash),
+    };
+    return Response.json(probe, { headers: NO_STORE });
+  }
+
+  /**
+   * Worker-only: lock, unlock, invite (rotate), claim or release. `userId` and `isPro` were
+   * verified by the Worker; the rules live in accessPolicy.decideOwnerAction.
+   */
+  private async handleOwner(request: Request): Promise<Response> {
+    let body: { action?: unknown; userId?: unknown; isPro?: unknown; creatorSecret?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return Response.json({ error: 'Malformed JSON body' }, { status: 400 });
+    }
+    const { action, userId } = body;
+    if (!isOwnerAction(action) || typeof userId !== 'string' || !USER_ID_PATTERN.test(userId)) {
+      return Response.json({ error: 'Invalid owner request' }, { status: 400 });
+    }
+    // All hashing happens before the state is read, so the section below never yields.
+    const creatorSecretHash =
+      typeof body.creatorSecret === 'string' ? await sha256Hex(body.creatorSecret) : null;
+    const token = action === 'invite' ? randomToken(32) : null;
+    const tokenHash = token ? await sha256Hex(token) : null;
+
+    if (!this.isInitialized()) {
+      return Response.json(
+        { error: 'This room has not been opened yet.', code: 'room_not_found' },
+        { status: 404, headers: NO_STORE }
+      );
+    }
+    const result = applyOwnerAction(
+      this.getAccess(),
+      { userId, isPro: body.isPro === true, creatorSecretHash },
+      action,
+      tokenHash
+    );
+    if (!result.ok) {
+      return Response.json(
+        { error: OWNER_DENIALS[result.code], code: result.code },
+        { status: result.status, headers: NO_STORE }
+      );
+    }
+    const state = lockStateOf(result.state);
+    this.enforceAccess(state);
+    const outcome: RoomOwnerOutcome = { state, claimed: result.claimed, token };
+    return Response.json(outcome, { headers: NO_STORE });
+  }
+
+  /**
+   * A3.6: applies the current lock state to every connected socket without waiting for a
+   * reconnect. A socket whose role changes gets its attachment rewritten (so the change survives
+   * hibernation) and a `role-changed` frame; from then on the inbound filter drops a downgraded
+   * socket's SyncStep2 / Update frames. Everyone is told the new lock state.
+   */
+  private enforceAccess(state: RoomLockState): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = this.attachmentOf(ws);
+      if (!attachment) continue;
+      const { role, isOwner } = decideSocketRole(state, factsOf(attachment));
+      try {
+        if (role !== attachment.role) {
+          ws.serializeAttachment({ ...attachment, role } satisfies SocketAttachment);
+          ws.send(encodeControlFrame({ kind: 'role-changed', role }));
+          // A new editor was never asked for its state; ask now so both sides converge.
+          if (role === 'edit') {
+            ws.send(encodeSyncFrame(SYNC_STEP1, Y.encodeStateVector(this.getRoom().doc)));
+          }
+        }
+        ws.send(encodeControlFrame({ kind: 'room-state', locked: state.locked, isOwner }));
+      } catch {
+        // A socket mid-close: nothing to enforce.
+      }
+    }
   }
 
   private async handleImport(request: Request): Promise<Response> {
