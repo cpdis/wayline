@@ -34,7 +34,8 @@ import {
   type SavedRouteSummary,
 } from '../lib/savedRoutes';
 import { formatDistance, formatElevation } from '../lib/geo';
-import { openUpgrade, useEntitlements } from '../lib/entitlements';
+import { openUpgrade, useBilling } from '../lib/entitlements';
+import { AccountPlanSection } from './AccountPlanSection';
 import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
 
 /** Per the plan's tier table, Duplicate is part of the Pro route library. Flip to make it free. */
@@ -57,7 +58,7 @@ interface RoutesModalProps {
   onSetRouteLibrary: (roomId: string, patch: { folder?: string | null; tags?: string[] }) => void;
   /** False when the cloud table has no folder/tags columns yet (UI disabled this session). */
   libraryColumns: boolean;
-  /** Omit to hide the Import entry point (e.g. view-only rooms). */
+  /** Omit to hide the Import entry point (view-only rooms, hosts without billing). */
   onImportFile?: (file: File) => void;
   /** Omit to hide "Duplicate" (e.g. view-only rooms). Duplicates the current room. */
   onDuplicateCurrent?: () => void;
@@ -113,7 +114,11 @@ export function RoutesModal({
   const [folderDraft, setFolderDraft] = useState('');
   const [tagsDraft, setTagsDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const { isPro, savedRouteLimit } = useEntitlements();
+  // Pro-only controls are hidden outright where this host has no billing (Vercel/Liveblocks,
+  // an unconfigured Worker): there they could only open an upgrade prompt that cannot appear.
+  const { isPro, savedRouteLimit, billingAvailable } = useBilling();
+  const showDuplicate = Boolean(onDuplicateCurrent) && (!DUPLICATE_IS_PRO || isPro || billingAvailable);
+  const showLibraryEditor = isPro || billingAvailable;
 
   const folders = useMemo(() => listFolders(routes), [routes]);
   const visibleRoutes = useMemo(
@@ -432,6 +437,9 @@ export function RoutesModal({
             </div>
           )}
 
+          {/* The one place to see and manage the Wayline Pro plan (renders nothing without billing) */}
+          {isCloudEnabled && user && !authLoading && <AccountPlanSection />}
+
           {unsyncedCount > 0 && (
             <div className="info-box library-notice" role="status">
               <CloudOff size={14} style={{ flexShrink: 0, marginTop: 2, color: 'var(--warning)' }} />
@@ -444,7 +452,7 @@ export function RoutesModal({
                     : `Free accounts sync up to ${savedRouteLimit ?? 10} routes across devices.`}
                 </div>
                 <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-                  {!isPro && (
+                  {!isPro && billingAvailable && (
                     <button
                       type="button"
                       className="hud-btn primary"
@@ -651,23 +659,25 @@ export function RoutesModal({
                             >
                               <Pin size={13.5} />
                             </button>
-                            <button
-                              type="button"
-                              className={`hud-btn icon-only ${isEditing ? 'active-accent' : ''}`}
-                              style={{ width: 28, height: 28 }}
-                              disabled={isPro && !libraryColumns}
-                              onClick={() => (isEditing ? setEditingRoomId(null) : startEditing(r))}
-                              title={
-                                isPro && !libraryColumns
-                                  ? 'Folders and tags are unavailable right now'
-                                  : isPro
-                                    ? 'Folder & tags'
-                                    : 'Folder & tags (Pro)'
-                              }
-                            >
-                              <Tags size={13.5} />
-                            </button>
-                            {isCurrent && onDuplicateCurrent && (
+                            {showLibraryEditor && (
+                              <button
+                                type="button"
+                                className={`hud-btn icon-only ${isEditing ? 'active-accent' : ''}`}
+                                style={{ width: 28, height: 28 }}
+                                disabled={isPro && !libraryColumns}
+                                onClick={() => (isEditing ? setEditingRoomId(null) : startEditing(r))}
+                                title={
+                                  isPro && !libraryColumns
+                                    ? 'Folders and tags are unavailable right now'
+                                    : isPro
+                                      ? 'Folder & tags'
+                                      : 'Folder & tags (Pro)'
+                                }
+                              >
+                                <Tags size={13.5} />
+                              </button>
+                            )}
+                            {isCurrent && showDuplicate && (
                               <button
                                 id="duplicate-route-btn"
                                 type="button"

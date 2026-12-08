@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { DistanceUnit, MapComment, RouteMeta, RouteSegment } from '../types/route';
-import { openUpgrade, useEntitlements } from '../lib/entitlements';
+import { openUpgrade, useBilling } from '../lib/entitlements';
 import { formatDistance, formatElevation } from '../lib/geo';
 import {
   canNativeShareRouteFile,
@@ -70,7 +70,7 @@ export function ExportModal({
   const [selectedActivityType, setSelectedActivityType] = useState<GarminActivityType | null>(null);
 
   const garminLoading = garminStatus === null;
-  const { isPro } = useEntitlements();
+  const { isPro, billingAvailable } = useBilling();
   const garminActivityType = selectedActivityType ?? defaultGarminActivityType(meta);
   const canShare = useMemo(() => canNativeShareRouteFile(format), [format]);
 
@@ -441,7 +441,7 @@ export function ExportModal({
                 </div>
               ) : null}
 
-              {!garminLoading && !isPro && !garminStatus?.syncedToAccount && (
+              {!garminLoading && !isPro && billingAvailable && !garminStatus?.syncedToAccount && (
                 <div style={{ fontSize: 11.5, color: 'var(--ink-500)' }}>
                   Wayline Pro keeps Garmin connected on all your devices.{' '}
                   <button

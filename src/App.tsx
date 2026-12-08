@@ -65,6 +65,7 @@ import { VariantBar } from './components/VariantBar';
 import { FloatingTools } from './components/FloatingTools';
 import { ElevationDrawer, type ComparisonVariantSeries } from './components/ElevationDrawer';
 import { BillingHost } from './components/BillingHost';
+import { useBilling } from './lib/entitlements';
 import { CoachmarkPopover } from './components/CoachmarkPopover';
 import {
   MapCanvas,
@@ -242,6 +243,9 @@ function RouteStudioWorkspace({
   // VIEW-ONLY HOOK: when the room context gains `role: 'edit' | 'view'`, set this to
   // `role === 'edit'`. It hides Import + Duplicate in My Routes and disables file drop.
   const canEditRoom = role === 'edit';
+  // Import is Pro: where this host has no billing it could never be used, so it is not offered.
+  const { billingAvailable } = useBilling();
+  const canImport = canEditRoom && billingAvailable;
   const slowOthers = usePresence(selectSlowOthers, slowPeersEqual);
 
   const mapRef = useRef<MapCanvasHandle | null>(null);
@@ -796,7 +800,7 @@ function RouteStudioWorkspace({
   const anyModalOpen = setupOpen || exportOpen || routesOpen || importFile !== null;
 
   // Route import (GPX/TCX/FIT): file picker in My Routes, or drop a file anywhere on the map
-  const fileDragActive = useTrackFileDrop(canEditRoom && !anyModalOpen, setImportFile);
+  const fileDragActive = useTrackFileDrop(canImport && !anyModalOpen, setImportFile);
   const segmentsByVariantIdRef = useRef(segmentsByVariantId);
   useEffect(() => {
     segmentsByVariantIdRef.current = segmentsByVariantId;
@@ -990,7 +994,7 @@ function RouteStudioWorkspace({
           <span>
             {activeVariant
               ? `Sketching "${activeVariant.name}" — tap map to plot waypoints`
-              : canEditRoom
+              : canImport
                 ? 'Tap the map to start a route, or drop a GPX/TCX/FIT file'
                 : 'Tap anywhere on the map to start a route'}
           </span>
@@ -1105,7 +1109,7 @@ function RouteStudioWorkspace({
               onRemoveRoute={savedRoutes.removeRoute}
               onSetRouteLibrary={savedRoutes.setRouteLibrary}
               libraryColumns={savedRoutes.libraryColumns}
-              onImportFile={canEditRoom ? setImportFile : undefined}
+              onImportFile={canImport ? setImportFile : undefined}
               onDuplicateCurrent={canEditRoom ? handleDuplicateRoom : undefined}
               onSendMagicLink={savedRoutes.sendMagicLink}
               onVerifyEmailCode={savedRoutes.verifyEmailCode}

@@ -152,14 +152,14 @@ async function accessSection(browser, alice, bob) {
     window.waylineUpgradeEvents = [];
     window.addEventListener('wayline:upgrade', (e) => window.waylineUpgradeEvents.push(e.detail?.feature));
   });
+  // This build has no Supabase client, so the host has no billing: Pro controls must be hidden
+  // rather than shown and dead. Share stays the one-click copy it is on Liveblocks.
+  check('without billing, Share is a plain copy button (no popover, no Pro lock row)', (await bob.page.locator('#share-link-btn').getAttribute('aria-haspopup')) === null);
   await bob.page.locator('#share-link-btn').click();
-  check('Share opens a popover with Copy link and a Pro-badged lock row', (await bob.page.locator('#share-copy-link-btn').count()) === 1 && (await bob.page.locator('#lock-room-toggle .pro-badge').count()) === 1);
-  check('a guest is not offered the view link or invite controls', (await bob.page.locator('#share-copy-view-btn, #share-copy-invite-btn, #share-reset-invite-btn').count()) === 0);
-  if (SHOT_DIR) await bob.page.screenshot({ path: `${SHOT_DIR}/share-popover-guest.png` });
-  await bob.page.locator('#lock-room-toggle').click();
-  check('the lock row asks a non-Pro user to upgrade (view-only-links)', JSON.stringify(await bob.page.evaluate(() => window.waylineUpgradeEvents)) === '["view-only-links"]');
-  await bob.page.keyboard.press('Escape');
-  check('…and does not lock the room', (await bob.page.locator('.share-popover').count()) === 0 && (await isEditUi(bob)));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  check('…clicking it opens no popover and asks nobody to upgrade', (await bob.page.locator('.share-popover, #lock-room-toggle').count()) === 0 && JSON.stringify(await bob.page.evaluate(() => window.waylineUpgradeEvents)) === '[]');
+  check('…and does not lock the room', await isEditUi(bob));
+  if (SHOT_DIR) await bob.page.screenshot({ path: `${SHOT_DIR}/share-guest-no-billing.png` });
 
   const rival = await fetch(`${BASE}/api/rooms/${ROOM}/lock`, { method: 'POST', headers: { Origin: BASE, Authorization: 'Bearer test:9b2d6c1e-0a4f-4e0b-8a3c-5d7e9f1a2b3c:pro' } });
   check('a Pro user without the creator secret cannot lock this room', rival.status === 403);

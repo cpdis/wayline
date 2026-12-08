@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Eye, Link2, Loader2, Lock, RefreshCw, UserPlus } from 'lucide-react';
-import { openUpgrade, useEntitlements } from '../lib/entitlements';
+import { openUpgrade, useBilling } from '../lib/entitlements';
 import { useRoomActions, useRoomDocument, type RoomAccessOutcome } from '../sync/RoomContext';
 
 interface ShareControlProps {
@@ -32,7 +32,7 @@ export function ViewOnlyBadge({ className = '' }: { className?: string }) {
 export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
   const { accessControl, role, locked, isOwner } = useRoomDocument();
   const { lockRoom, unlockRoom, getViewLink, getEditInviteLink } = useRoomActions();
-  const { signedIn, isPro } = useEntitlements();
+  const { signedIn, isPro, billingAvailable } = useBilling();
 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<Busy>(null);
@@ -59,6 +59,10 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
   /** A lapsed owner keeps the controls: they may always unlock their own room. */
   const canManage = signedIn && (isPro || isOwner);
   const lockedBySomeoneElse = locked && !isOwner;
+  // Locking is Pro. Where this host has no billing it could only lead to an upgrade prompt that
+  // cannot open, so the popover is skipped (one click copies the link, as on Liveblocks) unless
+  // the room is locked or owned: an owner can always unlock, and guests see why they cannot edit.
+  const withPopover = accessControl && (billingAvailable || locked || isOwner);
 
   const reportFailure = (outcome: Extract<RoomAccessOutcome, { ok: false }>) => {
     if (outcome.code === 'pro_required') {
@@ -124,17 +128,17 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
       id="share-link-btn"
       type="button"
       className={`hud-btn ${open ? 'active' : ''}`}
-      aria-haspopup={accessControl ? 'menu' : undefined}
-      aria-expanded={accessControl ? open : undefined}
-      onClick={accessControl ? () => setOpen((v) => !v) : onCopyShareLink}
-      title={accessControl ? 'Share this room' : 'Copy secret room link to invite a friend'}
+      aria-haspopup={withPopover ? 'menu' : undefined}
+      aria-expanded={withPopover ? open : undefined}
+      onClick={withPopover ? () => setOpen((v) => !v) : onCopyShareLink}
+      title={withPopover ? 'Share this room' : 'Copy secret room link to invite a friend'}
     >
       {locked ? <Lock size={14.5} /> : <Link2 size={15} />}
       <span className="hide-sm">Share</span>
     </button>
   );
 
-  if (!accessControl) return button;
+  if (!withPopover) return button;
 
   return (
     <div className="share-wrap" ref={wrapRef}>
