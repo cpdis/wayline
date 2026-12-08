@@ -1,4 +1,4 @@
-import { ArrowLeft, Route, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ShieldCheck } from 'lucide-react';
 
 export function PrivacyPage() {
   return (
@@ -11,7 +11,13 @@ export function PrivacyPage() {
           </a>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <div className="brand-mark" aria-hidden="true">
-              <Route size={16} strokeWidth={2.4} />
+              <img
+                src="/favicon.svg"
+                alt=""
+                width={30}
+                height={30}
+                className="brand-mark-img"
+              />
             </div>
             <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.02em' }}>
               Wayline

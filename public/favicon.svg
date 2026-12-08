@@ -1,42 +1,94 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1e293b" />
-      <stop offset="100%" stop-color="#0b1120" />
+    <clipPath id="tile">
+      <rect x="2" y="2" width="60" height="60" rx="15" />
+    </clipPath>
+    <linearGradient id="baseMesh" x1="4" y1="60" x2="60" y2="4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34e8b7" />
+      <stop offset="32%" stop-color="#60a5fa" />
+      <stop offset="68%" stop-color="#fb7145" />
+      <stop offset="100%" stop-color="#fde047" />
     </linearGradient>
-    <linearGradient id="route" x1="16" y1="48" x2="48" y2="16" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#f97316" />
-      <stop offset="100%" stop-color="#fb923c" />
+    <radialGradient id="topLeftCoral" cx="12%" cy="10%" r="58%">
+      <stop offset="0%" stop-color="#ff5d7a" stop-opacity="0.92" />
+      <stop offset="60%" stop-color="#ff7e75" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#ff7e75" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="bottomRightPink" cx="92%" cy="92%" r="58%">
+      <stop offset="0%" stop-color="#f43f8e" stop-opacity="0.92" />
+      <stop offset="55%" stop-color="#fb7185" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#fb7185" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="topRightGold" cx="94%" cy="6%" r="52%">
+      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.95" />
+      <stop offset="55%" stop-color="#fbbf24" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#fb923c" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="bottomLeftMint" cx="8%" cy="92%" r="52%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.95" />
+      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ribbon" x1="16" y1="47" x2="48" y2="17" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#dff9ff" />
+      <stop offset="48%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#fff8ec" />
     </linearGradient>
+    <linearGradient id="startFill" x1="14" y1="42" x2="21" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <linearGradient id="endFill" x1="43" y1="13" x2="51" y2="23" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff8a5b" />
+      <stop offset="100%" stop-color="#f95b3d" />
+    </linearGradient>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0f172a" flood-opacity="0.22" />
+    </filter>
   </defs>
 
-  <!-- Rounded dark slate tile -->
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" />
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1.5" />
+  <g clip-path="url(#tile)">
+    <!-- Luminous Rex-inspired multi-corner sunrise mesh -->
+    <rect x="2" y="2" width="60" height="60" fill="url(#baseMesh)" />
+    <rect x="2" y="2" width="60" height="60" fill="url(#topLeftCoral)" />
+    <rect x="2" y="2" width="60" height="60" fill="url(#bottomRightPink)" />
+    <rect x="2" y="2" width="60" height="60" fill="url(#topRightGold)" />
+    <rect x="2" y="2" width="60" height="60" fill="url(#bottomLeftMint)" />
 
-  <!-- Subtle topo contour accent arcs -->
-  <path d="M10 24C18 19 25 22 30 14C34 8 42 7 52 10" stroke="#94a3b8" stroke-opacity="0.16" stroke-width="1.5" stroke-linecap="round" />
-  <path d="M12 52C22 49 30 53 40 46C46 42 50 38 54 34" stroke="#94a3b8" stroke-opacity="0.14" stroke-width="1.5" stroke-linecap="round" />
+    <!-- Subtle concentric topographic contour arcs -->
+    <circle cx="11" cy="8" r="14" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1" />
+    <circle cx="11" cy="8" r="21" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1" />
+    <circle cx="53" cy="56" r="14" stroke="#ffffff" stroke-opacity="0.2" stroke-width="1" />
+    <circle cx="53" cy="56" r="21" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1" />
 
-  <!-- Vibrant Wayline route path -->
-  <path
-    d="M17 46C17 34 29 39 33 30C37 21 39 18 47 18"
-    stroke="#0b1120"
-    stroke-width="9"
-    stroke-linecap="round"
-    stroke-linejoin="round"
+    <!-- Floating frosted-white S-curve route & waypoints -->
+    <g filter="url(#softShadow)">
+      <path
+        d="M17.5 46.5C19 36 28.5 38.5 32.5 30.5C36.5 22.5 39 18 46.5 18"
+        stroke="url(#ribbon)"
+        stroke-width="6.4"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <!-- Start node (emerald inside crisp white ring) -->
+      <circle cx="17.5" cy="46.5" r="6.6" fill="#ffffff" />
+      <circle cx="17.5" cy="46.5" r="4.1" fill="url(#startFill)" />
+
+      <!-- Finish node (warm coral-orange inside crisp white ring) -->
+      <circle cx="46.5" cy="18" r="6.6" fill="#ffffff" />
+      <circle cx="46.5" cy="18" r="4.1" fill="url(#endFill)" />
+    </g>
+  </g>
+
+  <!-- Subtle translucent inner glass edge highlight -->
+  <rect
+    x="2.6"
+    y="2.6"
+    width="58.8"
+    height="58.8"
+    rx="14.4"
+    stroke="#ffffff"
+    stroke-opacity="0.32"
+    stroke-width="1.2"
   />
-  <path
-    d="M17 46C17 34 29 39 33 30C37 21 39 18 47 18"
-    stroke="url(#route)"
-    stroke-width="5.2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
-
-  <!-- Start dot (emerald) -->
-  <circle cx="17" cy="46" r="5.2" fill="#10b981" stroke="#0b1120" stroke-width="2.2" />
-
-  <!-- Finish waypoint dot (crisp white + orange ring) -->
-  <circle cx="47" cy="18" r="5.2" fill="#ffffff" stroke="#f97316" stroke-width="2.8" />
 </svg>
