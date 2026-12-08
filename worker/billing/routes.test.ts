@@ -435,10 +435,8 @@ describe('POST /api/billing/webhook', () => {
 
   it('sends exactly the parameters public.apply_subscription_event declares (PostgREST matches by name)', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    const migration = readFileSync(
-      new URL('../../supabase/migrations/20261208090100_subscriptions_billing.sql', import.meta.url),
-      'utf8'
-    );
+    // Vitest runs from the repository root.
+    const migration = readFileSync('supabase/migrations/20261208090100_subscriptions_billing.sql', 'utf8');
     const signature = /create or replace function public\.apply_subscription_event\(([^)]*)\)\s*returns text/.exec(migration)?.[1];
     const declared = [...(signature ?? '').matchAll(/^\s*(p_[a-z_]+)\s/gm)].map((m) => m[1]);
     expect(declared.length).toBe(14);
