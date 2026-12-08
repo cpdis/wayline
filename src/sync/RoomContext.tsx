@@ -13,7 +13,7 @@ import type {
   Waypoint,
 } from '../types/route';
 
-export type SyncTransportMode = 'liveblocks' | 'local';
+export type SyncTransportMode = 'liveblocks' | 'cloudflare' | 'local';
 export type ConnectionState = 'connected' | 'connecting' | 'reconnecting' | 'local';
 
 export const MAIN_VARIANT_ID = 'main';

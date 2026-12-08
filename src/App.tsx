@@ -53,7 +53,6 @@ import {
   useRoomActions,
   useRoomDocument,
 } from './sync/RoomContext';
-import { LiveblocksRoomShell } from './sync/LiveblocksAdapter';
 import { LocalRoomShell } from './sync/LocalAdapter';
 import { TopHud } from './components/TopHud';
 import { VariantBar } from './components/VariantBar';
@@ -83,7 +82,37 @@ const PrivacyPage = lazyWithReload(() =>
   import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
 );
 
+// Realtime transport is chosen at build time: Cloudflare builds set VITE_SYNC_TRANSPORT=cloudflare,
+// every other build (Vercel) keeps Liveblocks. The comparison is inlined in each ternary so the
+// bundler drops the unused adapter (and its Liveblocks / Yjs dependency) from the build entirely.
+const CloudflareRoomShell =
+  import.meta.env.VITE_SYNC_TRANSPORT === 'cloudflare'
+    ? lazyWithReload(() =>
+        import('./sync/CloudflareAdapter').then((m) => ({ default: m.CloudflareRoomShell }))
+      )
+    : null;
+const LiveblocksRoomShell =
+  import.meta.env.VITE_SYNC_TRANSPORT === 'cloudflare'
+    ? null
+    : lazyWithReload(() =>
+        import('./sync/LiveblocksAdapter').then((m) => ({ default: m.LiveblocksRoomShell }))
+      );
+
 const EMPTY_SEGMENTS: RouteSegment[] = [];
+
+function RoomShellFallback({ roomId, title }: { roomId: string; title: string }) {
+  return (
+    <div className="loading-screen">
+      <div className="loading-card">
+        <div className="spinner" />
+        <div>
+          <div className="loading-title">{title}</div>
+          <div className="loading-sub">Room {roomId}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -650,7 +679,7 @@ function RouteStudioWorkspace({
     try {
       await navigator.clipboard.writeText(shareUrl);
       showToast(
-        transportModeRef.current === 'liveblocks'
+        transportModeRef.current !== 'local'
           ? 'Secret room link copied — send it to a friend!'
           : 'Room link copied! Open in a second tab to test live sync, or add a Liveblocks key in Setup.'
       );
@@ -1081,6 +1110,33 @@ export default function App() {
     );
   }
 
+  const workspace = (
+    <RouteStudioWorkspace
+      roomId={roomId}
+      profile={profile}
+      apiKeys={apiKeys}
+      onSaveProfile={handleSaveProfile}
+      onboarding={onboarding}
+      onUpdateOnboarding={handleUpdateOnboarding}
+      theme={theme}
+      savedRoutes={savedRoutes}
+      onSelectRoom={handleSelectRoom}
+      onCreateNewRoom={handleCreateNewRoom}
+    />
+  );
+
+  if (CloudflareRoomShell && !liveblocksDisabled) {
+    return (
+      <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
+        <Suspense fallback={<RoomShellFallback roomId={roomId} title="Connecting to live room…" />}>
+          <CloudflareRoomShell key={roomId} roomId={roomId} profile={profile}>
+            {workspace}
+          </CloudflareRoomShell>
+        </Suspense>
+      </SyncErrorBoundary>
+    );
+  }
+
   const useServerLiveblocksAuth = !import.meta.env.DEV && !liveblocksDisabled;
   const hasValidDevLiveblocksKey =
     import.meta.env.DEV &&
@@ -1088,47 +1144,29 @@ export default function App() {
     (apiKeys.liveblocksPublicKey.startsWith('pk_dev_') ||
       apiKeys.liveblocksPublicKey.startsWith('pk_prod_'));
 
-  if (useServerLiveblocksAuth || hasValidDevLiveblocksKey) {
+  if (LiveblocksRoomShell && (useServerLiveblocksAuth || hasValidDevLiveblocksKey)) {
     return (
       <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
-        <LiveblocksRoomShell
-          key={`${roomId}:${useServerLiveblocksAuth ? 'auth' : apiKeys.liveblocksPublicKey}`}
-          roomId={roomId}
-          useAuthEndpoint={useServerLiveblocksAuth}
-          publicKey={useServerLiveblocksAuth ? undefined : apiKeys.liveblocksPublicKey}
-          profile={profile}
+        <Suspense
+          fallback={<RoomShellFallback roomId={roomId} title="Connecting to Liveblocks Room…" />}
         >
-          <RouteStudioWorkspace
+          <LiveblocksRoomShell
+            key={`${roomId}:${useServerLiveblocksAuth ? 'auth' : apiKeys.liveblocksPublicKey}`}
             roomId={roomId}
+            useAuthEndpoint={useServerLiveblocksAuth}
+            publicKey={useServerLiveblocksAuth ? undefined : apiKeys.liveblocksPublicKey}
             profile={profile}
-            apiKeys={apiKeys}
-            onSaveProfile={handleSaveProfile}
-            onboarding={onboarding}
-            onUpdateOnboarding={handleUpdateOnboarding}
-            theme={theme}
-            savedRoutes={savedRoutes}
-            onSelectRoom={handleSelectRoom}
-            onCreateNewRoom={handleCreateNewRoom}
-          />
-        </LiveblocksRoomShell>
+          >
+            {workspace}
+          </LiveblocksRoomShell>
+        </Suspense>
       </SyncErrorBoundary>
     );
   }
 
   return (
     <LocalRoomShell roomId={roomId} profile={profile}>
-      <RouteStudioWorkspace
-        roomId={roomId}
-        profile={profile}
-        apiKeys={apiKeys}
-        onSaveProfile={handleSaveProfile}
-        onboarding={onboarding}
-        onUpdateOnboarding={handleUpdateOnboarding}
-        theme={theme}
-        savedRoutes={savedRoutes}
-        onSelectRoom={handleSelectRoom}
-        onCreateNewRoom={handleCreateNewRoom}
-      />
+      {workspace}
     </LocalRoomShell>
   );
 }
