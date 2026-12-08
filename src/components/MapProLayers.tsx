@@ -376,10 +376,11 @@ export const MapProLayers = memo(function MapProLayers({ map, segments, isDarkMa
     if (!visiblePoi) return null;
     const p = map.project([visiblePoi.lng, visiblePoi.lat]);
     const container = map.getContainer();
-    return {
-      left: Math.max(10, Math.min(container.clientWidth - 230, p.x - 110)),
-      top: Math.max(10, p.y - 18),
-    };
+    const left = Math.max(10, Math.min(container.clientWidth - 234, p.x - 112));
+    // Below the icon, or above it near the bottom edge; never covering the icon itself.
+    return p.y > container.clientHeight - 190
+      ? { left, bottom: Math.max(10, container.clientHeight - p.y + 16) }
+      : { left, top: Math.max(10, p.y + 16) };
   }, [map, visiblePoi, popoverTick]);
 
   const canPin = role === 'edit';
@@ -448,7 +449,7 @@ export const MapProLayers = memo(function MapProLayers({ map, segments, isDarkMa
         <div
           className="wp-menu poi-popover"
           id="poi-popover"
-          style={{ left: popoverPos.left, top: popoverPos.top, transform: 'translateY(-100%)' }}
+          style={popoverPos}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="poi-popover-head">

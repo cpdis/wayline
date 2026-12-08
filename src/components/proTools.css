@@ -17,7 +17,7 @@
   right: -4px;
   bottom: calc(100% + 10px);
   z-index: 30;
-  width: 264px;
+  width: 296px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -41,8 +41,9 @@
 .map-display-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   padding: 4px 4px 4px 9px;
 }
 
@@ -198,7 +199,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: -6px;
 }
 
 .poi-popover-head {
@@ -399,11 +399,7 @@
 @media (max-width: 600px) {
   .map-pro-legends {
     left: 12px;
-    bottom: 196px;
     max-width: calc(100vw - 80px);
-  }
-  .app-shell:not(:has(.elevation-chart-wrap)) .map-pro-legends {
-    bottom: 120px;
   }
   .map-pro-chip {
     padding: 6px 9px;
@@ -417,11 +413,14 @@
   }
 }
 
-@media (min-width: 601px) and (max-width: 960px) {
+/* At these widths the route-action pill (.left-tools, 38px tall) sits bottom-left at
+   198px / 118px (drawer collapsed); stack the legends just above it. On phones the map
+   root also bleeds below the viewport by --safari-bottom-bleed (0 elsewhere). */
+@media (max-width: 960px) {
   .map-pro-legends {
-    bottom: 196px;
+    bottom: calc(244px + env(safe-area-inset-bottom) + var(--safari-bottom-bleed));
   }
-  .app-shell:not(:has(.elevation-chart-wrap)) .map-pro-legends {
-    bottom: 120px;
+  .app-shell:has(.left-tools.drawer-collapsed) .map-pro-legends {
+    bottom: calc(164px + env(safe-area-inset-bottom) + var(--safari-bottom-bleed));
   }
 }

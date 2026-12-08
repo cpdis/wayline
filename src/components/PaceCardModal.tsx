@@ -390,6 +390,8 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
         </div>
       </div>
     </div>,
-    document.body
+    // Mount inside .app-shell like the other modals: on phones .modal-backdrop is
+    // positioned against the shell to cover the Safari bleed areas.
+    document.querySelector('.app-shell') ?? document.body
   );
 }
