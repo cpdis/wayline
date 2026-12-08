@@ -1,4 +1,5 @@
 import type { MapComment, RouteMeta, RouteSegment } from '../types/route';
+import { getAccessToken } from './entitlements';
 import { haversineMeters } from './geo';
 
 export type GarminActivityType =
@@ -77,6 +78,8 @@ export interface GarminStatusResponse {
   connected: boolean;
   hasCourseImport: boolean;
   expiresAt?: number;
+  /** True when the connection is stored on the Wayline account (Pro) and works on every device. */
+  syncedToAccount: boolean;
 }
 
 export interface GarminSendResponse {
@@ -352,14 +355,35 @@ export function buildGarminCoursePayload(options: {
   };
 }
 
+/**
+ * `Authorization: Bearer <supabase jwt>` when signed in, so the server can use the connection
+ * stored on the account (Pro). Signed out it is empty and Garmin works from the browser cookie.
+ */
+async function garminAuthHeaders(): Promise<Record<string, string>> {
+  try {
+    const token = await getAccessToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+const NOT_CONFIGURED: GarminStatusResponse = {
+  configured: false,
+  connected: false,
+  hasCourseImport: false,
+  syncedToAccount: false,
+};
+
 export async function fetchGarminStatus(): Promise<GarminStatusResponse> {
   try {
     const res = await fetch('/api/garmin/status', {
       method: 'GET',
       credentials: 'same-origin',
+      headers: await garminAuthHeaders(),
     });
     if (!res.ok) {
-      return { configured: false, connected: false, hasCourseImport: false };
+      return NOT_CONFIGURED;
     }
     const data = (await res.json()) as Partial<GarminStatusResponse>;
     return {
@@ -367,19 +391,53 @@ export async function fetchGarminStatus(): Promise<GarminStatusResponse> {
       connected: Boolean(data.connected),
       hasCourseImport: Boolean(data.hasCourseImport),
       expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : undefined,
+      syncedToAccount: Boolean(data.syncedToAccount),
     };
   } catch {
-    return { configured: false, connected: false, hasCourseImport: false };
+    return NOT_CONFIGURED;
   }
 }
 
-export function buildGarminConnectUrl(returnTo?: string): string {
-  const path =
+function garminReturnPath(returnTo?: string): string {
+  return (
     returnTo ??
     (typeof window !== 'undefined'
       ? `${window.location.pathname}${window.location.search}`
-      : '/');
-  return `/api/garmin/auth?returnTo=${encodeURIComponent(path)}`;
+      : '/')
+  );
+}
+
+export function buildGarminConnectUrl(returnTo?: string): string {
+  return `/api/garmin/auth?returnTo=${encodeURIComponent(garminReturnPath(returnTo))}`;
+}
+
+/**
+ * Sends the browser to Garmin to connect. Signed in, it first asks the server (with the JWT) to
+ * start the flow, which ties it to this Wayline account so a Pro connection is stored on the
+ * account; the plain link cannot carry a header. Signed out, or if that call fails for any
+ * reason, it falls back to the plain link and the free cookie session.
+ */
+export async function startGarminConnect(returnTo?: string): Promise<void> {
+  const fallback = buildGarminConnectUrl(returnTo);
+  const headers = await garminAuthHeaders();
+  if (headers.Authorization) {
+    try {
+      const res = await fetch('/api/garmin/auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ returnTo: garminReturnPath(returnTo) }),
+      });
+      const data = res.ok ? ((await res.json()) as { url?: unknown }) : null;
+      if (typeof data?.url === 'string' && data.url.startsWith('https://connect.garmin.com/')) {
+        window.location.href = data.url;
+        return;
+      }
+    } catch {
+      // Fall through to the plain link
+    }
+  }
+  window.location.href = fallback;
 }
 
 export async function sendCourseToGarmin(
@@ -389,7 +447,7 @@ export async function sendCourseToGarmin(
     const res = await fetch('/api/garmin/send', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...(await garminAuthHeaders()), 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     const data = (await res.json().catch(() => ({}))) as {
@@ -428,6 +486,7 @@ export async function disconnectGarminAccount(): Promise<boolean> {
     const res = await fetch('/api/garmin/disconnect', {
       method: 'POST',
       credentials: 'same-origin',
+      headers: await garminAuthHeaders(),
     });
     return res.ok;
   } catch {

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { DistanceUnit, MapComment, RouteMeta, RouteSegment } from '../types/route';
+import { openUpgrade, useEntitlements } from '../lib/entitlements';
 import { formatDistance, formatElevation } from '../lib/geo';
 import {
   canNativeShareRouteFile,
@@ -22,13 +23,13 @@ import {
   type ExportFormat,
 } from '../lib/gpx';
 import {
-  buildGarminConnectUrl,
   buildGarminCoursePayload,
   defaultGarminActivityType,
   disconnectGarminAccount,
   fetchGarminStatus,
   GARMIN_ACTIVITY_OPTIONS,
   sendCourseToGarmin,
+  startGarminConnect,
   type GarminActivityType,
   type GarminStatusResponse,
 } from '../lib/garminCourse';
@@ -69,6 +70,7 @@ export function ExportModal({
   const [selectedActivityType, setSelectedActivityType] = useState<GarminActivityType | null>(null);
 
   const garminLoading = garminStatus === null;
+  const { isPro } = useEntitlements();
   const garminActivityType = selectedActivityType ?? defaultGarminActivityType(meta);
   const canShare = useMemo(() => canNativeShareRouteFile(format), [format]);
 
@@ -127,7 +129,7 @@ export function ExportModal({
   };
 
   const handleConnectGarmin = () => {
-    window.location.href = buildGarminConnectUrl();
+    void startGarminConnect();
   };
 
   const handleSendToGarminApi = async () => {
@@ -156,7 +158,9 @@ export function ExportModal({
         setGarminError(res.error);
         if (res.code === 'REAUTH_REQUIRED') {
           setGarminStatus((prev) =>
-            prev ? { ...prev, connected: false, hasCourseImport: false } : prev
+            prev
+              ? { ...prev, connected: false, hasCourseImport: false, syncedToAccount: false }
+              : prev
           );
         } else if (res.code === 'PERMISSION_REQUIRED') {
           setGarminStatus((prev) =>
@@ -179,7 +183,7 @@ export function ExportModal({
     try {
       await disconnectGarminAccount();
       setGarminStatus((prev) =>
-        prev ? { ...prev, connected: false, hasCourseImport: false } : prev
+        prev ? { ...prev, connected: false, hasCourseImport: false, syncedToAccount: false } : prev
       );
       onExported('Disconnected Garmin Connect');
     } finally {
@@ -328,7 +332,7 @@ export function ExportModal({
                         alignItems: 'center',
                         gap: 8,
                         fontSize: 12.5,
-                        color: 'var(--ink-700)',
+                        color: 'var(--ink-600)',
                       }}
                     >
                       <span>Activity:</span>
@@ -399,6 +403,12 @@ export function ExportModal({
                     </button>
                   </div>
 
+                  {garminStatus.syncedToAccount && (
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-600)' }}>
+                      Synced to your account — works on all your devices
+                    </div>
+                  )}
+
                   <div style={{ fontSize: 11.5, color: 'var(--ink-500)' }}>
                     Pushes directly to Garmin Connect and syncs to your watch automatically.
                     Garmin calculates turn prompts natively; unresolved map comments are included as
@@ -430,6 +440,27 @@ export function ExportModal({
                   </button>
                 </div>
               ) : null}
+
+              {!garminLoading && !isPro && !garminStatus?.syncedToAccount && (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-500)' }}>
+                  Wayline Pro keeps Garmin connected on all your devices.{' '}
+                  <button
+                    type="button"
+                    onClick={() => openUpgrade('garmin-sync')}
+                    style={{
+                      padding: 0,
+                      border: 0,
+                      background: 'none',
+                      color: 'var(--accent)',
+                      font: 'inherit',
+                      cursor: 'pointer',
+                      textDecoration: 'underline',
+                    }}
+                  >
+                    Learn more
+                  </button>
+                </div>
+              )}
 
               {garminError && (
                 <div
