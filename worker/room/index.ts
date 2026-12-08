@@ -27,12 +27,14 @@ async function handleSocketUpgrade(request: Request, env: RoomEnv, roomId: strin
   if (!isAllowedSocketOrigin(request)) {
     return Response.json({ error: 'Forbidden origin' }, { status: 403 });
   }
-  if (env.ROOM_UPGRADE_LIMITER) {
-    const { success } = await env.ROOM_UPGRADE_LIMITER.limit({ key: `room-ws:${clientIp(request)}` });
+  // Shares the 120/min binding the old Liveblocks token endpoint used; tests may inject their own.
+  const limiter = env.ROOM_UPGRADE_LIMITER ?? env.RATE_LIMIT_120;
+  if (limiter) {
+    const { success } = await limiter.limit({ key: `room-ws:${clientIp(request)}` });
     if (!success) {
       return Response.json(
         { error: 'Rate limit exceeded — please wait a moment and try again.' },
-        { status: 429, headers: { 'Retry-After': '10' } }
+        { status: 429, headers: { 'Retry-After': '60' } }
       );
     }
   }

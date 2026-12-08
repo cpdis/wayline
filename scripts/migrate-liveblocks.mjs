@@ -8,7 +8,8 @@
  * Pages through every Liveblocks room, and for each `wayline:<roomId>` room POSTs its Storage to
  * `/api/admin/rooms/<roomId>/import`. The Worker seeds a room only if it is uninitialised, so the
  * script is safe to re-run: rooms that already exist on Cloudflare are reported as skipped and are
- * never overwritten. Run it once just before cutover and once just after.
+ * never overwritten. Dry-run before cutover; run for real only AFTER the DNS switch,
+ * because an imported room is frozen at that moment and never re-imported.
  *
  * --dry-run fetches and counts everything but imports nothing (WAYLINE_ORIGIN / ADMIN_TOKEN are
  * then optional; when given, it also reports which rooms already exist on Cloudflare).

@@ -24,7 +24,7 @@
 
 ## A2. Phase 1 — Liveblocks data migration (replaces "30-day lazy bridge" as the primary mechanism)
 
-1. A lazy bridge alone loses every room nobody opens within 30 days, and fails permanently once the Liveblocks key is retired. **Primary mechanism: a one-off bulk import** (`scripts/migrate-liveblocks.mjs`): page through `GET /v2/rooms`, fetch each room's storage, and `POST` it to an admin-only Worker endpoint (`/api/admin/rooms/:id/import`, bearer `ADMIN_TOKEN`) that seeds the DO if and only if it is uninitialised. Run once just before cutover and once just after.
+1. A lazy bridge alone loses every room nobody opens within 30 days, and fails permanently once the Liveblocks key is retired. **Primary mechanism: a one-off bulk import** (`scripts/migrate-liveblocks.mjs`): page through `GET /v2/rooms`, fetch each room's storage, and `POST` it to an admin-only Worker endpoint (`/api/admin/rooms/:id/import`, bearer `ADMIN_TOKEN`) that seeds the DO if and only if it is uninitialised. Because an imported room is never re-imported, **run it only after the DNS switch** (a dry run beforehand is fine): importing earlier would freeze rooms at a stale state and drop edits made on Liveblocks before cutover. Rooms opened in the minutes between the switch and the import are covered by the lazy bridge.
 2. The lazy bridge stays as a safety net, with these rules:
    - Fetch `GET /v2/rooms/{encodeURIComponent('wayline:' + roomId)}/storage?format=json` (plain JSON; the default format is tagged LSON).
    - Run inside `ctx.blockConcurrencyWhile` with a 10 s timeout, before any socket is accepted.
@@ -88,8 +88,8 @@
 
 **Production cutover (Phase 1)**
 3. Enable Workers Paid ($5/mo).
-4. Run the bulk Liveblocks import against production.
-5. Add `wayline.run` and `www.wayline.run` as Worker custom domains; pause the Vercel deployment; re-run the import once.
+4. Dry-run the bulk Liveblocks import against production (`--dry-run`; imports nothing).
+5. Add `wayline.run` and `www.wayline.run` as Worker custom domains; pause the Vercel deployment; then run the import for real, once. Add a zone Redirect Rule from `www.wayline.run` to the apex.
 6. After 7 days: delete the Vercel project and Liveblocks keys; merge the cleanup PR.
 
 **Billing (Phase 2)**
