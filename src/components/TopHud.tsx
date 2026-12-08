@@ -8,7 +8,6 @@ import {
   Minus,
   MousePointer2,
   Navigation,
-  Route,
   Settings2,
   Sparkles,
 } from 'lucide-react';
@@ -113,7 +112,14 @@ export const TopHud = memo(function TopHud({
           }
           aria-label="Open My Routes"
         >
-          <Route size={15.5} strokeWidth={2.4} />
+          <img
+            src="/favicon.svg"
+            alt=""
+            width={30}
+            height={30}
+            className="brand-mark-img"
+            aria-hidden="true"
+          />
           {isCloudSynced && <span className="brand-sync-pip" aria-hidden="true" />}
         </button>
 
