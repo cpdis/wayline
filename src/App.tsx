@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, Route, Sparkles, Watch } from 'lucide-react';
+import { Eye, Route, Sparkles, Watch, X } from 'lucide-react';
 import type {
   ActiveTool,
   ApiKeysConfig,
@@ -34,6 +34,10 @@ import { RouteEngine, type VariantInput } from './lib/routeEngine';
 import { getBasemapChromeColor } from './lib/mapStyles';
 import { setBrowserChromeColor, useTheme } from './lib/theme';
 import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
+import { queueRoomSeed } from './lib/roomSeed';
+import { RoomSeedApplier } from './components/RoomSeedApplier';
+import { TrackDropOverlay, useTrackFileDrop } from './components/TrackFileDrop';
+import type { ImportDoneInfo } from './components/ImportRouteDialog';
 import {
   buildRoutePreviewPayload,
   fingerprintPreviewPayload,
@@ -77,6 +81,9 @@ const ExportModal = lazyWithReload(
 const RoutesModal = lazyWithReload(
   () => import('./components/RoutesModal').then((m) => ({ default: m.RoutesModal })),
   'routes'
+);
+const ImportRouteDialog = lazyWithReload(() =>
+  import('./components/ImportRouteDialog').then((m) => ({ default: m.ImportRouteDialog }))
 );
 const PrivacyPage = lazyWithReload(() =>
   import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
@@ -228,6 +235,9 @@ function RouteStudioWorkspace({
     connectionState,
   } = useRoomDocument();
   const { updatePresence, cacheSegments, undo, redo } = useRoomActions();
+  // VIEW-ONLY HOOK: when the room context gains `role: 'edit' | 'view'`, set this to
+  // `role === 'edit'`. It hides Import + Duplicate in My Routes and disables file drop.
+  const canEditRoom = true;
   const slowOthers = usePresence(selectSlowOthers, slowPeersEqual);
 
   const mapRef = useRef<MapCanvasHandle | null>(null);
@@ -291,6 +301,11 @@ function RouteStudioWorkspace({
   const [activeHint, setActiveHint] = useState<'routes' | 'export' | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [toast, setToast] = useState<string | null>(() => initialGarminReturn.toast);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importGhost, setImportGhost] = useState<{
+    coords: [number, number][];
+    label: string | null;
+  } | null>(null);
 
   const [segmentsByVariantId, setSegmentsByVariantId] = useState<Record<string, RouteSegment[]>>(
     {}
@@ -751,6 +766,8 @@ function RouteStudioWorkspace({
       setSetupWelcomeMode(false);
       setExportOpen(false);
       setRoutesOpen(false);
+      setImportFile(null);
+      setImportGhost(null);
       showToast(message);
     },
     [showToast]
@@ -765,7 +782,43 @@ function RouteStudioWorkspace({
     setActiveHint(null);
   }, [activeHint, onUpdateOnboarding]);
 
-  const anyModalOpen = setupOpen || exportOpen || routesOpen;
+  const anyModalOpen = setupOpen || exportOpen || routesOpen || importFile !== null;
+
+  // Route import (GPX/TCX/FIT): file picker in My Routes, or drop a file anywhere on the map
+  const fileDragActive = useTrackFileDrop(canEditRoom && !anyModalOpen, setImportFile);
+  const segmentsByVariantIdRef = useRef(segmentsByVariantId);
+  useEffect(() => {
+    segmentsByVariantIdRef.current = segmentsByVariantId;
+  }, [segmentsByVariantId]);
+  const getActiveSegmentKeys = useCallback(
+    () => Object.values(segmentsByVariantIdRef.current).flatMap((segs) => segs.map((s) => s.key)),
+    []
+  );
+  const handleImportPreview = useCallback((coords: [number, number][] | null) => {
+    setImportGhost(coords ? { coords, label: null } : null);
+    if (coords) mapRef.current?.fitCoords(coords);
+  }, []);
+  const handleImported = useCallback((info: ImportDoneInfo) => {
+    setImportFile(null);
+    // Remix keeps the original as a dismissible ghost for comparison; Exact Trace is the original.
+    setImportGhost(info.mode === 'remix' ? { coords: info.ghost, label: info.name } : null);
+  }, []);
+  const handleCloseImport = useCallback(() => setImportFile(null), []);
+
+  // "Duplicate route": snapshot this room, open a fresh room id, replay it there (RoomSeedApplier)
+  const handleDuplicateRoom = useCallback(() => {
+    const freshId = generateRoomId();
+    queueRoomSeed(freshId, {
+      sourceRoomId: roomId,
+      byUserId: profile.userId,
+      meta,
+      mainWaypoints,
+      variants,
+      comments,
+      segments: Object.values(sharedSegments),
+    });
+    onSelectRoom(freshId);
+  }, [roomId, profile.userId, meta, mainWaypoints, variants, comments, sharedSegments, onSelectRoom]);
 
   // Sequentially surface contextual tips for My Routes (top-left) and Garmin/GPX export (top-right)
   useEffect(() => {
@@ -862,7 +915,10 @@ function RouteStudioWorkspace({
         followingId={activeFollowingId}
         onStopFollowing={handleStopFollowing}
         onToolUsed={handleToolUsed}
+        importGhost={importGhost?.coords ?? null}
       />
+
+      <RoomSeedApplier onNotify={showToast} />
 
       <TopHud
         activeTool={activeTool}
@@ -889,6 +945,18 @@ function RouteStudioWorkspace({
         onNotify={showToast}
       />
 
+      {/* Remix ghost: the imported original, kept for comparison until dismissed */}
+      {importGhost?.label && !followedPeer && (
+        <div className="status-banner-wrap">
+          <div className="status-banner">
+            <span>Dashed line: original “{importGhost.label}”</span>
+            <button type="button" onClick={() => setImportGhost(null)} aria-label="Hide original track">
+              <X size={11} style={{ verticalAlign: '-1px' }} /> Hide
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Follow Mode Banner */}
       {followedPeer && (
         <div className="status-banner-wrap">
@@ -909,7 +977,9 @@ function RouteStudioWorkspace({
           <span>
             {activeVariant
               ? `Sketching "${activeVariant.name}" — tap map to plot waypoints`
-              : 'Tap anywhere on the map to start a route'}
+              : canEditRoom
+                ? 'Tap the map to start a route, or drop a GPX/TCX/FIT file'
+                : 'Tap anywhere on the map to start a route'}
           </span>
         </div>
       )}
@@ -1018,6 +1088,10 @@ function RouteStudioWorkspace({
               onCreateNewRoom={onCreateNewRoom}
               onTogglePin={savedRoutes.togglePin}
               onRemoveRoute={savedRoutes.removeRoute}
+              onSetRouteLibrary={savedRoutes.setRouteLibrary}
+              libraryColumns={savedRoutes.libraryColumns}
+              onImportFile={canEditRoom ? setImportFile : undefined}
+              onDuplicateCurrent={canEditRoom ? handleDuplicateRoom : undefined}
               onSendMagicLink={savedRoutes.sendMagicLink}
               onVerifyEmailCode={savedRoutes.verifyEmailCode}
               onSignOut={savedRoutes.signOut}
@@ -1025,8 +1099,24 @@ function RouteStudioWorkspace({
               onNotify={showToast}
             />
           )}
+
+          {importFile && (
+            <ImportRouteDialog
+              key={`${importFile.name}:${importFile.lastModified}:${importFile.size}`}
+              file={importFile}
+              apiKeys={apiKeys}
+              unit={unit}
+              getActiveSegmentKeys={getActiveSegmentKeys}
+              onPreview={handleImportPreview}
+              onImported={handleImported}
+              onClose={handleCloseImport}
+              onNotify={showToast}
+            />
+          )}
         </Suspense>
       </ModalErrorBoundary>
+
+      {fileDragActive && <TrackDropOverlay />}
 
       {toast && (
         <div className="toast" role="status" aria-live="polite">
