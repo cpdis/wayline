@@ -5,6 +5,7 @@ const STORAGE_KEYS_CONFIG = 'wayline:api_keys_v1';
 const STORAGE_USER_PROFILE = 'wayline:user_profile_v1';
 const STORAGE_UNIT = 'wayline:distance_unit_v1';
 const STORAGE_ONBOARDING = 'wayline:onboarding_v1';
+const STORAGE_DISTANCE_MARKERS = 'wayline:distance_markers_v1';
 
 export interface OnboardingState {
   profileCompleted: boolean;
@@ -167,6 +168,23 @@ export function loadDistanceUnit(): DistanceUnit {
 
 export function saveDistanceUnit(unit: DistanceUnit): void {
   localStorage.setItem(STORAGE_UNIT, unit);
+}
+
+/** Numbered km / mi markers along the route: on unless this device turned them off. */
+export function loadDistanceMarkersEnabled(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_DISTANCE_MARKERS) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function saveDistanceMarkersEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(STORAGE_DISTANCE_MARKERS, enabled ? 'on' : 'off');
+  } catch {
+    // Ignore storage quota or private mode restrictions
+  }
 }
 
 export function hasStoredUserProfile(): boolean {

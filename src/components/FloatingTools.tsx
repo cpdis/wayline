@@ -5,6 +5,7 @@ import {
   Layers,
   LocateFixed,
   Maximize2,
+  Milestone,
   Minus,
   MoreHorizontal,
   Plus,
@@ -30,6 +31,9 @@ interface FloatingToolsProps {
   onLocateMe: () => void;
   onResetNorth: () => void;
   onFitRoute: () => void;
+  /** Numbered km / mi markers along the route (free, on by default). */
+  distanceMarkers: boolean;
+  onToggleDistanceMarkers: () => void;
 }
 
 export const FloatingTools = memo(function FloatingTools({
@@ -44,6 +48,8 @@ export const FloatingTools = memo(function FloatingTools({
   onLocateMe,
   onResetNorth,
   onFitRoute,
+  distanceMarkers,
+  onToggleDistanceMarkers,
 }: FloatingToolsProps) {
   const { waypoints, canUndo, canRedo, role } = useRoomDocument();
   // View-only: route-changing actions are hidden; fitting the route and map controls remain.
@@ -349,6 +355,18 @@ export const FloatingTools = memo(function FloatingTools({
                 <span>{id === 'outdoors' ? 'Outdoors' : id === 'topo' ? 'Topo' : 'Satellite'}</span>
               </button>
             ))}
+            <div className="hud-h-divider" style={{ width: '100%', margin: '2px 0' }} />
+            <button
+              id="distance-markers-mobile-btn"
+              type="button"
+              role="switch"
+              aria-checked={distanceMarkers}
+              className={`hud-btn ${distanceMarkers ? 'active' : ''}`}
+              onClick={onToggleDistanceMarkers}
+            >
+              <Milestone size={14.5} />
+              <span>Distance markers</span>
+            </button>
           </div>
         )}
 
@@ -371,6 +389,18 @@ export const FloatingTools = memo(function FloatingTools({
               </button>
             ))}
           </div>
+          <button
+            id="distance-markers-btn"
+            type="button"
+            role="switch"
+            aria-checked={distanceMarkers}
+            className={`hud-btn icon-only ${distanceMarkers ? 'active-accent' : ''}`}
+            style={{ width: 28, height: 28, marginRight: 2 }}
+            onClick={onToggleDistanceMarkers}
+            title={distanceMarkers ? 'Hide distance markers' : 'Show distance markers'}
+          >
+            <Milestone size={14} />
+          </button>
         </div>
       </aside>
     </>

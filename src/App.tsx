@@ -21,11 +21,13 @@ import {
   generateRoomId,
   hasStoredUserProfile,
   loadApiKeys,
+  loadDistanceMarkersEnabled,
   loadDistanceUnit,
   loadOnboardingState,
   loadUserProfile,
   type OnboardingState,
   resolveRoomIdFromUrl,
+  saveDistanceMarkersEnabled,
   saveDistanceUnit,
   saveOnboardingState,
   saveUserProfile,
@@ -247,6 +249,13 @@ function RouteStudioWorkspace({
   const [activeTool, setActiveTool] = useState<ActiveTool>('draw');
   const [basemap, setBasemap] = useState<BasemapId>('outdoors');
   const [unit, setUnit] = useState<DistanceUnit>(() => loadDistanceUnit());
+  const [distanceMarkers, setDistanceMarkers] = useState(() => loadDistanceMarkersEnabled());
+  const handleToggleDistanceMarkers = useCallback(() => {
+    setDistanceMarkers((prev) => {
+      saveDistanceMarkersEnabled(!prev);
+      return !prev;
+    });
+  }, []);
   const [drawerExpanded, setDrawerExpanded] = useState(
     () => (typeof window !== 'undefined' ? window.innerWidth > 600 : true)
   );
@@ -918,6 +927,7 @@ function RouteStudioWorkspace({
         onStopFollowing={handleStopFollowing}
         onToolUsed={handleToolUsed}
         importGhost={importGhost?.coords ?? null}
+        distanceMarkerUnit={distanceMarkers ? unit : null}
       />
 
       <RoomSeedApplier onNotify={showToast} />
@@ -999,6 +1009,8 @@ function RouteStudioWorkspace({
         onLocateMe={handleLocateMe}
         onResetNorth={handleResetNorth}
         onFitRoute={handleFitRoute}
+        distanceMarkers={distanceMarkers}
+        onToggleDistanceMarkers={handleToggleDistanceMarkers}
       />
 
       <ElevationDrawer

@@ -15,13 +15,14 @@ import type {
   ActiveTool,
   ApiKeysConfig,
   BasemapId,
+  DistanceUnit,
   MapComment,
   RouteSegment,
   RoutingMode,
   Waypoint,
 } from '../types/route';
 import { resolveMapStyle } from '../lib/mapStyles';
-import { findClosestSegmentIndex, haversineMeters } from '../lib/geo';
+import { buildDistanceMarkers, findClosestSegmentIndex, haversineMeters } from '../lib/geo';
 import {
   MAIN_ROUTE_COLOR,
   selectSlowOthers,
@@ -33,6 +34,11 @@ import {
 } from '../sync/RoomContext';
 import { CommentPopover } from './CommentPopover';
 import { MapOverlay, type OverlayLine } from './MapOverlay';
+import {
+  DISTANCE_MARKER_LAYER_IDS,
+  DISTANCE_MARKER_SOURCE_ID,
+  setDistanceMarkers,
+} from './distanceMarkerLayers';
 
 export interface MapCanvasHandle {
   zoomIn: () => void;
@@ -66,6 +72,8 @@ interface MapCanvasProps {
   onToolUsed?: () => void;
   /** Imported track shown as a subtle dashed "ghost" line under the routes (null hides it). */
   importGhost?: [number, number][] | null;
+  /** Numbered 1 km / 1 mi markers along the active route in this unit; null hides them. */
+  distanceMarkerUnit?: DistanceUnit | null;
 }
 
 const DEFAULT_CENTER: [number, number] = [115.842, -31.956]; // Perth, Australia (Kings Park / Swan River)
@@ -82,6 +90,8 @@ const PRESERVED_LAYER_IDS = new Set([
   'user-location-halo',
   'user-location-dot',
 ]);
+PRESERVED_SOURCE_IDS.add(DISTANCE_MARKER_SOURCE_ID);
+for (const id of DISTANCE_MARKER_LAYER_IDS) PRESERVED_LAYER_IDS.add(id);
 
 function loadSavedLocation(): [number, number] | null {
   try {
@@ -376,6 +386,7 @@ export const MapCanvas = memo(
       onStopFollowing,
       onToolUsed,
       importGhost = null,
+      distanceMarkerUnit = null,
     },
     ref
   ) {
@@ -706,6 +717,25 @@ export const MapCanvas = memo(
       syncImportGhostToMap();
     }, [importGhost, syncImportGhostToMap]);
 
+    // Distance markers (whole-source replace; recomputed from the active route's geometry)
+    const distanceMarkerUnitRef = useRef(distanceMarkerUnit);
+    const syncDistanceMarkersToMap = useCallback(() => {
+      const map = mapRef.current;
+      if (!map || !styleLoadedRef.current) return;
+      const markerUnit = distanceMarkerUnitRef.current;
+      setDistanceMarkers(
+        map,
+        markerUnit ? buildDistanceMarkers(segmentsRef.current, markerUnit) : [],
+        activeColorRef.current,
+        isDarkMapRef.current
+      );
+    }, []);
+
+    useEffect(() => {
+      distanceMarkerUnitRef.current = distanceMarkerUnit;
+      syncDistanceMarkersToMap();
+    }, [distanceMarkerUnit, segments, activeColor, isDarkMap, syncDistanceMarkersToMap]);
+
     const syncUserLocationToMap = useCallback(() => {
       const map = mapRef.current;
       if (!map || !styleLoadedRef.current) return;
@@ -841,6 +871,7 @@ export const MapCanvas = memo(
         syncBackgroundVariantsToMap();
         syncUserLocationToMap();
         syncImportGhostToMap();
+        syncDistanceMarkersToMap();
 
         // Keep compact attribution collapsed to the clean (i) button by default on all viewports
         const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
