@@ -152,7 +152,7 @@ export function describePlan(billing: BillingState): PlanSummary {
 export const FEATURE_PROMPTS: Record<ProFeature, string> = {
   'view-only-links': 'View-only links and room locking are part of Wayline Pro.',
   'route-library': 'Unlimited saved routes with folders, tags and search are part of Wayline Pro.',
-  'route-import': 'Importing GPX, FIT and TCX files is part of Wayline Pro.',
+  'route-import': 'Importing GPX, FIT and TCX files (as a variant or onto the end of your route) is part of Wayline Pro.',
   'garmin-sync': 'Keeping Garmin connected across your devices is part of Wayline Pro. Send to Garmin itself stays free.',
   'poi-overlay': 'The water, toilet and cafe overlay is part of Wayline Pro.',
   'route-coloring': 'Surface and gradient route colouring is part of Wayline Pro.',
@@ -168,12 +168,19 @@ export interface ProFeatureLine {
   comingSoon: boolean;
 }
 
-/** The Pro column of the plan's tier table (docs/plans/cloudflare-and-pro-plan.md, Part B 3.1). */
+/**
+ * The Pro column of the plan's tier table (docs/plans/cloudflare-and-pro-plan.md, Part B 3.1,
+ * as amended in Part A). "Included now" is exactly what Phase 2 ships; later waves stay listed as
+ * on the way. Distance markers are free for everyone, so they are not listed here.
+ */
 export const PRO_FEATURES: readonly ProFeatureLine[] = [
+  { text: 'Garmin connected once, on all your devices (Send to Garmin stays free)', comingSoon: false },
+  { text: 'View-only share links, room locking and co-edit invites', comingSoon: false },
   { text: 'Unlimited saved routes with folders, tags, search and duplicate', comingSoon: false },
-  { text: 'View-only share links and room locking', comingSoon: false },
-  { text: 'GPX, FIT and TCX import to remix with friends', comingSoon: false },
-  { text: 'Garmin connected once, on all your devices', comingSoon: false },
+  {
+    text: 'GPX, FIT and TCX import: remix it, keep the exact trace, or add it to the end of your route',
+    comingSoon: false,
+  },
   { text: 'Water fountain, toilet and cafe map overlay', comingSoon: true },
   { text: 'Surface and gradient route colouring', comingSoon: true },
   { text: 'Race-day pace and aid-station ETA cards', comingSoon: true },

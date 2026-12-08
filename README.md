@@ -48,6 +48,17 @@ Wayline is moving from Vercel + Liveblocks to a single Cloudflare Worker (static
 | `GARMIN_REDIRECT_URI` | Optional; defaults to `https://wayline.run/api/garmin/callback` |
 | `LIVEBLOCKS_SECRET_KEY` | Liveblocks → Durable Object room import |
 | `ADMIN_TOKEN` | Bearer token for `/api/admin/*` (new random value) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Phase 2: entitlements (`/api/me/entitlements`), billing webhook, room ownership checks, cross-device Garmin. Server only, never a `VITE_*` value |
+| `POLAR_ACCESS_TOKEN` | Phase 2: Polar organization token (scopes `checkouts:write`, `customer_sessions:write`, `subscriptions:read`, `subscriptions:write`); sandbox and production tokens differ |
+| `POLAR_WEBHOOK_SECRET` | Phase 2: signing secret of the `https://wayline.run/api/billing/webhook` endpoint (same Polar environment as the token) |
+| `POLAR_SERVER` | Phase 2: `sandbox` or `production` (required) |
+| `POLAR_ACTIVE_PRODUCT_ID` | Phase 2: the product new checkouts sell (Founding Runner now, Standard later); must equal one of the two below |
+| `POLAR_FOUNDING_PRODUCT_ID`, `POLAR_STANDARD_PRODUCT_ID` | Phase 2: the only products that grant Pro |
+| `ROOM_TICKET_SECRET` | Phase 2: random 32+ byte secret signing the 60-second room tickets (locking, view-only, co-edit invites). Unset: rooms run without tickets and everyone edits |
+
+Billing stays off (the Worker answers 503 and the SPA hides every upgrade and Pro control) until `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, `POLAR_SERVER` and a valid `POLAR_ACTIVE_PRODUCT_ID` are all set. `POLAR_API_URL` and `ROOM_TEST_AUTH` are for local tests only and are ignored off loopback; never set them in production.
+
+**Supabase migrations** (`supabase/migrations/`, applied by hand in order). **Do not apply `20261208090200_saved_routes_limits.sql` before this client is deployed:** it makes Postgres reject a free account's 11th synced route and Pro-only `folder`/`tags`, and only this client handles that rejection (it keeps the route on the device and says so). The client currently live would hit errors on every save above the limit.
 
 Notes:
 - Rate limits use the Workers Rate Limiting bindings declared in `wrangler.jsonc` (per IP via `CF-Connecting-IP`, counted per Cloudflare location).

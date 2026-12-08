@@ -164,4 +164,17 @@ describe('copy tables', () => {
     expect(firstSoon).toBeGreaterThan(0);
     expect(PRO_FEATURES.slice(firstSoon).every((f) => f.comingSoon)).toBe(true);
   });
+
+  it('"included now" is exactly what Phase 2 ships; later waves are on the way', () => {
+    const included = PRO_FEATURES.filter((f) => !f.comingSoon).map((f) => f.text);
+    expect(included).toHaveLength(4);
+    expect(included.some((t) => /Garmin.*all your devices/.test(t))).toBe(true);
+    expect(included.some((t) => /View-only.*locking/.test(t))).toBe(true);
+    expect(included.some((t) => /Unlimited saved routes.*folders.*tags.*duplicate/.test(t))).toBe(true);
+    expect(included.some((t) => /GPX, FIT and TCX import.*end of your route/.test(t))).toBe(true);
+    const soon = PRO_FEATURES.filter((f) => f.comingSoon).map((f) => f.text).join(' | ');
+    for (const later of ['overlay', 'colouring', 'pace', 'voting', 'heatmaps', 'loop']) expect(soon).toContain(later);
+    // Free for everyone: never sold as Pro.
+    expect(PRO_FEATURES.some((f) => /distance marker|Send to Garmin$/i.test(f.text))).toBe(false);
+  });
 });
