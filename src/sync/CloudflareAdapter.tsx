@@ -599,9 +599,17 @@ export function CloudflareRoomShell({ roomId, profile, children }: CloudflareRoo
       };
     };
 
+    // An invite link opened while already in the room only changes the fragment (no page load):
+    // take the token and reconnect with it.
+    const onHashChange = () => {
+      if (consumeInviteFromLocation(roomId)) start();
+    };
+    window.addEventListener('hashchange', onHashChange);
+
     startSessionRef.current = start;
     start();
     return () => {
+      window.removeEventListener('hashchange', onHashChange);
       startSessionRef.current = () => {};
       pending?.cancel();
       pending = null;

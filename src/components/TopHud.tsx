@@ -3,7 +3,6 @@ import {
   Bike,
   Download,
   Footprints,
-  Link2,
   MessageSquarePlus,
   Minus,
   MousePointer2,
@@ -20,6 +19,7 @@ import {
   useRoomActions,
   useRoomDocument,
 } from '../sync/RoomContext';
+import { ShareControl, ViewOnlyBadge } from './SharePopover';
 
 interface TopHudProps {
   activeTool: ActiveTool;
@@ -27,6 +27,8 @@ interface TopHudProps {
   followingId: string | number | null;
   onToggleFollow: (connectionId: string | number) => void;
   onCopyShareLink: () => void;
+  /** Toast for share actions (link copied, room locked, …). */
+  onNotify?: (message: string) => void;
   onOpenExport: () => void;
   onOpenSetup: () => void;
   onOpenRoutes: () => void;
@@ -51,6 +53,7 @@ export const TopHud = memo(function TopHud({
   followingId,
   onToggleFollow,
   onCopyShareLink,
+  onNotify,
   onOpenExport,
   onOpenSetup,
   onOpenRoutes,
@@ -59,7 +62,10 @@ export const TopHud = memo(function TopHud({
   hasWaypoints,
   isRouting,
 }: TopHudProps) {
-  const { meta, transportMode, connectionState } = useRoomDocument();
+  const { meta, transportMode, connectionState, role } = useRoomDocument();
+  // View-only: the title and sport are shown but not editable, and the drawing tools are replaced
+  // by a "View only" marker. Share, export and following collaborators stay available.
+  const canEdit = role === 'edit';
   const { setTitle, setSport, setDefaultMode } = useRoomActions();
   const collaborators = usePresence(selectSlowCollaborators, slowPeersEqual);
 
@@ -123,6 +129,7 @@ export const TopHud = memo(function TopHud({
           value={draftTitle}
           onChange={(e) => setDraftTitle(e.target.value)}
           onBlur={commitTitle}
+          readOnly={!canEdit}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               commitTitle();
@@ -141,6 +148,7 @@ export const TopHud = memo(function TopHud({
             type="button"
             className={`seg-item ${meta.sport === 'run' ? 'active' : ''}`}
             onClick={() => setSport('run')}
+            disabled={!canEdit}
             title="Running course"
           >
             <Footprints size={14} />
@@ -151,6 +159,7 @@ export const TopHud = memo(function TopHud({
             type="button"
             className={`seg-item ${meta.sport === 'bike' ? 'active' : ''}`}
             onClick={() => setSport('bike')}
+            disabled={!canEdit}
             title="Cycling course"
           >
             <Bike size={14} />
@@ -160,82 +169,88 @@ export const TopHud = memo(function TopHud({
       </div>
 
       {/* Center: Routing Modes + Interaction Tools (desktop/tablet; consolidated on mobile) */}
-      <nav className="hud-pill hud-center hide-xs" aria-label="Route tools">
-        <div className="segmented" role="group" aria-label="Routing mode">
+      {canEdit ? (
+        <nav className="hud-pill hud-center hide-xs" aria-label="Route tools">
+          <div className="segmented" role="group" aria-label="Routing mode">
+            <button
+              id="mode-trail-btn"
+              type="button"
+              className={`seg-item ${
+                activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active-accent' : ''
+              }`}
+              onClick={() => handleModeClick('trail')}
+              title="Trail & Popular-Style: prioritizes trails, greenways & quiet streets"
+            >
+              <Sparkles size={13.5} />
+              <span>Trail</span>
+            </button>
+            <button
+              id="mode-direct-btn"
+              type="button"
+              className={`seg-item ${
+                activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active-accent' : ''
+              }`}
+              onClick={() => handleModeClick('direct')}
+              title="Direct / Road: shortest path staying cleanly on roads & avoiding crosswalk zigzags"
+            >
+              <Navigation size={13.5} />
+              <span>Direct</span>
+            </button>
+            <button
+              id="mode-manual-btn"
+              type="button"
+              className={`seg-item ${
+                activeTool === 'draw' && meta.defaultMode === 'manual' ? 'active-accent' : ''
+              }`}
+              onClick={() => handleModeClick('manual')}
+              title="Manual: straight off-trail segments"
+            >
+              <Minus size={13.5} />
+              <span>Manual</span>
+            </button>
+          </div>
+
+          <div className="hud-divider" />
+
           <button
-            id="mode-trail-btn"
+            id="tool-select-btn"
             type="button"
-            className={`seg-item ${
-              activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active-accent' : ''
-            }`}
-            onClick={() => handleModeClick('trail')}
-            title="Trail & Popular-Style: prioritizes trails, greenways & quiet streets"
+            className={`hud-btn icon-only ${activeTool === 'select' ? 'active' : ''}`}
+            onClick={() => onChangeTool(activeTool === 'select' ? 'draw' : 'select')}
+            title="Pan / Inspect mode (V)"
           >
-            <Sparkles size={13.5} />
-            <span>Trail</span>
+            <MousePointer2 size={15} />
           </button>
+
           <button
-            id="mode-direct-btn"
+            id="tool-comment-btn"
             type="button"
-            className={`seg-item ${
-              activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active-accent' : ''
-            }`}
-            onClick={() => handleModeClick('direct')}
-            title="Direct / Road: shortest path staying cleanly on roads & avoiding crosswalk zigzags"
+            className={`hud-btn ${activeTool === 'comment' ? 'active' : ''}`}
+            onClick={() => onChangeTool(activeTool === 'comment' ? 'draw' : 'comment')}
+            title="Drop a comment pin on the map (C)"
           >
-            <Navigation size={13.5} />
-            <span>Direct</span>
+            <MessageSquarePlus size={15} />
+            <span className="hide-sm">Comment</span>
           </button>
-          <button
-            id="mode-manual-btn"
-            type="button"
-            className={`seg-item ${
-              activeTool === 'draw' && meta.defaultMode === 'manual' ? 'active-accent' : ''
-            }`}
-            onClick={() => handleModeClick('manual')}
-            title="Manual: straight off-trail segments"
-          >
-            <Minus size={13.5} />
-            <span>Manual</span>
-          </button>
+
+          {isRouting && (
+            <div
+              style={{
+                width: 16,
+                height: 16,
+                margin: '0 6px 0 2px',
+                borderWidth: 2,
+              }}
+              className="spinner"
+              title="Calculating route…"
+            />
+          )}
+        </nav>
+      ) : (
+        <div className="hud-pill hud-center hide-xs" id="view-only-indicator">
+          <ViewOnlyBadge />
         </div>
-
-        <div className="hud-divider" />
-
-        <button
-          id="tool-select-btn"
-          type="button"
-          className={`hud-btn icon-only ${activeTool === 'select' ? 'active' : ''}`}
-          onClick={() => onChangeTool(activeTool === 'select' ? 'draw' : 'select')}
-          title="Pan / Inspect mode (V)"
-        >
-          <MousePointer2 size={15} />
-        </button>
-
-        <button
-          id="tool-comment-btn"
-          type="button"
-          className={`hud-btn ${activeTool === 'comment' ? 'active' : ''}`}
-          onClick={() => onChangeTool(activeTool === 'comment' ? 'draw' : 'comment')}
-          title="Drop a comment pin on the map (C)"
-        >
-          <MessageSquarePlus size={15} />
-          <span className="hide-sm">Comment</span>
-        </button>
-
-        {isRouting && (
-          <div
-            style={{
-              width: 16,
-              height: 16,
-              margin: '0 6px 0 2px',
-              borderWidth: 2,
-            }}
-            className="spinner"
-            title="Calculating route…"
-          />
-        )}
-      </nav>
+      )}
 
       {/* Right: Collaborators, Share, Export, Settings */}
       <div className="hud-pill hud-right">
@@ -283,16 +298,7 @@ export const TopHud = memo(function TopHud({
           <span className="hide-sm">{dotClass === 'connected' ? 'Live' : dotClass === 'offline' ? 'Offline' : 'Sync'}</span>
         </button>
 
-        <button
-          id="share-link-btn"
-          type="button"
-          className="hud-btn"
-          onClick={onCopyShareLink}
-          title="Copy secret room link to invite a friend"
-        >
-          <Link2 size={15} />
-          <span className="hide-sm">Share</span>
-        </button>
+        <ShareControl onCopyShareLink={onCopyShareLink} onNotify={onNotify} />
 
         <button
           id="export-gpx-btn"
