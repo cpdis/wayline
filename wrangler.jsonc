@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wayline",
+  "main": "worker/index.ts",
+  // Must not be later than the pinned wrangler/workerd supports.
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": true },
+    "traces": { "enabled": true, "head_sampling_rate": 0.1 }
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/r/*", "/"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROUTE_ROOMS", "class_name": "RouteRoomDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RouteRoomDO"] }]
+}
