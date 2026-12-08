@@ -186,5 +186,5 @@ export const PRO_FEATURES: readonly ProFeatureLine[] = [
   { text: 'Race-day pace and aid-station ETA cards', comingSoon: false },
   { text: 'Variant voting for your group', comingSoon: false },
   { text: 'Personal and crew heatmaps', comingSoon: false },
-  { text: 'Smart loop generator', comingSoon: true },
+  { text: 'Smart loop generator: three routed loops from any start', comingSoon: false },
 ];

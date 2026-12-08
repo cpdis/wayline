@@ -13,8 +13,7 @@ import { MAIN_VARIANT_ID, type RoomActionsContextValue } from '../sync/RoomConte
  * transport because it only uses `RoomActionsContextValue`.
  *
  * Known losses versus a true server-side copy (needs an adapter/DO "seed room" action):
- * - variant colour/author become the duplicating user's; `preferRoads` on variants is dropped
- *   (createVariant only takes preferLaneways/preferHills);
+ * - variant colour/author become the duplicating user's;
  * - comment authors become the duplicating user (original names are kept as a text prefix);
  * - the replay is several undoable steps in the new room, not one.
  */

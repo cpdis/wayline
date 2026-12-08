@@ -39,6 +39,7 @@ import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
 import { queueRoomSeed } from './lib/roomSeed';
 import { RoomSeedApplier } from './components/RoomSeedApplier';
 import { TrackDropOverlay, useTrackFileDrop } from './components/TrackFileDrop';
+import { useBilling } from './lib/entitlements';
 import type { ImportDoneInfo } from './components/ImportRouteDialog';
 import {
   buildRoutePreviewPayload,
@@ -65,7 +66,6 @@ import { VariantBar } from './components/VariantBar';
 import { FloatingTools } from './components/FloatingTools';
 import { ElevationDrawer, type ComparisonVariantSeries } from './components/ElevationDrawer';
 import { BillingHost } from './components/BillingHost';
-import { useBilling } from './lib/entitlements';
 import { HeatmapHost } from './components/HeatmapHost';
 import { CoachmarkPopover } from './components/CoachmarkPopover';
 import {
@@ -89,6 +89,9 @@ const RoutesModal = lazyWithReload(
 );
 const ImportRouteDialog = lazyWithReload(() =>
   import('./components/ImportRouteDialog').then((m) => ({ default: m.ImportRouteDialog }))
+);
+const LoopGeneratorPanel = lazyWithReload(() =>
+  import('./components/LoopGeneratorPanel').then((m) => ({ default: m.LoopGeneratorPanel }))
 );
 const PrivacyPage = lazyWithReload(() =>
   import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
@@ -821,6 +824,15 @@ function RouteStudioWorkspace({
   }, []);
   const handleCloseImport = useCallback(() => setImportFile(null), []);
 
+  // Smart loop generator (Pro): hidden where billing is absent and in view-only rooms.
+  const [loopOpenRequested, setLoopOpenRequested] = useState(false);
+  const [loopPicking, setLoopPicking] = useState(false);
+  const showLoopGenerator = billingAvailable && canEditRoom;
+  const loopOpen = loopOpenRequested && showLoopGenerator;
+  const getLoopMap = useCallback(() => mapRef.current?.getMap() ?? null, []);
+  const handleToggleLoopGenerator = useCallback(() => setLoopOpenRequested((v) => !v), []);
+  const handleCloseLoopGenerator = useCallback(() => setLoopOpenRequested(false), []);
+
   // "Duplicate route": snapshot this room, open a fresh room id, replay it there (RoomSeedApplier)
   const handleDuplicateRoom = useCallback(() => {
     const freshId = generateRoomId();
@@ -921,7 +933,7 @@ function RouteStudioWorkspace({
 
       <MapCanvas
         ref={mapRef}
-        activeTool={activeTool}
+        activeTool={loopOpen && loopPicking ? 'select' : activeTool}
         basemap={basemap}
         isDark={theme.isDark}
         apiKeys={apiKeys}
@@ -1016,6 +1028,8 @@ function RouteStudioWorkspace({
         onFitRoute={handleFitRoute}
         distanceMarkers={distanceMarkers}
         onToggleDistanceMarkers={handleToggleDistanceMarkers}
+        onOpenLoopGenerator={showLoopGenerator ? handleToggleLoopGenerator : undefined}
+        loopGeneratorOpen={loopOpen}
       />
 
       <HeatmapHost onRequestSignIn={handleOpenRoutes} />
@@ -1134,6 +1148,17 @@ function RouteStudioWorkspace({
               onPreview={handleImportPreview}
               onImported={handleImported}
               onClose={handleCloseImport}
+              onNotify={showToast}
+            />
+          )}
+          {loopOpen && (
+            <LoopGeneratorPanel
+              apiKeys={apiKeys}
+              unit={unit}
+              getMap={getLoopMap}
+              getActiveSegmentKeys={getActiveSegmentKeys}
+              onPickingChange={setLoopPicking}
+              onClose={handleCloseLoopGenerator}
               onNotify={showToast}
             />
           )}

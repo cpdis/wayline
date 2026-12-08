@@ -1673,3 +1673,78 @@ export function getCachedSegment(
   const key = buildSegmentKey(from, to, mode, sport, prefs);
   return lruGet(endpointCache, key) ?? lruGet(contextCache, key);
 }
+
+/**
+ * Lean routing for generated loops (Smart Loop Generator): exactly ONE Valhalla request for the
+ * whole run (through `/api/route` when it exists), plus at most one `/api/elevation` request when
+ * the response carries no inline elevation. Unlike {@link routeWaypoints} there is no per-leg
+ * fallback cascade and no straight-line fallback: a leg that is unroutable or snaps more than
+ * 75 m away throws `RoutingError('unroutable')`, so the caller can move the loop instead.
+ *
+ * Results are committed to the local caches under the same context keys the route engine uses,
+ * so a variant created from these waypoints (same coordinates, mode, sport and prefs) shows the
+ * cached legs without routing again.
+ */
+export async function routeLoopWaypoints(
+  waypoints: Waypoint[],
+  sport: Sport,
+  keys: ApiKeysConfig,
+  options: { signal?: AbortSignal; prefs?: RoutingPreferences } = {}
+): Promise<RouteWaypointsResult> {
+  const { signal, prefs } = options;
+  signal?.throwIfAborted();
+  const legCount = waypoints.length - 1;
+  if (legCount < 1 || legCount > MAX_VALHALLA_LEGS_PER_RUN) {
+    throw new RoutingError('unroutable', `Loop needs 1–${MAX_VALHALLA_LEGS_PER_RUN} legs`);
+  }
+  const mode = waypoints[1]?.modeFromPrev ?? 'trail';
+  if (mode === 'manual' || waypoints.slice(1).some((wp) => wp.modeFromPrev !== mode)) {
+    throw new RoutingError('unroutable', 'Loop legs must share one routed mode');
+  }
+
+  const expectedKeys: string[] = [];
+  const endpointKeys: string[] = [];
+  const pairs: Array<{ from: Waypoint; to: Waypoint }> = [];
+  for (let i = 0; i < legCount; i++) {
+    const from = waypoints[i] as Waypoint;
+    const to = waypoints[i + 1] as Waypoint;
+    expectedKeys.push(buildLegKey(waypoints, i, sport, prefs));
+    endpointKeys.push(buildSegmentKey(from, to, mode, sport, prefs));
+    pairs.push({ from, to });
+  }
+
+  const { legs, provider } = await routeRunWithValhalla(
+    waypoints,
+    mode,
+    sport,
+    keys,
+    true,
+    undefined,
+    signal,
+    false,
+    prefs
+  );
+  signal?.throwIfAborted();
+  legs.forEach((leg, i) => {
+    const pair = pairs[i];
+    if (!pair || isLegOverSnapped(pair.from, pair.to, leg)) {
+      throw new RoutingError('unroutable', `Loop leg ${i + 1} could not be snapped to a path`);
+    }
+  });
+
+  const { syncSegments } = await finalizeRawLegs(
+    legs,
+    pairs,
+    expectedKeys,
+    endpointKeys,
+    new Array<RoutingMode>(legCount).fill(mode),
+    sport,
+    provider,
+    keys,
+    signal
+  );
+  if (syncSegments.length !== legCount) {
+    throw new RoutingError('transient', 'Loop routing returned incomplete legs');
+  }
+  return { segments: syncSegments, newlyComputed: syncSegments, expectedKeys };
+}
