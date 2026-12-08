@@ -91,7 +91,7 @@ export function RoutesModal({
         const clean = email.trim().toLowerCase();
         setSentToEmail(clean);
         setCode('');
-        onNotify(`Magic link & code sent to ${clean}`);
+        onNotify(`Sign-in code sent to ${clean}`);
       }
     } finally {
       setBusy(false);
@@ -256,7 +256,7 @@ export function RoutesModal({
                     </button>
                   </div>
                   <div className="field-hint">
-                    Tap the magic link in your email, or enter the 6-digit code below:
+                    Enter the 6-digit code from your email below:
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
@@ -292,7 +292,7 @@ export function RoutesModal({
                     <span>Sync routes across phone &amp; desktop</span>
                   </div>
                   <div className="field-hint">
-                    No password needed — we&apos;ll email a 1-tap magic link and 6-digit code.
+                    No password needed — we&apos;ll email you a 6-digit sign-in code.
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
@@ -312,7 +312,7 @@ export function RoutesModal({
                       disabled={busy || !email.trim()}
                     >
                       <Mail size={14} />
-                      <span>{busy ? 'Sending…' : 'Send Link'}</span>
+                      <span>{busy ? 'Sending…' : 'Send Code'}</span>
                     </button>
                   </div>
                   {authError && (
