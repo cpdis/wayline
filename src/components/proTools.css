@@ -1,0 +1,426 @@
+/* Pro map tools: display options, gradient legend, POI overlay, race-day pace card.
+   Built only from the design tokens in src/index.css. */
+
+/* ---------- Map display options ---------- */
+
+.map-display-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.map-display-btn.active {
+  color: var(--accent);
+}
+
+.map-display-popover {
+  position: absolute;
+  right: -4px;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  width: 296px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  animation: popIn 130ms var(--ease);
+}
+
+.map-display-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-500);
+  padding: 2px 4px 0;
+}
+
+.map-display-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 4px 4px 4px 9px;
+}
+
+.map-display-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-950);
+  white-space: nowrap;
+}
+
+.map-display-label .pro-badge {
+  margin-left: 0;
+}
+
+.map-display-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mobile-tool-popover:has(.map-display-inline) {
+  min-width: 250px;
+}
+
+/* ---------- Legend chips (gradient + POI attribution) ---------- */
+
+.map-pro-legends {
+  position: absolute;
+  left: 14px;
+  bottom: 46px;
+  z-index: 17;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+  max-width: calc(100vw - 28px);
+}
+
+.map-pro-chip {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-hud);
+  font-size: 11.5px;
+  color: var(--ink-600);
+}
+
+.map-pro-chip-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+
+.map-pro-chip-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink-500);
+}
+
+.map-pro-chip-note.warn {
+  color: var(--warning);
+}
+
+.gradient-legend-bands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.gradient-legend-bands.muted {
+  gap: 2px;
+  opacity: 0.55;
+}
+
+.gradient-legend-band {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.gradient-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 5px;
+  border-radius: 3px;
+}
+
+.gradient-band-label {
+  color: var(--ink-600);
+}
+
+.gradient-band-pct {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ink-950);
+}
+
+.poi-legend-items {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.poi-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  color: var(--ink-800);
+}
+
+.poi-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 1px var(--border-strong);
+  flex-shrink: 0;
+}
+
+.poi-attribution {
+  font-size: 10.5px;
+  color: var(--ink-500);
+  text-decoration: none;
+}
+
+.poi-attribution:hover {
+  text-decoration: underline;
+}
+
+/* ---------- POI popover ---------- */
+
+.poi-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.poi-popover-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0 0 4px;
+}
+
+.poi-popover-head .poi-dot {
+  margin-top: 4px;
+}
+
+.poi-popover-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.poi-popover-name {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-950);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.poi-popover-type {
+  font-size: 11px;
+  color: var(--ink-500);
+  margin-top: 1px;
+}
+
+.poi-popover-close.hud-btn.icon-only {
+  width: 24px;
+  height: 24px;
+  margin: -2px -2px 0 0;
+}
+
+/* ---------- Race-day pace card ---------- */
+
+.pace-launch-btn.hud-btn {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.pace-launch-btn .pro-badge {
+  margin-left: 2px;
+}
+
+.pace-modal.modal-card {
+  max-width: 600px;
+}
+
+.pace-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.pace-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pace-input-row .text-input,
+.pace-text-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid);
+  color: var(--ink-950);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pace-text-input:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+
+.pace-text-input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.pace-unit-suffix {
+  font-size: 12px;
+  color: var(--ink-500);
+  white-space: nowrap;
+}
+
+.pace-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.pace-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.pace-stat-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink-950);
+  letter-spacing: -0.02em;
+}
+
+.pace-stat-lbl {
+  font-size: 11px;
+  color: var(--ink-500);
+}
+
+.pace-model-note {
+  font-size: 11.5px;
+  color: var(--ink-500);
+  line-height: 1.45;
+}
+
+.pace-table-wrap {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+
+.pace-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.pace-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-elevated);
+  text-align: right;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-500);
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.pace-table td {
+  text-align: right;
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-800);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.pace-table th:first-child,
+.pace-table td:first-child {
+  text-align: left;
+}
+
+.pace-table td.pace-stop-name {
+  font-family: var(--font-sans);
+  color: var(--ink-950);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pace-table tr:last-child td {
+  border-bottom: none;
+}
+
+.pace-section-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-800);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pace-section-title .field-hint {
+  font-weight: 400;
+}
+
+@media (max-width: 600px) {
+  .map-pro-legends {
+    left: 12px;
+    max-width: calc(100vw - 80px);
+  }
+  .map-pro-chip {
+    padding: 6px 9px;
+  }
+  .pace-table-wrap {
+    max-height: 210px;
+  }
+  .pace-table th,
+  .pace-table td {
+    padding: 6px 7px;
+  }
+}
+
+/* At these widths the route-action pill (.left-tools, 38px tall) sits bottom-left at
+   198px / 118px (drawer collapsed); stack the legends just above it. On phones the map
+   root also bleeds below the viewport by --safari-bottom-bleed (0 elsewhere). */
+@media (max-width: 960px) {
+  .map-pro-legends {
+    bottom: calc(244px + env(safe-area-inset-bottom) + var(--safari-bottom-bleed));
+  }
+  .app-shell:has(.left-tools.drawer-collapsed) .map-pro-legends {
+    bottom: calc(164px + env(safe-area-inset-bottom) + var(--safari-bottom-bleed));
+  }
+}

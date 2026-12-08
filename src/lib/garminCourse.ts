@@ -108,13 +108,28 @@ export function defaultGarminActivityType(meta: RouteMeta): GarminActivityType {
   return meta.preferRoads ? 'RUNNING' : 'RUNNING';
 }
 
+/**
+ * Labels that lead pins created from the map overlay ("Toilets · Waterfront Park"). The label
+ * decides the type, so a place name containing another keyword cannot change it.
+ */
+const LEADING_LABEL_TYPES: ReadonlyArray<[RegExp, GarminCoursePointType]> = [
+  [/^(?:water(?:\s+fountain)?|drinking\s+water)\s*[·:\-–]/, 'WATER'],
+  [/^toilets?\s*[·:\-–]/, 'TOILET'],
+  [/^caf(?:e|é)s?\s*[·:\-–]/, 'FOOD'],
+];
+
 export function inferGarminCoursePointType(text: string): GarminCoursePointType {
-  const lower = text.toLowerCase();
+  const lower = text.toLowerCase().trim();
+  for (const [re, type] of LEADING_LABEL_TYPES) {
+    if (re.test(lower)) return type;
+  }
   if (/\b(water|fountains?|taps?|hydration|drinks?|bottles?|refills?|bubblers?)\b/.test(lower)) {
     return 'WATER';
   }
   if (/\b(toilets?|restrooms?|bathrooms?|loos?|wc|porta)\b/.test(lower)) return 'TOILET';
-  if (/\b(coffee|cafes?|baker(?:y|ies)|food|breakfast|lunch|brunch|snacks?|gels?|eat)\b/.test(lower)) {
+  if (
+    /\b(coffee|cafes?|baker(?:y|ies)|food|breakfast|lunch|brunch|snacks?|gels?|eat)\b|(?:^|[^a-z])cafés?/.test(lower)
+  ) {
     return 'FOOD';
   }
   if (/\b(stores?|shops?|servos?|supermarkets?|markets?|delis?)\b/.test(lower)) return 'STORE';

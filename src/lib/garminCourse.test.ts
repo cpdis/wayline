@@ -206,6 +206,13 @@ describe('garminCourse builder', () => {
     expect(inferGarminCoursePointType('Meet at 6am car park')).toBe('MEETING_SPOT');
     expect(inferGarminCoursePointType('Nice shade trees')).toBe('INFO');
 
+    // Pins from the POI overlay lead with their label, which wins over keywords in the name.
+    expect(inferGarminCoursePointType('Water fountain · Kings Park')).toBe('WATER');
+    expect(inferGarminCoursePointType('Toilets · Waterfront Reserve')).toBe('TOILET');
+    expect(inferGarminCoursePointType('Cafe · Water Lily Kiosk')).toBe('FOOD');
+    expect(inferGarminCoursePointType('Toilets')).toBe('TOILET');
+    expect(inferGarminCoursePointType('Meet at the café')).toBe('FOOD');
+
     expect(defaultGarminActivityType({ ...BASE_META, sport: 'bike', preferRoads: true })).toBe(
       'ROAD_CYCLING'
     );

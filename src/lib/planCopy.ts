@@ -155,7 +155,7 @@ export const FEATURE_PROMPTS: Record<ProFeature, string> = {
   'route-import': 'Importing GPX, FIT and TCX files (as a variant or onto the end of your route) is part of Wayline Pro.',
   'garmin-sync': 'Keeping Garmin connected across your devices is part of Wayline Pro. Send to Garmin itself stays free.',
   'poi-overlay': 'The water, toilet and cafe overlay is part of Wayline Pro.',
-  'route-coloring': 'Surface and gradient route colouring is part of Wayline Pro.',
+  'route-coloring': 'Gradient route colouring is part of Wayline Pro.',
   'pace-card': 'Race-day pace and aid-station ETA cards are part of Wayline Pro.',
   voting: 'Turning on variant voting for a room is part of Wayline Pro. Everyone in the room can vote for free.',
   heatmaps: 'Personal and crew heatmaps are part of Wayline Pro.',
@@ -170,7 +170,7 @@ export interface ProFeatureLine {
 
 /**
  * The Pro column of the plan's tier table (docs/plans/cloudflare-and-pro-plan.md, Part B 3.1,
- * as amended in Part A). "Included now" is exactly what Phase 2 ships; later waves stay listed as
+ * as amended in Part A). "Included now" is exactly what has shipped; later waves stay listed as
  * on the way. Distance markers are free for everyone, so they are not listed here.
  */
 export const PRO_FEATURES: readonly ProFeatureLine[] = [
@@ -181,10 +181,10 @@ export const PRO_FEATURES: readonly ProFeatureLine[] = [
     text: 'GPX, FIT and TCX import: remix it, keep the exact trace, or add it to the end of your route',
     comingSoon: false,
   },
-  { text: 'Water fountain, toilet and cafe map overlay', comingSoon: true },
-  { text: 'Surface and gradient route colouring', comingSoon: true },
-  { text: 'Race-day pace and aid-station ETA cards', comingSoon: true },
-  { text: 'Variant voting for your group', comingSoon: true },
+  { text: 'Water fountain, toilet and cafe map overlay', comingSoon: false },
+  { text: 'Gradient route colouring', comingSoon: false },
+  { text: 'Race-day pace and aid-station ETA cards', comingSoon: false },
+  { text: 'Variant voting for your group', comingSoon: false },
   { text: 'Personal and crew heatmaps', comingSoon: true },
   { text: 'Smart loop generator', comingSoon: true },
 ];
