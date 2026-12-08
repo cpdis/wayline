@@ -22,3 +22,17 @@ GARMIN_REDIRECT_URI=
 LIVEBLOCKS_SECRET_KEY=
 # Bearer token for /api/admin/* (new random value, e.g. `openssl rand -base64 32`).
 ADMIN_TOKEN=
+
+# Phase 2: accounts, billing (Polar) and room access
+SUPABASE_SERVICE_ROLE_KEY=
+POLAR_ACCESS_TOKEN=
+POLAR_WEBHOOK_SECRET=
+# "sandbox" or "production"
+POLAR_SERVER=
+# Product new checkouts use (Founding Runner now, Standard later)
+POLAR_ACTIVE_PRODUCT_ID=
+# Founding and Standard product ids; only these grant Pro
+POLAR_FOUNDING_PRODUCT_ID=
+POLAR_STANDARD_PRODUCT_ID=
+# Random 32+ byte secret signing short-lived room tickets
+ROOM_TICKET_SECRET=
