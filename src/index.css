@@ -2450,23 +2450,286 @@ a,
   background: var(--warning-soft);
 }
 
-/* ---------- My Routes Button & Saved Routes Modal ---------- */
+/* ---------- Menu button, status and side menu ---------- */
 
-.brand-mark-btn {
-  position: relative;
-  border: none;
-  padding: 0;
+.app-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-700);
   cursor: pointer;
-  transition: transform 120ms var(--ease), opacity 120ms var(--ease);
+  flex-shrink: 0;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease);
 }
 
-.brand-mark-btn:hover {
-  opacity: 0.88;
+.app-menu-btn:hover {
+  background: var(--ink-50);
+  border-color: var(--border-hairline);
 }
 
-.brand-mark-btn:active {
-  transform: scale(0.95);
+.app-menu-btn:active {
+  transform: scale(0.97);
 }
+
+.app-menu-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.app-menu-btn .brand-mark {
+  position: relative;
+  margin-left: 0;
+}
+
+.hud-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-600);
+  white-space: nowrap;
+}
+
+.avatar-chip.self {
+  cursor: default;
+}
+
+.app-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--backdrop-scrim);
+  animation: fadeIn 140ms ease;
+}
+
+.app-menu-sheet {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  left: max(10px, env(safe-area-inset-left));
+  width: min(340px, calc(100vw - 20px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-hairline);
+  border-radius: 18px;
+  box-shadow: var(--shadow-float);
+  outline: none;
+  animation: appMenuIn 180ms var(--ease);
+}
+
+@keyframes appMenuIn {
+  from {
+    transform: translateX(-16px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-menu-sheet,
+  .app-menu-backdrop {
+    animation: none;
+  }
+}
+
+.app-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-menu-head .brand-mark-img {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.app-menu-brand {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-950);
+  margin-right: auto;
+}
+
+.app-menu-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-600);
+}
+
+.app-menu-routes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.app-menu-route {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-menu-route:hover {
+  background: var(--ink-50);
+}
+
+.app-menu-route.current {
+  background: var(--accent-soft);
+}
+
+.app-menu-route-icon {
+  display: inline-flex;
+  color: var(--ink-500);
+  flex-shrink: 0;
+}
+
+.app-menu-route-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.app-menu-route-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-950);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-menu-route-meta {
+  font-size: 11.5px;
+  color: var(--ink-500);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-menu-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-menu-link:hover {
+  background: var(--accent-soft);
+}
+
+.app-menu-account {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.app-menu-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 8px;
+}
+
+.app-menu-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.app-menu-profile-name {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-950);
+}
+
+.app-menu-profile-sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-800);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-menu-item svg {
+  color: var(--ink-500);
+}
+
+.app-menu-item:hover {
+  background: var(--ink-50);
+}
+
+.app-menu-route:focus-visible,
+.app-menu-item:focus-visible,
+.app-menu-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ---------- Saved Routes Modal ---------- */
 
 .brand-sync-pip {
   position: absolute;

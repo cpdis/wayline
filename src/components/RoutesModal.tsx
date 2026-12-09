@@ -35,8 +35,8 @@ import {
   type SavedRouteSummary,
 } from '../lib/savedRoutes';
 import { formatDistance, formatElevation } from '../lib/geo';
+import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
-import { AccountPlanSection } from './AccountPlanSection';
 import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
 
 /** Per the plan's tier table, Duplicate is part of the Pro route library. Flip to make it free. */
@@ -68,17 +68,6 @@ interface RoutesModalProps {
   onSignOut: () => Promise<void>;
   onRefreshCloud: () => Promise<void>;
   onNotify: (message: string) => void;
-}
-
-function formatRelativeTime(iso: string): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return '';
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return 'Just now';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-  if (diffSec < 86400 * 7) return `${Math.floor(diffSec / 86400)}d ago`;
-  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 export function RoutesModal({
@@ -439,7 +428,6 @@ export function RoutesModal({
           )}
 
           {/* The one place to see and manage the Wayline Pro plan (renders nothing without billing) */}
-          {isCloudEnabled && user && !authLoading && <AccountPlanSection />}
 
           {unsyncedCount > 0 && (
             <div className="info-box library-notice" role="status">

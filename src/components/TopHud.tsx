@@ -3,11 +3,11 @@ import {
   Bike,
   Download,
   Footprints,
+  Menu,
   MessageSquarePlus,
   Minus,
   MousePointer2,
   Navigation,
-  Settings2,
   Sparkles,
 } from 'lucide-react';
 import type { ActiveTool, RoutingMode } from '../types/route';
@@ -29,9 +29,8 @@ interface TopHudProps {
   /** Toast for share actions (link copied, room locked, …). */
   onNotify?: (message: string) => void;
   onOpenExport: () => void;
-  onOpenSetup: () => void;
-  onOpenRoutes: () => void;
-  savedCount: number;
+  /** Side menu: saved routes, settings, subscription. */
+  onOpenMenu: () => void;
   isCloudSynced: boolean;
   hasWaypoints: boolean;
   isRouting: boolean;
@@ -54,9 +53,7 @@ export const TopHud = memo(function TopHud({
   onCopyShareLink,
   onNotify,
   onOpenExport,
-  onOpenSetup,
-  onOpenRoutes,
-  savedCount,
+  onOpenMenu,
   isCloudSynced,
   hasWaypoints,
   isRouting,
@@ -104,29 +101,29 @@ export const TopHud = memo(function TopHud({
 
   return (
     <header className="top-hud">
-      {/* Left: My Routes button, Course Name & Sport */}
+      {/* Left: menu (routes, settings), Course Name & Sport */}
       <div className="hud-pill hud-left">
         <button
-          id="open-routes-btn"
+          id="open-menu-btn"
           type="button"
-          className="brand-mark brand-mark-btn"
-          onClick={onOpenRoutes}
-          title={
-            savedCount > 0
-              ? `My Routes (${savedCount})${isCloudSynced ? ' · Cloud synced' : ''}`
-              : 'My Routes & Sync'
-          }
-          aria-label="Open My Routes"
+          className="app-menu-btn"
+          onClick={onOpenMenu}
+          title={isCloudSynced ? 'Menu: my routes, settings · Cloud synced' : 'Menu: my routes, settings'}
+          aria-label="Open menu: my routes and settings"
+          aria-haspopup="dialog"
         >
-          <img
-            src="/favicon.svg"
-            alt=""
-            width={30}
-            height={30}
-            className="brand-mark-img"
-            aria-hidden="true"
-          />
-          {isCloudSynced && <span className="brand-sync-pip" aria-hidden="true" />}
+          <Menu size={17} className="app-menu-btn-icon" />
+          <span className="brand-mark">
+            <img
+              src="/favicon.svg"
+              alt=""
+              width={30}
+              height={30}
+              className="brand-mark-img"
+              aria-hidden="true"
+            />
+            {isCloudSynced && <span className="brand-sync-pip" aria-hidden="true" />}
+          </span>
         </button>
 
         <input
@@ -264,45 +261,37 @@ export const TopHud = memo(function TopHud({
           {collaborators.map((c) => {
             const isFollowing = !c.isSelf && followingId === c.connectionId;
             return (
-              <button
-                key={String(c.connectionId)}
-                type="button"
-                className={`avatar-chip ${isFollowing ? 'following' : ''}`}
-                style={{ backgroundColor: c.color }}
-                onClick={() => {
-                  if (c.isSelf) {
-                    onOpenSetup();
-                  } else {
-                    onToggleFollow(c.connectionId);
-                  }
-                }}
-                title={
-                  c.isSelf
-                    ? `${c.name} (You) — click to edit profile`
-                    : isFollowing
-                      ? `Following ${c.name} — click to stop`
-                      : `Follow ${c.name}'s viewport`
-                }
-              >
-                {getInitials(c.name)}
-              </button>
+              c.isSelf ? (
+                <span
+                  key={String(c.connectionId)}
+                  className="avatar-chip self"
+                  style={{ backgroundColor: c.color }}
+                  title={`${c.name} (you)`}
+                >
+                  {getInitials(c.name)}
+                </span>
+              ) : (
+                <button
+                  key={String(c.connectionId)}
+                  type="button"
+                  className={`avatar-chip ${isFollowing ? 'following' : ''}`}
+                  style={{ backgroundColor: c.color }}
+                  onClick={() => onToggleFollow(c.connectionId)}
+                  title={isFollowing ? `Following ${c.name} — click to stop` : `Follow ${c.name}'s viewport`}
+                >
+                  {getInitials(c.name)}
+                </button>
+              )
             );
           })}
         </div>
 
         <div className="hud-divider hide-sm" />
 
-        <button
-          id="setup-keys-btn"
-          type="button"
-          className="hud-btn"
-          onClick={onOpenSetup}
-          title={`Status: ${syncLabel} · Click to edit your profile`}
-        >
+        <span id="sync-status" className="hud-status" role="status" title={`Status: ${syncLabel}`}>
           <span className={`sync-dot ${dotClass}`} />
-          <Settings2 size={14.5} />
           <span className="hide-sm">{dotClass === 'connected' ? 'Live' : dotClass === 'offline' ? 'Offline' : 'Sync'}</span>
-        </button>
+        </span>
 
         <ShareControl onCopyShareLink={onCopyShareLink} onNotify={onNotify} />
 
