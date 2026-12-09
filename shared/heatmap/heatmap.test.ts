@@ -22,6 +22,11 @@ const LAT0 = -31.95;
 const LNG0 = 115.86;
 const M_LAT = 1 / 111_195;
 const M_LNG = 1 / (111_195 * Math.cos((LAT0 * Math.PI) / 180));
+/**
+ * The 120,000-point tracks take 2 to 3 s each on a laptop and have run past Vitest's 5 s default
+ * on a busy CI runner (5.97 s on 2026-12-09), so they get explicit headroom.
+ */
+const HEAVY_TEST_TIMEOUT_MS = 30_000;
 
 /** A straight west-to-east line through (x metres, y metres) from the origin, one point per `step`. */
 function line(fromX: number, toX: number, y = 0, step = 10): LngLat[] {
@@ -287,7 +292,7 @@ describe('buildTrackGeometry', () => {
     expect(g).not.toBeNull();
     expect(g!.encoded.length).toBeLessThanOrEqual(MAX_ENCODED_LENGTH);
     expect(maxDistanceToAnyZone(decodeParts(g!.encoded), zone)).toBeGreaterThanOrEqual(150);
-  });
+  }, HEAVY_TEST_TIMEOUT_MS);
 
   it('returns null when the whole track is hidden or too short', () => {
     expect(buildTrackGeometry(line(0, 200), { zones: [zoneAt(0, 0, 1000)] })).toBeNull();
@@ -308,7 +313,7 @@ describe('buildTrackGeometry', () => {
     const g = buildTrackGeometry(big, { zones: [], splitGaps: false });
     expect(g).not.toBeNull();
     expect(g!.encoded.length).toBeLessThanOrEqual(MAX_ENCODED_LENGTH);
-  });
+  }, HEAVY_TEST_TIMEOUT_MS);
 });
 
 describe('retrimEncoded', () => {
