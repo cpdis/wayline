@@ -2455,9 +2455,9 @@ a,
 .app-menu-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   height: 34px;
-  padding: 0 8px 0 2px;
+  padding: 0 5px 0 2px;
   border: 1px solid transparent;
   border-radius: 10px;
   background: transparent;
@@ -2479,6 +2479,16 @@ a,
 .app-menu-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.app-menu-btn-icon {
+  color: var(--ink-500);
+  flex-shrink: 0;
+}
+
+/* The title input has its own inset; pull it in so the name sits close to the menu button. */
+.app-menu-btn + .title-input {
+  margin-left: -4px;
 }
 
 .app-menu-btn .brand-mark {

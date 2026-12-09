@@ -1,9 +1,9 @@
 import { memo, useEffect, useState } from 'react';
 import {
   Bike,
+  ChevronDown,
   Download,
   Footprints,
-  Menu,
   MessageSquarePlus,
   Minus,
   MousePointer2,
@@ -123,7 +123,7 @@ export const TopHud = memo(function TopHud({
             />
             {isCloudSynced && <span className="brand-sync-pip" aria-hidden="true" />}
           </span>
-          <Menu size={17} className="app-menu-btn-icon" />
+          <ChevronDown size={14} strokeWidth={2.2} className="app-menu-btn-icon" />
         </button>
 
         <input
