@@ -8,7 +8,7 @@ Everything here is something Claude did not and will not do: deploys, DNS, produ
 2. Put the same `VITE_*` values Vercel has into `.env.local` (Supabase URL and publishable key, Mapbox token, Stadia key).
 3. Set staging secrets, one `npx wrangler secret put <NAME> --env staging` each:
    - `STADIA_API_KEY`, `MAPBOX_TOKEN`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`
-   - `GARMIN_CLIENT_ID`, `GARMIN_CLIENT_SECRET`, `GARMIN_TOKEN_SECRET`
+   - `GARMIN_CLIENT_ID`, `GARMIN_CLIENT_SECRET` (`GARMIN_TOKEN_SECRET` only if Vercel has one; unset, the code falls back to the client secret)
    - `LIVEBLOCKS_SECRET_KEY` (lets staging open existing rooms through the bridge)
    - `ADMIN_TOKEN` (new random value, e.g. `openssl rand -hex 32`)
 4. `npm run deploy:staging`, then open the `wayline-staging.<account>.workers.dev` URL in two browsers and draw together.
@@ -39,7 +39,7 @@ Do all of this in Polar's **sandbox** against staging first, then repeat in prod
    - `POLAR_FOUNDING_PRODUCT_ID`, `POLAR_STANDARD_PRODUCT_ID`
    - `POLAR_ACTIVE_PRODUCT_ID` (start with the Founding id; switch to the Standard id later with no deploy)
    - `ROOM_TICKET_SECRET` (new random value; enables locking and view-only links)
-5. **Polar webhook**, created last: URL `https://wayline.run/api/billing/webhook` (staging: the workers.dev URL), raw JSON format. Events: `subscription.created`, `subscription.updated`, `subscription.active`, `subscription.canceled`, `subscription.uncanceled`, `subscription.revoked`, `subscription.past_due`, `order.refunded`. Put its signing secret in `POLAR_WEBHOOK_SECRET`.
+5. **Polar webhook**, created last: URL `https://wayline.run/api/billing/webhook` (staging: the workers.dev URL), raw JSON format. Events: `subscription.created`, `subscription.updated`, `subscription.active`, `subscription.canceled`, `subscription.uncanceled`, `subscription.revoked`, `subscription.past_due`, `subscription.cycled`, `subscription.paused`, `subscription.resumed`, `order.refunded` (or simply every `subscription.*` and `order.*` event; unused ones are ignored). Put its signing secret in `POLAR_WEBHOOK_SECRET`.
 6. Deploy at a quiet time: once `ROOM_TICKET_SECRET` is set, tabs on the previous bundle must reload to reconnect.
 7. Test in sandbox with a real browser: buy, see Pro unlock, lock a room, open the view link in a private window, cancel, refund.
 8. **Read the Terms and Privacy pages before launch.** They are a plain-language draft, not legal advice. Specifically: governing law is a marked placeholder suggesting Western Australia; add a support email for refunds (the only contact today is the public GitHub repo); check the price-change and liability wording.
