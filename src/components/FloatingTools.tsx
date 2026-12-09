@@ -8,6 +8,7 @@ import {
   Milestone,
   Minus,
   MoreHorizontal,
+  Orbit,
   Plus,
   Redo2,
   Repeat,
@@ -35,6 +36,9 @@ interface FloatingToolsProps {
   /** Numbered km / mi markers along the route (free, on by default). */
   distanceMarkers: boolean;
   onToggleDistanceMarkers: () => void;
+  /** Opens the loop generator; the entry is hidden when omitted (view-only, or no billing). */
+  onOpenLoopGenerator?: () => void;
+  loopGeneratorOpen?: boolean;
 }
 
 export const FloatingTools = memo(function FloatingTools({
@@ -51,6 +55,8 @@ export const FloatingTools = memo(function FloatingTools({
   onFitRoute,
   distanceMarkers,
   onToggleDistanceMarkers,
+  onOpenLoopGenerator,
+  loopGeneratorOpen = false,
 }: FloatingToolsProps) {
   const { waypoints, canUndo, canRedo, role } = useRoomDocument();
   // View-only: route-changing actions are hidden; fitting the route and map controls remain.
@@ -142,6 +148,18 @@ export const FloatingTools = memo(function FloatingTools({
               >
                 <RotateCcw size={15.5} />
               </button>
+              {onOpenLoopGenerator && (
+                <button
+                  id="loop-generator-btn"
+                  type="button"
+                  className={`hud-btn icon-only hide-mobile-stack ${loopGeneratorOpen ? 'active' : ''}`}
+                  onClick={onOpenLoopGenerator}
+                  aria-pressed={loopGeneratorOpen}
+                  title="Generate loops (Pro)"
+                >
+                  <Orbit size={15.5} />
+                </button>
+              )}
             </>
           )}
 
@@ -244,6 +262,20 @@ export const FloatingTools = memo(function FloatingTools({
                   <RotateCcw size={14.5} />
                   <span>Close Loop</span>
                 </button>
+                {onOpenLoopGenerator && (
+                  <button
+                    id="loop-generator-mobile-btn"
+                    type="button"
+                    className="hud-btn"
+                    onClick={() => {
+                      onOpenLoopGenerator();
+                      setMoreOpen(false);
+                    }}
+                  >
+                    <Orbit size={14.5} />
+                    <span>Generate Loops</span>
+                  </button>
+                )}
               </>
             )}
             <button

@@ -1461,3 +1461,61 @@ export async function POST(request: Request): Promise<Response> {
   if (action === 'webhook') return handleWebhook(request);
   return jsonWithCookies({ error: 'Not found' }, 404);
 }
+
+// --- Server-to-server access for Worker jobs (heatmap activity sync) ---------------------------------
+
+export type GarminAccountAccess =
+  /** `spareAccessToken`: see refreshConnection case 3; try it only if Garmin answers 401. */
+  | { kind: 'ok'; accessToken: string; spareAccessToken?: string }
+  /** No Garmin configuration, no account platform, or no (readable) row for this user. */
+  | { kind: 'none' }
+  /** Garmin rejected the refresh token: the user has to reconnect. */
+  | { kind: 'dead' }
+  | { kind: 'unavailable' };
+
+/**
+ * A usable access token for a Wayline account's stored Garmin connection, refreshing it through
+ * the same compare-and-swap path as Send to Garmin. For background work with no browser attached
+ * (worker/heatmap); never deletes or repairs the row, which stays the interactive path's job.
+ */
+export async function garminAccountAccess(userId: string): Promise<GarminAccountAccess> {
+  const config = getGarminConfig();
+  const platform = getGarminAccountPlatform();
+  if (!config || !platform) return { kind: 'none' };
+  const conn = await loadConnection(platform.store, config.cookieSecret, userId);
+  if (!conn) return { kind: 'none' };
+  if (Date.now() < conn.tokens.expiresAt - REFRESH_LEAD_MS) {
+    return { kind: 'ok', accessToken: conn.tokens.accessToken };
+  }
+  const outcome = await refreshConnection(
+    {
+      store: platform.store,
+      secret: config.cookieSecret,
+      refreshAtGarmin: (refreshToken) =>
+        requestGarminToken(config, { grant_type: 'refresh_token', refresh_token: refreshToken }),
+      rereadDelaysMs: platform.refreshRereadDelaysMs,
+    },
+    conn
+  );
+  switch (outcome.kind) {
+    case 'ok':
+      return {
+        kind: 'ok',
+        accessToken: outcome.conn.tokens.accessToken,
+        ...(outcome.spare ? { spareAccessToken: outcome.spare.accessToken } : {}),
+      };
+    case 'gone':
+      return { kind: 'none' };
+    case 'dead':
+      return { kind: 'dead' };
+    case 'unavailable':
+      return Date.now() < conn.tokens.expiresAt
+        ? { kind: 'ok', accessToken: conn.tokens.accessToken }
+        : { kind: 'unavailable' };
+  }
+}
+
+/** Garmin API call with the shared timeout and the loopback-only GARMIN_TEST_BASE override. */
+export function garminApiFetch(url: string, init: RequestInit, timeoutMs?: number): Promise<Response> {
+  return fetchWithTimeout(url, init, timeoutMs);
+}
