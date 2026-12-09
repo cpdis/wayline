@@ -37,6 +37,7 @@ import {
   useRoomActions,
   useRoomDocument,
 } from '../sync/RoomContext';
+import { ViewOnlyBadge } from './SharePopover';
 
 interface VariantBarProps {
   segmentsByVariantId: Record<string, RouteSegment[]>;
@@ -78,8 +79,11 @@ export const VariantBar = memo(function VariantBar({
   isRouting,
   onNotify,
 }: VariantBarProps) {
-  const { meta, waypoints, mainWaypoints, variants, activeVariantId, activeVariant } =
+  const { meta, waypoints, mainWaypoints, variants, activeVariantId, activeVariant, role } =
     useRoomDocument();
+  // View-only: variants can still be selected to compare them; creating, renaming, adopting,
+  // deleting and the routing tools are hidden.
+  const canEdit = role === 'edit';
   const {
     setSport,
     setDefaultMode,
@@ -274,34 +278,38 @@ export const VariantBar = memo(function VariantBar({
   return (
     <div className="variant-bar-wrap" ref={wrapRef}>
       <div className="hud-pill variant-bar" role="tablist" aria-label="Route tools and variants">
-        {/* Mobile-only unified mode & tool chip (replaces stacked Row 2 toolbar on phones) */}
-        <button
-          id="mobile-mode-menu-btn"
-          type="button"
-          className={`hud-btn mobile-mode-chip show-mobile-stack ${modeOpen ? 'open' : ''}`}
-          aria-expanded={modeOpen}
-          aria-haspopup="menu"
-          onClick={() => setOpenMenu((m) => (m === 'mode' ? 'none' : 'mode'))}
-          title="Routing mode, sport & map tools"
-        >
-          {isRouting ? (
-            <Loader2 size={13} className="spin-icon" />
-          ) : activeTool === 'comment' ? (
-            <MessageSquarePlus size={13} />
-          ) : activeTool === 'select' ? (
-            <MousePointer2 size={13} />
-          ) : meta.defaultMode === 'manual' ? (
-            <Minus size={13} />
-          ) : meta.defaultMode === 'direct' || meta.preferRoads ? (
-            <Navigation size={13} />
-          ) : (
-            <Sparkles size={13} />
-          )}
-          <span>{mobileModeLabel}</span>
-          <ChevronDown size={11.5} style={{ opacity: 0.7 }} />
-        </button>
+        {canEdit && (
+          <>
+            {/* Mobile-only unified mode & tool chip (replaces stacked Row 2 toolbar on phones) */}
+            <button
+              id="mobile-mode-menu-btn"
+              type="button"
+              className={`hud-btn mobile-mode-chip show-mobile-stack ${modeOpen ? 'open' : ''}`}
+              aria-expanded={modeOpen}
+              aria-haspopup="menu"
+              onClick={() => setOpenMenu((m) => (m === 'mode' ? 'none' : 'mode'))}
+              title="Routing mode, sport & map tools"
+            >
+              {isRouting ? (
+                <Loader2 size={13} className="spin-icon" />
+              ) : activeTool === 'comment' ? (
+                <MessageSquarePlus size={13} />
+              ) : activeTool === 'select' ? (
+                <MousePointer2 size={13} />
+              ) : meta.defaultMode === 'manual' ? (
+                <Minus size={13} />
+              ) : meta.defaultMode === 'direct' || meta.preferRoads ? (
+                <Navigation size={13} />
+              ) : (
+                <Sparkles size={13} />
+              )}
+              <span>{mobileModeLabel}</span>
+              <ChevronDown size={11.5} style={{ opacity: 0.7 }} />
+            </button>
 
-        <div className="hud-divider show-mobile-stack" />
+            <div className="hud-divider show-mobile-stack" />
+          </>
+        )}
 
         {/* Main route pill — distance lives in bottom summary bar to avoid duplication */}
         <button
@@ -346,8 +354,8 @@ export const VariantBar = memo(function VariantBar({
                 if (meta.chaosMode) setChaosMode(false);
                 setActiveVariantId(v.id);
               }}
-              onDoubleClick={() => startRename(v.id, v.name)}
-              title={`${v.name} by ${v.authorName} · Double-click to rename`}
+              onDoubleClick={canEdit ? () => startRename(v.id, v.name) : undefined}
+              title={canEdit ? `${v.name} by ${v.authorName} · Double-click to rename` : `${v.name} by ${v.authorName}`}
             >
               <span className="variant-dot" style={{ backgroundColor: v.color }} />
               {editingId === v.id ? (
@@ -391,7 +399,7 @@ export const VariantBar = memo(function VariantBar({
         })}
 
         {/* Active alternate actions: Adopt / Delete */}
-        {activeVariant && (
+        {canEdit && activeVariant && (
           <>
             <div className="hud-divider" />
             <button
@@ -418,62 +426,68 @@ export const VariantBar = memo(function VariantBar({
           </>
         )}
 
-        <div className="hud-divider" />
+        {canEdit && (
+          <>
+            <div className="hud-divider" />
 
-        {/* Create branch from current route (or blank when Main is empty) */}
-        <button
-          id="branch-variant-btn"
-          type="button"
-          className="hud-btn variant-action-btn"
-          onClick={mainWaypoints.length > 0 || activeVariant ? handleBranch : handleBlankBranch}
-          title={
-            mainWaypoints.length > 0 || activeVariant
-              ? 'Duplicate current route into an alternate option'
-              : 'Create a new alternate route option'
-          }
-        >
-          {mainWaypoints.length > 0 || activeVariant ? (
-            <GitBranch size={13.5} />
-          ) : (
-            <Plus size={13.5} />
-          )}
-          <span className="hide-xs">Branch</span>
-        </button>
+            {/* Create branch from current route (or blank when Main is empty) */}
+            <button
+              id="branch-variant-btn"
+              type="button"
+              className="hud-btn variant-action-btn"
+              onClick={mainWaypoints.length > 0 || activeVariant ? handleBranch : handleBlankBranch}
+              title={
+                mainWaypoints.length > 0 || activeVariant
+                  ? 'Duplicate current route into an alternate option'
+                  : 'Create a new alternate route option'
+              }
+            >
+              {mainWaypoints.length > 0 || activeVariant ? (
+                <GitBranch size={13.5} />
+              ) : (
+                <Plus size={13.5} />
+              )}
+              <span className="hide-xs">Branch</span>
+            </button>
 
-        {/* Serendipity, Road Tuning & Route Spicers popover trigger */}
-        <button
-          id="spice-menu-btn"
-          type="button"
-          className={`hud-btn spice-btn ${spiceOpen ? 'open' : ''} ${hasRoutingTuning ? 'has-active' : ''}`}
-          aria-expanded={spiceOpen}
-          aria-haspopup="menu"
-          onClick={() => setOpenMenu((m) => (m === 'spice' ? 'none' : 'spice'))}
-          title="Tune road/laneway routing, or auto-branch + Trails / + Hills"
-        >
-          {spicingMode ? (
-            <Loader2 size={13.5} className="spin-icon" />
-          ) : (
-            <Wand2 size={13.5} />
-          )}
-          <span>Spice</span>
-          {hasRoutingTuning && <span className="spice-active-dot" aria-hidden="true" />}
-        </button>
+            {/* Serendipity, Road Tuning & Route Spicers popover trigger */}
+            <button
+              id="spice-menu-btn"
+              type="button"
+              className={`hud-btn spice-btn ${spiceOpen ? 'open' : ''} ${hasRoutingTuning ? 'has-active' : ''}`}
+              aria-expanded={spiceOpen}
+              aria-haspopup="menu"
+              onClick={() => setOpenMenu((m) => (m === 'spice' ? 'none' : 'spice'))}
+              title="Tune road/laneway routing, or auto-branch + Trails / + Hills"
+            >
+              {spicingMode ? (
+                <Loader2 size={13.5} className="spin-icon" />
+              ) : (
+                <Wand2 size={13.5} />
+              )}
+              <span>Spice</span>
+              {hasRoutingTuning && <span className="spice-active-dot" aria-hidden="true" />}
+            </button>
 
-        {/* Chaos Mode toggle (desktop inline; also accessible inside Mobile Mode menu) */}
-        <button
-          id="chaos-mode-btn"
-          type="button"
-          className={`hud-btn chaos-btn hide-xs ${meta.chaosMode ? 'active' : ''}`}
-          onClick={handleToggleChaos}
-          title={
-            meta.chaosMode
-              ? 'Chaos Mode ON: zero pin locks, everyone draws on Main with live tethers! Click to exit.'
-              : 'Enable Chaos Mode: everyone draws live onto Main simultaneously with colored tethers & zero locks'
-          }
-        >
-          <Zap size={13.5} />
-          <span>Chaos</span>
-        </button>
+            {/* Chaos Mode toggle (desktop inline; also accessible inside Mobile Mode menu) */}
+            <button
+              id="chaos-mode-btn"
+              type="button"
+              className={`hud-btn chaos-btn hide-xs ${meta.chaosMode ? 'active' : ''}`}
+              onClick={handleToggleChaos}
+              title={
+                meta.chaosMode
+                  ? 'Chaos Mode ON: zero pin locks, everyone draws on Main with live tethers! Click to exit.'
+                  : 'Enable Chaos Mode: everyone draws live onto Main simultaneously with colored tethers & zero locks'
+              }
+            >
+              <Zap size={13.5} />
+              <span>Chaos</span>
+            </button>
+          </>
+        )}
+        {/* Phones have no centre toolbar, so the marker lives here instead */}
+        {!canEdit && <ViewOnlyBadge className="show-mobile-stack" />}
       </div>
 
       {/* Mobile unified Mode / Sport / Tool popover */}

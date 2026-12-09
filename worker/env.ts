@@ -17,8 +17,18 @@ export interface Env {
   GARMIN_TOKEN_SECRET?: string;
   LIVEBLOCKS_SECRET_KEY?: string;
   MAPBOX_TOKEN?: string;
+  POLAR_ACCESS_TOKEN?: string;
+  POLAR_ACTIVE_PRODUCT_ID?: string;
+  /** Local smoke tests only: loopback URL of a mock Polar API. Ignored unless it is loopback. */
+  POLAR_API_URL?: string;
+  POLAR_FOUNDING_PRODUCT_ID?: string;
+  POLAR_SERVER?: string;
+  POLAR_STANDARD_PRODUCT_ID?: string;
+  POLAR_WEBHOOK_SECRET?: string;
+  ROOM_TICKET_SECRET?: string;
   STADIA_API_KEY?: string;
   SUPABASE_PUBLISHABLE_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
   SUPABASE_URL?: string;
 }
 

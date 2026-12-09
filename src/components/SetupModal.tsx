@@ -252,19 +252,29 @@ export function SetupModal({
                   {statusText}
                 </span>
               </div>
+
             </>
           )}
         </div>
 
         <div className="modal-footer" style={{ justifyContent: welcomeMode ? 'flex-end' : 'space-between' }}>
           {!welcomeMode && (
-            <a
-              href="/privacy"
-              className="field-hint"
-              style={{ textDecoration: 'none', color: 'var(--ink-500)', fontWeight: 500 }}
-            >
-              Privacy
-            </a>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <a
+                href="/privacy"
+                className="field-hint"
+                style={{ textDecoration: 'none', color: 'var(--ink-500)', fontWeight: 500 }}
+              >
+                Privacy
+              </a>
+              <a
+                href="/terms"
+                className="field-hint"
+                style={{ textDecoration: 'none', color: 'var(--ink-500)', fontWeight: 500 }}
+              >
+                Terms
+              </a>
+            </div>
           )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button type="button" className="hud-btn" onClick={onClose}>

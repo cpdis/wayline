@@ -15,13 +15,14 @@ import type {
   ActiveTool,
   ApiKeysConfig,
   BasemapId,
+  DistanceUnit,
   MapComment,
   RouteSegment,
   RoutingMode,
   Waypoint,
 } from '../types/route';
 import { resolveMapStyle } from '../lib/mapStyles';
-import { findClosestSegmentIndex, haversineMeters } from '../lib/geo';
+import { buildDistanceMarkers, findClosestSegmentIndex, haversineMeters } from '../lib/geo';
 import {
   MAIN_ROUTE_COLOR,
   selectSlowOthers,
@@ -33,6 +34,11 @@ import {
 } from '../sync/RoomContext';
 import { CommentPopover } from './CommentPopover';
 import { MapOverlay, type OverlayLine } from './MapOverlay';
+import {
+  DISTANCE_MARKER_LAYER_IDS,
+  DISTANCE_MARKER_SOURCE_ID,
+  setDistanceMarkers,
+} from './distanceMarkerLayers';
 
 export interface MapCanvasHandle {
   zoomIn: () => void;
@@ -41,6 +47,8 @@ export interface MapCanvasHandle {
   fitRoute: () => void;
   flyToLocation: (lng: number, lat: number) => void;
   setHoverPoint: (lngLat: [number, number] | null) => void;
+  /** Frames arbitrary [lng, lat] coordinates (e.g. an imported track preview). */
+  fitCoords: (coords: [number, number][]) => void;
 }
 
 export interface BackgroundVariantOverlay {
@@ -62,13 +70,18 @@ interface MapCanvasProps {
   followingId: string | number | null;
   onStopFollowing: () => void;
   onToolUsed?: () => void;
+  /** Imported track shown as a subtle dashed "ghost" line under the routes (null hides it). */
+  importGhost?: [number, number][] | null;
+  /** Numbered 1 km / 1 mi markers along the active route in this unit; null hides them. */
+  distanceMarkerUnit?: DistanceUnit | null;
 }
 
 const DEFAULT_CENTER: [number, number] = [115.842, -31.956]; // Perth, Australia (Kings Park / Swan River)
 const DEFAULT_ZOOM = 13.0;
 const LAST_LOCATION_STORAGE_KEY = 'wayline:last_location_v1';
-const PRESERVED_SOURCE_IDS = new Set(['variants-bg', 'route', 'user-location']);
+const PRESERVED_SOURCE_IDS = new Set(['variants-bg', 'route', 'user-location', 'import-ghost']);
 const PRESERVED_LAYER_IDS = new Set([
+  'import-ghost-line',
   'variants-bg-casing',
   'variants-bg-line',
   'route-casing',
@@ -77,6 +90,8 @@ const PRESERVED_LAYER_IDS = new Set([
   'user-location-halo',
   'user-location-dot',
 ]);
+PRESERVED_SOURCE_IDS.add(DISTANCE_MARKER_SOURCE_ID);
+for (const id of DISTANCE_MARKER_LAYER_IDS) PRESERVED_LAYER_IDS.add(id);
 
 function loadSavedLocation(): [number, number] | null {
   try {
@@ -159,10 +174,32 @@ function ensureRouteLayers(map: maplibregl.Map, activeColor: string, isDarkMap: 
       data: emptyFeatureCollection(),
     });
   }
+  if (!map.getSource('import-ghost')) {
+    map.addSource('import-ghost', {
+      type: 'geojson',
+      data: emptyFeatureCollection(),
+    });
+  }
   if (!map.getSource('user-location')) {
     map.addSource('user-location', {
       type: 'geojson',
       data: emptyFeatureCollection(),
+    });
+  }
+
+  // Imported-track ghost: subtle dashed line underneath every route layer
+  if (!map.getLayer('import-ghost-line')) {
+    map.addLayer({
+      id: 'import-ghost-line',
+      type: 'line',
+      source: 'import-ghost',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': isDarkMap ? '#e2e8f0' : '#334155',
+        'line-width': 3,
+        'line-opacity': 0.5,
+        'line-dasharray': [1.2, 1.6],
+      },
     });
   }
 
@@ -338,7 +375,7 @@ function shortestBearingDelta(fromDeg: number, toDeg: number): number {
 export const MapCanvas = memo(
   forwardRef<MapCanvasHandle, MapCanvasProps>(function MapCanvas(
     {
-      activeTool,
+      activeTool: requestedTool,
       basemap,
       isDark = false,
       apiKeys,
@@ -348,10 +385,16 @@ export const MapCanvas = memo(
       followingId,
       onStopFollowing,
       onToolUsed,
+      importGhost = null,
+      distanceMarkerUnit = null,
     },
     ref
   ) {
-    const { meta, waypoints, activeVariantId, comments } = useRoomDocument();
+    const { meta, waypoints, activeVariantId, comments, role } = useRoomDocument();
+    // View-only: the map behaves as in Pan/Inspect mode whatever tool is selected, waypoints
+    // cannot be dragged or opened for editing, and comment threads are read-only.
+    const canEdit = role === 'edit';
+    const activeTool: ActiveTool = canEdit ? requestedTool : 'select';
     const {
       setActiveVariantId,
       updatePresence,
@@ -404,6 +447,7 @@ export const MapCanvas = memo(
 
     // Refs for latest state & callbacks inside MapLibre DOM listeners without re-binding
     const activeToolRef = useRef(activeTool);
+    const canEditRef = useRef(canEdit);
     const isDarkMap = isDark && basemap === 'outdoors';
     const isDarkMapRef = useRef(isDarkMap);
     const waypointsRef = useRef(waypoints);
@@ -433,6 +477,7 @@ export const MapCanvas = memo(
 
     useEffect(() => {
       activeToolRef.current = activeTool;
+      canEditRef.current = canEdit;
       isDarkMapRef.current = isDarkMap;
       waypointsRef.current = waypoints;
       segmentsRef.current = segments;
@@ -470,6 +515,9 @@ export const MapCanvas = memo(
       }
       if (map.getLayer('route-manual')) {
         map.setPaintProperty('route-manual', 'line-color', color);
+      }
+      if (map.getLayer('import-ghost-line')) {
+        map.setPaintProperty('import-ghost-line', 'line-color', darkMap ? '#e2e8f0' : '#334155');
       }
       overlayRef.current?.setDarkMode(darkMap);
     }, []);
@@ -644,6 +692,50 @@ export const MapCanvas = memo(
 
     const userLocationRef = useRef<[number, number] | null>(null);
 
+    // Imported-track ghost line (whole-source replace; it changes only on import/dismiss)
+    const importGhostRef = useRef(importGhost);
+    const syncImportGhostToMap = useCallback(() => {
+      const map = mapRef.current;
+      if (!map || !styleLoadedRef.current) return;
+      const src = map.getSource('import-ghost') as maplibregl.GeoJSONSource | undefined;
+      if (!src) return;
+      const coords = importGhostRef.current;
+      src.setData(
+        coords && coords.length >= 2
+          ? {
+              type: 'FeatureCollection',
+              features: [
+                { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } },
+              ],
+            }
+          : emptyFeatureCollection()
+      );
+    }, []);
+
+    useEffect(() => {
+      importGhostRef.current = importGhost;
+      syncImportGhostToMap();
+    }, [importGhost, syncImportGhostToMap]);
+
+    // Distance markers (whole-source replace; recomputed from the active route's geometry)
+    const distanceMarkerUnitRef = useRef(distanceMarkerUnit);
+    const syncDistanceMarkersToMap = useCallback(() => {
+      const map = mapRef.current;
+      if (!map || !styleLoadedRef.current) return;
+      const markerUnit = distanceMarkerUnitRef.current;
+      setDistanceMarkers(
+        map,
+        markerUnit ? buildDistanceMarkers(segmentsRef.current, markerUnit) : [],
+        activeColorRef.current,
+        isDarkMapRef.current
+      );
+    }, []);
+
+    useEffect(() => {
+      distanceMarkerUnitRef.current = distanceMarkerUnit;
+      syncDistanceMarkersToMap();
+    }, [distanceMarkerUnit, segments, activeColor, isDarkMap, syncDistanceMarkersToMap]);
+
     const syncUserLocationToMap = useCallback(() => {
       const map = mapRef.current;
       if (!map || !styleLoadedRef.current) return;
@@ -684,6 +776,18 @@ export const MapCanvas = memo(
             center: [lng, lat],
             zoom: Math.max(mapRef.current.getZoom(), 14.2),
             duration: 650,
+          });
+        },
+        fitCoords: (coords: [number, number][]) => {
+          const map = mapRef.current;
+          const first = coords[0];
+          if (!map || !first) return;
+          const bounds = new maplibregl.LngLatBounds(first, first);
+          for (const p of coords) bounds.extend(p);
+          map.fitBounds(bounds, {
+            padding: { top: 110, bottom: 160, left: 72, right: 72 },
+            duration: 500,
+            maxZoom: 16,
           });
         },
         fitRoute: () => {
@@ -766,6 +870,8 @@ export const MapCanvas = memo(
         syncActiveRouteToMap();
         syncBackgroundVariantsToMap();
         syncUserLocationToMap();
+        syncImportGhostToMap();
+        syncDistanceMarkersToMap();
 
         // Keep compact attribution collapsed to the clean (i) button by default on all viewports
         const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
@@ -1506,7 +1612,7 @@ export const MapCanvas = memo(
           applyMarkerStyle(dotEl);
           rootEl.appendChild(dotEl);
 
-          marker = new maplibregl.Marker({ element: rootEl, draggable: !peerLock })
+          marker = new maplibregl.Marker({ element: rootEl, draggable: canEdit && !peerLock })
             .setLngLat([displayLng, displayLat])
             .addTo(map);
 
@@ -1598,6 +1704,8 @@ export const MapCanvas = memo(
           });
 
           const openWpMenu = () => {
+            // The menu only holds edits (leg mode, remove), so a viewer has no use for it.
+            if (!canEditRef.current) return;
             setSelectedWpId(wp.id);
           };
 
@@ -1624,7 +1732,7 @@ export const MapCanvas = memo(
             return;
           }
 
-          marker.setDraggable(!peerLock);
+          marker.setDraggable(canEdit && !peerLock);
           const curPos = marker.getLngLat();
           if (
             Math.abs(curPos.lng - displayLng) > 1e-6 ||
@@ -1634,7 +1742,7 @@ export const MapCanvas = memo(
           }
         }
       });
-    }, [waypoints, segments, activeColor, peerLocksByWpId, setDragPreviewLine, presenceStore]);
+    }, [waypoints, segments, activeColor, peerLocksByWpId, setDragPreviewLine, presenceStore, canEdit]);
 
     // Reconcile Comment Pin markers
     useEffect(() => {
@@ -1773,11 +1881,12 @@ export const MapCanvas = memo(
             onReply={replyComment}
             onToggleResolve={toggleResolveComment}
             onDelete={deleteComment}
+            readOnly={!canEdit}
           />
         )}
 
         {/* Waypoint Mode / Delete Menu (tap or right-click) */}
-        {selectedWpMenu && wpMenuScreen && (
+        {canEdit && selectedWpMenu && wpMenuScreen && (
           <div
             className="wp-menu"
             style={{ left: wpMenuScreen.left, top: wpMenuScreen.top }}

@@ -88,8 +88,11 @@ describe('presence frames', () => {
 
 describe('control frames', () => {
   const cases: ControlMessage[] = [
-    { kind: 'hello', connId: 2147483647, role: 'edit', peers: [] },
-    { kind: 'hello', connId: 7, role: 'view', peers: [1, 2, 2147483646] },
+    { kind: 'hello', connId: 2147483647, role: 'edit', peers: [], locked: false, isOwner: false },
+    { kind: 'hello', connId: 7, role: 'view', peers: [1, 2, 2147483646], locked: true, isOwner: false },
+    { kind: 'hello', connId: 7, role: 'edit', peers: [3], locked: true, isOwner: true },
+    { kind: 'room-state', locked: true, isOwner: false },
+    { kind: 'room-state', locked: false, isOwner: true },
     { kind: 'peer-join', connId: 42 },
     { kind: 'peer-leave', connId: 42 },
     { kind: 'presence-request' },
@@ -103,6 +106,18 @@ describe('control frames', () => {
     const bytes = encodeControlFrame(message);
     expect(peekFrameHeader(bytes)).toEqual({ type: FRAME_CONTROL });
     expect(decodeServerFrame(bytes)).toEqual({ type: 'control', message });
+  });
+
+  it('reads a Phase 1 hello (no access trailer) as unlocked and not the owner', () => {
+    const withTrailer = encodeControlFrame({ kind: 'hello', connId: 9, role: 'edit', peers: [4], locked: true, isOwner: true });
+    const phase1 = withTrailer.subarray(0, withTrailer.byteLength - 1);
+    expect(decodeServerFrame(phase1)).toEqual({
+      type: 'control',
+      message: { kind: 'hello', connId: 9, role: 'edit', peers: [4], locked: false, isOwner: false },
+    });
+    // The trailer is strictly appended, so a Phase 1 reader (which stops after the peers) is unaffected.
+    const without = encodeControlFrame({ kind: 'hello', connId: 9, role: 'edit', peers: [4] });
+    expect(Array.from(without.subarray(0, without.byteLength - 1))).toEqual(Array.from(phase1));
   });
 
   it('is never accepted from a client', () => {

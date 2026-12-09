@@ -5,6 +5,7 @@ import {
   Layers,
   LocateFixed,
   Maximize2,
+  Milestone,
   Minus,
   MoreHorizontal,
   Plus,
@@ -30,6 +31,9 @@ interface FloatingToolsProps {
   onLocateMe: () => void;
   onResetNorth: () => void;
   onFitRoute: () => void;
+  /** Numbered km / mi markers along the route (free, on by default). */
+  distanceMarkers: boolean;
+  onToggleDistanceMarkers: () => void;
 }
 
 export const FloatingTools = memo(function FloatingTools({
@@ -44,8 +48,12 @@ export const FloatingTools = memo(function FloatingTools({
   onLocateMe,
   onResetNorth,
   onFitRoute,
+  distanceMarkers,
+  onToggleDistanceMarkers,
 }: FloatingToolsProps) {
-  const { waypoints, canUndo, canRedo } = useRoomDocument();
+  const { waypoints, canUndo, canRedo, role } = useRoomDocument();
+  // View-only: route-changing actions are hidden; fitting the route and map controls remain.
+  const canEdit = role === 'edit';
   const { undo, redo, reverseRoute, makeOutAndBack, closeLoop, clearRoute } = useRoomActions();
 
   const [moreOpen, setMoreOpen] = useState(false);
@@ -73,60 +81,68 @@ export const FloatingTools = memo(function FloatingTools({
         aria-label="Route actions"
       >
         <div className="hud-stack">
-          <button
-            id="action-undo-btn"
-            type="button"
-            className="hud-btn icon-only"
-            disabled={!canUndo}
-            onClick={undo}
-            title="Undo (Cmd/Ctrl+Z)"
-          >
-            <Undo2 size={15.5} />
-          </button>
-          <button
-            id="action-redo-btn"
-            type="button"
-            className="hud-btn icon-only"
-            disabled={!canRedo}
-            onClick={redo}
-            title="Redo (Cmd/Ctrl+Shift+Z)"
-          >
-            <Redo2 size={15.5} />
-          </button>
+          {canEdit && (
+            <>
+              <button
+                id="action-undo-btn"
+                type="button"
+                className="hud-btn icon-only"
+                disabled={!canUndo}
+                onClick={undo}
+                title="Undo (Cmd/Ctrl+Z)"
+              >
+                <Undo2 size={15.5} />
+              </button>
+              <button
+                id="action-redo-btn"
+                type="button"
+                className="hud-btn icon-only"
+                disabled={!canRedo}
+                onClick={redo}
+                title="Redo (Cmd/Ctrl+Shift+Z)"
+              >
+                <Redo2 size={15.5} />
+              </button>
 
-          <div className="hud-h-divider hide-mobile-stack" />
+              <div className="hud-h-divider hide-mobile-stack" />
+            </>
+          )}
 
-          {/* Desktop: show all secondary route actions inline */}
-          <button
-            id="action-reverse-btn"
-            type="button"
-            className="hud-btn icon-only hide-mobile-stack"
-            disabled={!hasRoute}
-            onClick={reverseRoute}
-            title="Reverse route direction"
-          >
-            <ArrowLeftRight size={15.5} />
-          </button>
-          <button
-            id="action-outback-btn"
-            type="button"
-            className="hud-btn icon-only hide-mobile-stack"
-            disabled={!hasRoute}
-            onClick={makeOutAndBack}
-            title="Make Out & Back"
-          >
-            <Repeat size={15.5} />
-          </button>
-          <button
-            id="action-loop-btn"
-            type="button"
-            className="hud-btn icon-only hide-mobile-stack"
-            disabled={!hasRoute}
-            onClick={closeLoop}
-            title="Close loop back to start"
-          >
-            <RotateCcw size={15.5} />
-          </button>
+          {canEdit && (
+            <>
+              {/* Desktop: show all secondary route actions inline */}
+              <button
+                id="action-reverse-btn"
+                type="button"
+                className="hud-btn icon-only hide-mobile-stack"
+                disabled={!hasRoute}
+                onClick={reverseRoute}
+                title="Reverse route direction"
+              >
+                <ArrowLeftRight size={15.5} />
+              </button>
+              <button
+                id="action-outback-btn"
+                type="button"
+                className="hud-btn icon-only hide-mobile-stack"
+                disabled={!hasRoute}
+                onClick={makeOutAndBack}
+                title="Make Out & Back"
+              >
+                <Repeat size={15.5} />
+              </button>
+              <button
+                id="action-loop-btn"
+                type="button"
+                className="hud-btn icon-only hide-mobile-stack"
+                disabled={!hasRoute}
+                onClick={closeLoop}
+                title="Close loop back to start"
+              >
+                <RotateCcw size={15.5} />
+              </button>
+            </>
+          )}
 
           <button
             id="action-fit-btn"
@@ -139,18 +155,22 @@ export const FloatingTools = memo(function FloatingTools({
             <Maximize2 size={15} />
           </button>
 
-          <div className="hud-h-divider hide-mobile-stack" />
+          {canEdit && (
+            <>
+              <div className="hud-h-divider hide-mobile-stack" />
 
-          <button
-            id="action-clear-btn"
-            type="button"
-            className="hud-btn icon-only danger hide-mobile-stack"
-            disabled={!hasAny}
-            onClick={clearRoute}
-            title="Clear all waypoints"
-          >
-            <Trash2 size={15} />
-          </button>
+              <button
+                id="action-clear-btn"
+                type="button"
+                className="hud-btn icon-only danger hide-mobile-stack"
+                disabled={!hasAny}
+                onClick={clearRoute}
+                title="Clear all waypoints"
+              >
+                <Trash2 size={15} />
+              </button>
+            </>
+          )}
 
           {/* Mobile: compact More menu containing Fit / Reverse / Out & Back / Loop / North / Clear */}
           <button
@@ -185,42 +205,46 @@ export const FloatingTools = memo(function FloatingTools({
               <Maximize2 size={14.5} />
               <span>Fit Route</span>
             </button>
-            <button
-              type="button"
-              className="hud-btn"
-              disabled={!hasRoute}
-              onClick={() => {
-                reverseRoute();
-                setMoreOpen(false);
-              }}
-            >
-              <ArrowLeftRight size={14.5} />
-              <span>Reverse</span>
-            </button>
-            <button
-              type="button"
-              className="hud-btn"
-              disabled={!hasRoute}
-              onClick={() => {
-                makeOutAndBack();
-                setMoreOpen(false);
-              }}
-            >
-              <Repeat size={14.5} />
-              <span>Out &amp; Back</span>
-            </button>
-            <button
-              type="button"
-              className="hud-btn"
-              disabled={!hasRoute}
-              onClick={() => {
-                closeLoop();
-                setMoreOpen(false);
-              }}
-            >
-              <RotateCcw size={14.5} />
-              <span>Close Loop</span>
-            </button>
+            {canEdit && (
+              <>
+                <button
+                  type="button"
+                  className="hud-btn"
+                  disabled={!hasRoute}
+                  onClick={() => {
+                    reverseRoute();
+                    setMoreOpen(false);
+                  }}
+                >
+                  <ArrowLeftRight size={14.5} />
+                  <span>Reverse</span>
+                </button>
+                <button
+                  type="button"
+                  className="hud-btn"
+                  disabled={!hasRoute}
+                  onClick={() => {
+                    makeOutAndBack();
+                    setMoreOpen(false);
+                  }}
+                >
+                  <Repeat size={14.5} />
+                  <span>Out &amp; Back</span>
+                </button>
+                <button
+                  type="button"
+                  className="hud-btn"
+                  disabled={!hasRoute}
+                  onClick={() => {
+                    closeLoop();
+                    setMoreOpen(false);
+                  }}
+                >
+                  <RotateCcw size={14.5} />
+                  <span>Close Loop</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="hud-btn"
@@ -232,19 +256,23 @@ export const FloatingTools = memo(function FloatingTools({
               <Compass size={14.5} />
               <span>Reset North</span>
             </button>
-            <div className="hud-h-divider" style={{ width: '100%', margin: '2px 0' }} />
-            <button
-              type="button"
-              className="hud-btn danger"
-              disabled={!hasAny}
-              onClick={() => {
-                clearRoute();
-                setMoreOpen(false);
-              }}
-            >
-              <Trash2 size={14.5} />
-              <span>Clear Route</span>
-            </button>
+            {canEdit && (
+              <>
+                <div className="hud-h-divider" style={{ width: '100%', margin: '2px 0' }} />
+                <button
+                  type="button"
+                  className="hud-btn danger"
+                  disabled={!hasAny}
+                  onClick={() => {
+                    clearRoute();
+                    setMoreOpen(false);
+                  }}
+                >
+                  <Trash2 size={14.5} />
+                  <span>Clear Route</span>
+                </button>
+              </>
+            )}
           </div>
         )}
       </aside>
@@ -327,6 +355,18 @@ export const FloatingTools = memo(function FloatingTools({
                 <span>{id === 'outdoors' ? 'Outdoors' : id === 'topo' ? 'Topo' : 'Satellite'}</span>
               </button>
             ))}
+            <div className="hud-h-divider" style={{ width: '100%', margin: '2px 0' }} />
+            <button
+              id="distance-markers-mobile-btn"
+              type="button"
+              role="switch"
+              aria-checked={distanceMarkers}
+              className={`hud-btn ${distanceMarkers ? 'active' : ''}`}
+              onClick={onToggleDistanceMarkers}
+            >
+              <Milestone size={14.5} />
+              <span>Distance markers</span>
+            </button>
           </div>
         )}
 
@@ -349,6 +389,18 @@ export const FloatingTools = memo(function FloatingTools({
               </button>
             ))}
           </div>
+          <button
+            id="distance-markers-btn"
+            type="button"
+            role="switch"
+            aria-checked={distanceMarkers}
+            className={`hud-btn icon-only ${distanceMarkers ? 'active-accent' : ''}`}
+            style={{ width: 28, height: 28, marginRight: 2 }}
+            onClick={onToggleDistanceMarkers}
+            title={distanceMarkers ? 'Hide distance markers' : 'Show distance markers'}
+          >
+            <Milestone size={14} />
+          </button>
         </div>
       </aside>
     </>

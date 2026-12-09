@@ -154,7 +154,73 @@ export function selectSlowOthers(snap: PresenceSnapshot): SlowPeerInfo[] {
   }));
 }
 
-export interface RoomDocumentContextValue {
+/** What this client may do in the room. The server is the authority; this drives the UI. */
+export type RoomRole = 'edit' | 'view';
+
+export interface RoomAccessState {
+  /** 'view': every mutating action is a no-op and editing affordances are hidden. */
+  role: RoomRole;
+  /** This signed-in user owns the room (may lock, unlock and manage the invite link). */
+  isOwner: boolean;
+  /** The owner locked the room: guests are view-only unless they hold the co-edit invite. */
+  locked: boolean;
+  /** False on transports that cannot lock (Liveblocks, Local): hide lock and invite controls. */
+  accessControl: boolean;
+}
+
+export type RoomAccessFailure =
+  | 'unsupported'
+  | 'sign_in_required'
+  | 'pro_required'
+  | 'not_owner'
+  | 'creator_secret_required'
+  | 'lock_to_claim'
+  | 'locking_unavailable'
+  | 'room_not_found'
+  | 'rate_limited'
+  | 'unavailable'
+  | 'network';
+
+export type RoomAccessOutcome<T = object> =
+  | ({ ok: true } & T)
+  | { ok: false; code: RoomAccessFailure; message: string };
+
+export interface RoomAccessActions {
+  /** Makes the room view-only for guests. Claims ownership when the caller is entitled to. */
+  lockRoom: () => Promise<RoomAccessOutcome>;
+  unlockRoom: () => Promise<RoomAccessOutcome>;
+  /** `/r/<id>?mode=view`: opens the room read-only by choice. Null when unsupported. */
+  getViewLink: () => string | null;
+  /** The co-edit invite (`/r/<id>#edit=<token>`). `reset` replaces it and cuts off the old link. */
+  getEditInviteLink: (options?: { reset?: boolean }) => Promise<RoomAccessOutcome<{ url: string }>>;
+  /** Gives the room up: unlocked, no owner, invite revoked. */
+  releaseRoomOwnership: () => Promise<RoomAccessOutcome>;
+}
+
+/** Access state for transports that never lock: everyone edits. */
+export const INERT_ROOM_ACCESS: RoomAccessState = {
+  role: 'edit',
+  isOwner: false,
+  locked: false,
+  accessControl: false,
+};
+
+const unsupported = async (): Promise<RoomAccessOutcome<never>> => ({
+  ok: false,
+  code: 'unsupported',
+  message: 'Room locking is not available on this connection.',
+});
+
+/** Owner actions for transports that never lock: they do nothing and say so. */
+export const INERT_ROOM_ACCESS_ACTIONS: RoomAccessActions = {
+  lockRoom: unsupported,
+  unlockRoom: unsupported,
+  getViewLink: () => null,
+  getEditInviteLink: unsupported,
+  releaseRoomOwnership: unsupported,
+};
+
+export interface RoomDocumentContextValue extends RoomAccessState {
   roomId: string;
   transportMode: SyncTransportMode;
   connectionState: ConnectionState;
@@ -173,7 +239,14 @@ export interface RoomDocumentContextValue {
   canRedo: boolean;
 }
 
-export interface RoomActionsContextValue {
+/** One point for `appendWaypoints`: the mode is the leg from the previous point. */
+export interface AppendWaypointInput {
+  lng: number;
+  lat: number;
+  mode: RoutingMode;
+}
+
+export interface RoomActionsContextValue extends RoomAccessActions {
   updatePresence: (patch: Partial<UserPresence>) => void;
   setTitle: (title: string) => void;
   setSport: (sport: Sport) => void;
@@ -193,6 +266,12 @@ export interface RoomActionsContextValue {
   adoptVariantAsMain: (id: string) => void;
 
   addWaypoint: (lng: number, lat: number, mode?: RoutingMode) => void;
+  /**
+   * Appends several points to the end of the active route (Main or the active variant) as ONE
+   * undoable edit and one sync write. Used by "Add to the end of this route" on import, where N
+   * separate `addWaypoint` calls would mean N undo steps (and overflow the Local 40-step history).
+   */
+  appendWaypoints: (points: AppendWaypointInput[]) => void;
   insertWaypointAt: (index: number, lng: number, lat: number, mode?: RoutingMode) => void;
   moveWaypoint: (id: string, lng: number, lat: number) => void;
   removeWaypoint: (id: string) => void;

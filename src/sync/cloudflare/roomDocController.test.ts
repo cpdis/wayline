@@ -250,6 +250,23 @@ describe('main-route waypoint actions', () => {
     expect(snap().mainWaypoints[2]!.id).not.toBe(snap().mainWaypoints[0]!.id);
   });
 
+  it('appends a batch in order with each point\'s own mode; an empty batch changes nothing', () => {
+    const { c, snap } = setup();
+    c.addWaypoint(MAIN, 1, 1);
+    const before = snap();
+    c.appendWaypoints(MAIN, []);
+    expect(snap()).toBe(before);
+    c.appendWaypoints(MAIN, [
+      { lng: 2, lat: 2, mode: 'trail' },
+      { lng: 3, lat: 3, mode: 'manual' },
+      { lng: 4, lat: 4, mode: 'manual' },
+    ]);
+    expect(coords(snap().mainWaypoints)).toBe('1,1 2,2 3,3 4,4');
+    expect(snap().mainWaypoints.map((w) => w.modeFromPrev)).toEqual(['trail', 'trail', 'manual', 'manual']);
+    expect(new Set(snap().mainWaypoints.map((w) => w.id)).size).toBe(4);
+    expect(getRoomRoots(c.doc).waypointsById.size).toBe(4);
+  });
+
   it('clears the route and its records', () => {
     const { c, snap } = setup();
     c.addWaypoint(MAIN, 1, 1);
@@ -449,6 +466,25 @@ describe('undo / redo', () => {
     expect(coords(snap().mainWaypoints)).toBe('1,1 2,2 3,3');
     expect(snap().variants.map((v) => v.id)).toEqual(['var_a']);
     expect(snap().meta.preferLaneways).toBe(false);
+  });
+
+  it('appending many points (an imported track) is one undo step, on Main and on a variant', () => {
+    const { c, snap } = setup();
+    for (const n of [1, 2]) c.addWaypoint(MAIN, n, n);
+    const batch = Array.from({ length: 60 }, (_, i) => ({ lng: 10 + i, lat: 10, mode: 'manual' as const }));
+    c.appendWaypoints(MAIN, batch);
+    expect(snap().mainWaypoints).toHaveLength(62);
+    c.undo();
+    expect(coords(snap().mainWaypoints)).toBe('1,1 2,2');
+    c.redo();
+    expect(snap().mainWaypoints).toHaveLength(62);
+
+    c.createVariant(variant('var_a', 1));
+    c.appendWaypoints('var_a', batch.slice(0, 5));
+    expect(snap().variants[0]!.waypoints).toHaveLength(8);
+    c.undo();
+    expect(coords(snap().variants[0]!.waypoints)).toBe('1,1 2,2 3,3');
+    expect(snap().mainWaypoints).toHaveLength(62);
   });
 
   it('default mode and segment caching never enter the undo stack', () => {

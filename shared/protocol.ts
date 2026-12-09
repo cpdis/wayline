@@ -33,6 +33,8 @@ export const CONTROL_PEER_LEAVE = 2;
 export const CONTROL_PRESENCE_REQUEST = 3;
 export const CONTROL_ROLE_CHANGED = 4;
 export const CONTROL_ERROR = 5;
+/** Phase 2: the room's lock state and whether this socket belongs to the owner. */
+export const CONTROL_ROOM_STATE = 6;
 
 export const KEEPALIVE_PING = 'ping';
 export const KEEPALIVE_PONG = 'pong';
@@ -51,14 +53,26 @@ export const ERROR_DOC_TOO_LARGE = 'doc_too_large';
 export const ERROR_READ_ONLY = 'read_only';
 export const ERROR_BAD_FRAME = 'bad_frame';
 
+/** How long a room ticket (POST /api/rooms/:id/ticket) stays valid. */
+export const ROOM_TICKET_TTL_MS = 60_000;
+
 export type SyncSubType = typeof SYNC_STEP1 | typeof SYNC_STEP2 | typeof SYNC_UPDATE;
 
 export type ControlMessage =
-  | { kind: 'hello'; connId: number; role: RoomRole; peers: number[] }
+  | {
+      kind: 'hello';
+      connId: number;
+      role: RoomRole;
+      peers: number[];
+      /** Phase 2 trailer; absent (false) from a Phase 1 server. */
+      locked?: boolean;
+      isOwner?: boolean;
+    }
   | { kind: 'peer-join'; connId: number }
   | { kind: 'peer-leave'; connId: number }
   | { kind: 'presence-request' }
   | { kind: 'role-changed'; role: RoomRole }
+  | { kind: 'room-state'; locked: boolean; isOwner: boolean }
   | { kind: 'error'; code: string; message: string; retryable: boolean };
 
 export type ClientFrame =
@@ -83,6 +97,13 @@ function roleToByte(role: RoomRole): number {
 
 function byteToRole(value: number): RoomRole {
   return value === 1 ? 'view' : 'edit';
+}
+
+const FLAG_LOCKED = 1;
+const FLAG_OWNER = 2;
+
+function accessFlags(locked: boolean | undefined, isOwner: boolean | undefined): number {
+  return (locked ? FLAG_LOCKED : 0) | (isOwner ? FLAG_OWNER : 0);
 }
 
 export function encodeSyncFrame(subType: SyncSubType, payload: Uint8Array): Uint8Array {
@@ -123,6 +144,8 @@ export function encodeControlFrame(message: ControlMessage): Uint8Array {
       encoding.writeVarUint(encoder, roleToByte(message.role));
       encoding.writeVarUint(encoder, message.peers.length);
       for (const peer of message.peers) encoding.writeVarUint(encoder, peer);
+      // Trailing flags: a Phase 1 client stops reading before them, so the frame stays compatible.
+      encoding.writeVarUint(encoder, accessFlags(message.locked, message.isOwner));
       break;
     case 'peer-join':
       encoding.writeVarUint(encoder, CONTROL_PEER_JOIN);
@@ -138,6 +161,10 @@ export function encodeControlFrame(message: ControlMessage): Uint8Array {
     case 'role-changed':
       encoding.writeVarUint(encoder, CONTROL_ROLE_CHANGED);
       encoding.writeVarUint(encoder, roleToByte(message.role));
+      break;
+    case 'room-state':
+      encoding.writeVarUint(encoder, CONTROL_ROOM_STATE);
+      encoding.writeVarUint(encoder, accessFlags(message.locked, message.isOwner));
       break;
     case 'error':
       encoding.writeVarUint(encoder, CONTROL_ERROR);
@@ -199,7 +226,15 @@ function readControl(decoder: decoding.Decoder): ControlMessage | null {
       const count = decoding.readVarUint(decoder);
       const peers: number[] = [];
       for (let i = 0; i < count; i++) peers.push(decoding.readVarUint(decoder));
-      return { kind: 'hello', connId, role, peers };
+      const flags = decoding.hasContent(decoder) ? decoding.readVarUint(decoder) : 0;
+      return {
+        kind: 'hello',
+        connId,
+        role,
+        peers,
+        locked: (flags & FLAG_LOCKED) !== 0,
+        isOwner: (flags & FLAG_OWNER) !== 0,
+      };
     }
     case CONTROL_PEER_JOIN:
       return { kind: 'peer-join', connId: decoding.readVarUint(decoder) };
@@ -209,6 +244,14 @@ function readControl(decoder: decoding.Decoder): ControlMessage | null {
       return { kind: 'presence-request' };
     case CONTROL_ROLE_CHANGED:
       return { kind: 'role-changed', role: byteToRole(decoding.readVarUint(decoder)) };
+    case CONTROL_ROOM_STATE: {
+      const flags = decoding.readVarUint(decoder);
+      return {
+        kind: 'room-state',
+        locked: (flags & FLAG_LOCKED) !== 0,
+        isOwner: (flags & FLAG_OWNER) !== 0,
+      };
+    }
     case CONTROL_ERROR: {
       const code = decoding.readVarString(decoder);
       const message = decoding.readVarString(decoder);

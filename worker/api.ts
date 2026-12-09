@@ -4,6 +4,7 @@ import * as garmin from '../api/garmin';
 import * as preview from '../api/preview';
 import { renderRoomMeta } from '../api/room-meta';
 import * as routeEndpoint from '../api/route';
+import { handleBillingRequest } from './billing/routes';
 import type { Env } from './env';
 import { crawlerRoomId } from './lib/crawler';
 import { withSecurityHeaders } from './lib/headers';
@@ -93,6 +94,10 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
       rewritten.searchParams.set('action', action);
       return dispatch(garmin, new Request(rewritten, request));
     }
+
+    // /api/me/entitlements and /api/billing/* (worker/billing/routes.ts)
+    const billing = await handleBillingRequest(request, env);
+    if (billing) return billing;
 
     if (pathname === '/api/og') {
       return request.method === 'GET'

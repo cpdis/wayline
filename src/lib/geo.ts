@@ -395,3 +395,73 @@ export function findClosestSegmentIndex(
   if (bestIdx === -1) return null;
   return { segmentIndex: bestIdx, distanceMeters: bestDist };
 }
+
+export const METERS_PER_MILE = 1609.344;
+
+/** Length of one display unit (1 km or 1 mi) in metres. */
+export function distanceUnitMeters(unit: DistanceUnit): number {
+  return unit === 'mi' ? METERS_PER_MILE : 1000;
+}
+
+export interface DistanceMarker {
+  lng: number;
+  lat: number;
+  /** Whole units from the start: 1 for the first kilometre (or mile), 2 for the second, ... */
+  count: number;
+}
+
+/** Hard cap so a pathological route (e.g. thousands of km) cannot flood the map source. */
+const MAX_DISTANCE_MARKERS = 5000;
+
+/**
+ * Positions of the 1, 2, 3 ... km (or mi) points along a route, interpolated along the routed
+ * geometry with cumulative haversine distance across segments (the same measure as the elevation
+ * drawer). A segment's first point repeating the previous segment's last point adds nothing. No
+ * marker at 0; a marker exactly at the end is included.
+ */
+export function buildDistanceMarkers(
+  segments: readonly { coords: readonly (readonly number[])[] }[],
+  unit: DistanceUnit
+): DistanceMarker[] {
+  const step = distanceUnitMeters(unit);
+  const out: DistanceMarker[] = [];
+  let prevLng = 0;
+  let prevLat = 0;
+  let hasPrev = false;
+  let travelled = 0;
+
+  for (const seg of segments) {
+    for (const pt of seg.coords) {
+      const lng = pt[0];
+      const lat = pt[1];
+      if (lng === undefined || lat === undefined || !Number.isFinite(lng) || !Number.isFinite(lat)) {
+        continue;
+      }
+      if (!hasPrev) {
+        prevLng = lng;
+        prevLat = lat;
+        hasPrev = true;
+        continue;
+      }
+      const d = haversineMeters(prevLng, prevLat, lng, lat);
+      if (d > 0) {
+        // Targets are count * step (not a running sum), so positions do not drift on long routes.
+        // 1 µm of slack so a marker exactly at a vertex (or the route's end) is not lost to rounding.
+        const reach = travelled + d + 1e-6;
+        for (let nextAt = (out.length + 1) * step; nextAt <= reach; nextAt = (out.length + 1) * step) {
+          if (out.length >= MAX_DISTANCE_MARKERS) break;
+          const t = Math.min(1, (nextAt - travelled) / d);
+          out.push({
+            lng: prevLng + (lng - prevLng) * t,
+            lat: prevLat + (lat - prevLat) * t,
+            count: out.length + 1,
+          });
+        }
+        travelled += d;
+      }
+      prevLng = lng;
+      prevLat = lat;
+    }
+  }
+  return out;
+}

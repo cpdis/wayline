@@ -105,6 +105,9 @@ describe('room session presence wiring', () => {
       connectionState: 'connected',
       synced: true,
       role: 'edit',
+      locked: false,
+      isOwner: false,
+      stale: false,
       fatalError: null,
     });
     session.destroy();

@@ -1671,6 +1671,79 @@ a,
   line-height: 1.3;
 }
 
+/* Share popover (lock, view link, co-edit invite) — reuses the spice popover rows */
+.share-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.share-popover {
+  width: 272px;
+  margin-top: 6px;
+  margin-right: -6px;
+}
+
+.share-popover .spice-toggle-row:disabled {
+  cursor: progress;
+}
+
+.share-popover .spice-actions {
+  margin-top: 3px;
+}
+
+.spice-option-icon.share-icon {
+  background: var(--surface-hover);
+  color: var(--ink-950);
+}
+
+.share-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ink-500);
+}
+
+.share-note svg {
+  flex-shrink: 0;
+}
+
+.pro-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+
+/* Shown in place of editing controls for view-role clients */
+.view-only-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-hover);
+  color: var(--ink-500);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.title-input:read-only {
+  cursor: default;
+}
+
 .mobile-mode-chip {
   height: 28px;
   padding: 0 9px;
@@ -1733,6 +1806,17 @@ a,
     left: 50%;
     transform: translateX(-50%);
     width: min(300px, calc(100vw - 24px));
+  }
+}
+
+/* The Share button sits near the right edge on phones: anchor its popover to the HUD's edge
+   (past the export button) instead of centring it on the button. */
+@media (max-width: 600px) {
+  .share-popover {
+    left: auto;
+    right: -46px;
+    transform: none;
+    margin-right: 0;
   }
 }
 
@@ -2209,6 +2293,13 @@ a,
   text-decoration: underline;
 }
 
+.privacy-section .terms-placeholder {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--warning);
+  background: var(--warning-soft);
+}
+
 /* ---------- My Routes Button & Saved Routes Modal ---------- */
 
 .brand-mark-btn {
@@ -2551,5 +2642,251 @@ a,
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Route Library (My Routes search, folders, tags) ---------- */
+
+.modal-header h2 {
+  white-space: nowrap;
+}
+
+.library-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.library-search {
+  position: relative;
+}
+
+.library-search svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-400);
+  pointer-events: none;
+}
+
+.library-search .text-input {
+  padding-left: 31px;
+  height: 34px;
+}
+
+.library-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+
+.library-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.library-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-solid);
+  color: var(--ink-600);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease);
+}
+
+.library-chip:hover {
+  background: var(--ink-50);
+  color: var(--ink-950);
+}
+
+.library-chip.active {
+  background: var(--ink-950);
+  border-color: var(--ink-950);
+  color: var(--surface-solid);
+}
+
+.library-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.library-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-solid);
+  color: var(--ink-800);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.route-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-100);
+  color: var(--ink-600);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.route-tag.folder {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.route-tag.unsynced {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.route-library-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: -2px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  background: var(--ink-50);
+}
+
+.route-library-editor .text-input {
+  height: 32px;
+  font-size: 12.5px;
+}
+
+.library-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* ---------- Route Import Dialog & Drop Target ---------- */
+
+.import-file-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hairline);
+  background: var(--ink-50);
+}
+
+.import-file-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-950);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-error {
+  display: flex;
+  gap: 8px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+
+.import-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-solid);
+  color: var(--ink-600);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 120ms var(--ease), background 120ms var(--ease);
+}
+
+.import-mode-option svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.import-mode-option:hover {
+  border-color: var(--border-strong);
+}
+
+.import-mode-option.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.import-mode-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.import-mode-text strong {
+  font-size: 13px;
+  color: var(--ink-950);
+}
+
+.import-warnings {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.track-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--backdrop-scrim);
+  border: 3px dashed var(--accent);
+  pointer-events: none;
+  animation: fadeIn 120ms ease;
+}
+
+.track-drop-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-modal);
+  font-size: 13.5px;
+}
+
+@media (max-width: 440px) {
+  .routes-import-label {
+    display: none;
   }
 }

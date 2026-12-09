@@ -20,9 +20,12 @@ import {
   RoomDocumentContext,
   RoomPresenceStoreContext,
   sanitizeHexColor,
+  type AppendWaypointInput,
   type MutablePresenceStore,
   type RoomActionsContextValue,
   type RoomDocumentContextValue,
+  INERT_ROOM_ACCESS,
+  INERT_ROOM_ACCESS_ACTIONS,
 } from './RoomContext';
 
 interface LocalDocState {
@@ -565,6 +568,18 @@ export function LocalRoomShell({
     [updateTargetWaypoints]
   );
 
+  // One commit, so one undo step and one broadcast for the whole batch.
+  const appendWaypoints = useCallback(
+    (points: AppendWaypointInput[]) => {
+      if (points.length === 0) return;
+      updateTargetWaypoints((list) => [
+        ...list,
+        ...points.map((p) => ({ id: createId('wp'), lng: p.lng, lat: p.lat, modeFromPrev: p.mode })),
+      ]);
+    },
+    [updateTargetWaypoints]
+  );
+
   const insertWaypointAt = useCallback(
     (index: number, lng: number, lat: number, mode?: RoutingMode) => {
       updateTargetWaypoints((list, d) => {
@@ -805,6 +820,8 @@ export function LocalRoomShell({
   const docValue: RoomDocumentContextValue = useMemo(
     () => ({
       roomId,
+      // This transport never locks: everyone edits and the owner actions are inert.
+      ...INERT_ROOM_ACCESS,
       transportMode: 'local',
       connectionState: 'local',
       meta: doc.meta,
@@ -846,6 +863,7 @@ export function LocalRoomShell({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
@@ -861,6 +879,7 @@ export function LocalRoomShell({
       deleteComment,
       undo,
       redo,
+      ...INERT_ROOM_ACCESS_ACTIONS,
     }),
     [
       updatePresence,
@@ -876,6 +895,7 @@ export function LocalRoomShell({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,

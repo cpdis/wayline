@@ -5,8 +5,10 @@ import {
   encryptCookiePayload,
   generateOAuthState,
   generatePkcePair,
+  openAccountTokens,
   pkceChallengeFor,
   sanitizeReturnTo,
+  sealAccountTokens,
   timingSafeStringEqual,
 } from './_garminCrypto.js';
 
@@ -151,5 +153,70 @@ describe('garminCrypto helpers', () => {
     expect(sanitizeReturnTo('https://evil.example/phish')).toBe('/');
     expect(sanitizeReturnTo('/\\evil.example')).toBe('/');
     expect(sanitizeReturnTo('')).toBe('/');
+  });
+});
+
+/** Independent node:crypto implementation of the `garmin_connections.encrypted_tokens` format. */
+function referenceAccountKey(secret: string): Buffer {
+  return Buffer.from(
+    nodeCrypto.hkdfSync(
+      'sha256',
+      Buffer.from(secret, 'utf8'),
+      Buffer.from('wayline-garmin-account-v1', 'utf8'),
+      Buffer.from('garmin_connections.encrypted_tokens', 'utf8'),
+      32
+    )
+  );
+}
+
+function referenceAccountOpen(sealed: string, secret: string, userId: string): unknown {
+  const raw = Buffer.from(sealed.replace(/^v1\./, ''), 'base64url');
+  const decipher = nodeCrypto.createDecipheriv(
+    'aes-256-gcm',
+    referenceAccountKey(secret),
+    raw.subarray(0, 12)
+  );
+  decipher.setAAD(Buffer.from(`wayline:garmin_connections:v1:${userId}`, 'utf8'));
+  decipher.setAuthTag(raw.subarray(12, 28));
+  return JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8'));
+}
+
+describe('garminCrypto account tokens', () => {
+  const secret = 'test-secret-key-material';
+  const userA = '11111111-1111-4111-8111-111111111111';
+  const userB = '22222222-2222-4222-8222-222222222222';
+  const tokens = { accessToken: 'tok_123', refreshToken: 'ref_456', expiresAt: 1, refreshExpiresAt: 2 };
+
+  it('round-trips and matches an independent node:crypto implementation', async () => {
+    const sealed = await sealAccountTokens(tokens, secret, userA);
+    expect(sealed).toMatch(/^v1\.[A-Za-z0-9_-]+$/);
+    expect(sealed).not.toContain('tok_123');
+    expect(await openAccountTokens(sealed, secret, userA)).toEqual(tokens);
+    expect(referenceAccountOpen(sealed, secret, userA)).toEqual(tokens);
+  });
+
+  it('binds the value to the user id (a row moved to another user does not open)', async () => {
+    const sealed = await sealAccountTokens(tokens, secret, userA);
+    expect(await openAccountTokens(sealed, secret, userB)).toBeNull();
+    expect(() => referenceAccountOpen(sealed, secret, userB)).toThrow();
+    expect(await openAccountTokens(sealed, secret, userA.toUpperCase())).toEqual(tokens);
+  });
+
+  it('rejects wrong secrets, tampering and unknown versions', async () => {
+    const sealed = await sealAccountTokens(tokens, secret, userA);
+    expect(await openAccountTokens(sealed, 'wrong-secret', userA)).toBeNull();
+    expect(await openAccountTokens(`${sealed.slice(0, -4)}AAAA`, secret, userA)).toBeNull();
+    expect(await openAccountTokens(sealed.replace(/^v1\./, 'v2.'), secret, userA)).toBeNull();
+    expect(await openAccountTokens(sealed.replace(/^v1\./, ''), secret, userA)).toBeNull();
+    expect(await openAccountTokens('', secret, userA)).toBeNull();
+  });
+
+  it('uses a different key from the cookie key', async () => {
+    // A cookie value is not a valid account value and the reverse, even ignoring the AAD.
+    const cookie = await encryptCookiePayload(tokens, secret);
+    expect(await openAccountTokens(`v1.${cookie}`, secret, userA)).toBeNull();
+    const sealed = await sealAccountTokens(tokens, secret, userA);
+    expect(await decryptCookiePayload(sealed.slice(3), secret)).toBeNull();
+    expect(referenceAccountKey(secret).equals(legacyKey(secret))).toBe(false);
   });
 });

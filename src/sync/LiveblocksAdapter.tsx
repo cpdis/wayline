@@ -40,10 +40,13 @@ import {
   RoomDocumentContext,
   RoomPresenceStoreContext,
   sanitizeHexColor,
+  type AppendWaypointInput,
   type ConnectionState,
   type MutablePresenceStore,
   type RoomActionsContextValue,
   type RoomDocumentContextValue,
+  INERT_ROOM_ACCESS,
+  INERT_ROOM_ACCESS_ACTIONS,
 } from './RoomContext';
 
 const MAX_SYNCED_SEGMENTS = 120;
@@ -483,6 +486,43 @@ function LiveblocksBridge({
     [addWaypointMut]
   );
 
+  // One mutation, so Liveblocks records the whole batch as a single history (undo) entry.
+  const appendWaypointsMut = useMutation(
+    ({ storage }, variantId: string, points: AppendWaypointInput[]) => {
+      if (points.length === 0) return;
+      const added: Waypoint[] = points.map((p) => ({
+        id: createId('wp'),
+        lng: p.lng,
+        lat: p.lat,
+        modeFromPrev: p.mode,
+      }));
+
+      if (variantId === MAIN_VARIANT_ID) {
+        const byId = storage.get('waypointsById');
+        for (const wp of added) byId.set(wp.id, wp);
+        const order = ensureWaypointOrderList(storage);
+        for (const wp of added) order.push(wp.id);
+        return;
+      }
+
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      varMap.set(variantId, {
+        ...existing,
+        waypoints: [...existing.waypoints, ...added],
+      });
+    },
+    []
+  );
+
+  const appendWaypoints = useCallback(
+    (points: AppendWaypointInput[]) => {
+      appendWaypointsMut(activeVariantIdRef.current, points);
+    },
+    [appendWaypointsMut]
+  );
+
   const insertWaypointAtMut = useMutation(
     (
       { storage },
@@ -866,6 +906,8 @@ function LiveblocksBridge({
   const docValue: RoomDocumentContextValue = useMemo(
     () => ({
       roomId,
+      // This transport never locks: everyone edits and the owner actions are inert.
+      ...INERT_ROOM_ACCESS,
       transportMode: 'liveblocks',
       connectionState,
       meta,
@@ -910,6 +952,7 @@ function LiveblocksBridge({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
@@ -925,6 +968,7 @@ function LiveblocksBridge({
       deleteComment,
       undo,
       redo,
+      ...INERT_ROOM_ACCESS_ACTIONS,
     }),
     [
       updatePresence,
@@ -940,6 +984,7 @@ function LiveblocksBridge({
       deleteVariant,
       adoptVariantAsMain,
       addWaypoint,
+      appendWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,

@@ -67,6 +67,10 @@
 6. **Server-side limits the plan left to the client.** The SPA writes `saved_routes` directly with supabase-js, so limits must live in Postgres: a `BEFORE INSERT` trigger enforcing the free cap and Pro-only `folder`/`tags`, which explicitly allows upserts of rows that already exist (BEFORE INSERT fires even when `ON CONFLICT` turns into an update). Same pattern for `heatmap_tracks` (Pro-only insert, per-user row and size caps) so free users cannot fill the database.
 7. **JWT verification.** JWKS only works if the Supabase project uses asymmetric signing keys. Verify with `jose` against JWKS when the token is ES256/RS256; otherwise fall back to `GET /auth/v1/user`. Validate `iss`, `aud`, `exp`.
 8. **Migrations live in `supabase/migrations/`** and are applied by the owner; the repo currently has no schema history.
+9. **Where the Phase 2 implementation differs from Part B** (Part B is left as written; read it with these):
+   - *Co-edit invite (Part B Wave 1 item 2):* the link is `/r/<roomId>#edit=<token>`, a URL fragment, not `?edit=<signedEditToken>`. The token is random, not signed; the room stores only its hash (`room_meta.edit_token_hash`, plus `edit_token_gen` so a reset cuts off old links), not a `view_token_hash`. `?mode=view` is a UI hint only, as A3.8 says.
+   - *Polar events (Part B 3.3 lists Lemon Squeezy's):* the webhook applies `subscription.created`, `.updated`, `.active`, `.canceled`, `.uncanceled`, `.revoked`, `.past_due`, `.cycled`, `.paused`, `.resumed` (each carries the subscription object), and `order.refunded` (a full refund revokes Pro; partial refunds are ignored). Everything else is acknowledged and ignored.
+   - *Polar product variables:* `POLAR_FOUNDING_PRODUCT_ID` and `POLAR_STANDARD_PRODUCT_ID` (the allow-list) plus `POLAR_SERVER` (`sandbox` | `production`) replace the `POLAR_PRO_PRODUCT_IDS` named in D1.
 
 ## A6. Wave 1 corrections
 
@@ -99,6 +103,12 @@
 
 **Wave 3**
 10. Apply to Garmin for Activity API access, update the Garmin app description, then set the flag.
+
+## A9. Owner additions (2026-12-08)
+
+1. **Append an imported file to the existing route.** The import dialog gains a third destination, "Add to the end of this route", next to "becomes the main route" (empty room) and "new variant". The track is joined to the active route (Main or the active variant). Remix appends its keypoints as normally routed waypoints; Exact Trace appends its anchors as `manual` legs whose exact geometry is cached before the waypoints are written. The connector from the route's end to the file's start is routed with the room's default mode ("Route the gap", the default; a `manual` default routes on trails) or drawn straight ("Straight line"); under about 30 m the file snaps on with no connector and no question. When the file's end is nearer the route's end than its start, the dialog offers to reverse it (on by default). The whole append is one new room action, `appendWaypoints`, so it is one undo step on every transport. Pro, like import; hidden in view-only rooms.
+2. **Distance markers, free for everyone.** Numbered markers every 1 km or 1 mi (following the distance unit setting) along the active route, interpolated along the routed geometry, thinned out at low zoom, in the route colour on all basemaps. On by default with a per-device toggle in the map controls. Not a Pro feature.
+3. **Personal heatmap input.** The personal heatmap accepts individual `.gpx` and `.fit` files as well as ZIP exports. Same client-side parsing, privacy trim and simplification as the ZIP path (Part B Wave 3 item 9).
 
 ---
 

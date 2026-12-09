@@ -3,8 +3,13 @@
  * Two-browser check of the Cloudflare realtime transport against a local Worker.
  *
  *   VITE_SYNC_TRANSPORT=cloudflare npx vite build
- *   npx wrangler dev --port 8787 --var ADMIN_TOKEN:e2e-admin-token
+ *   npx wrangler dev --port 8787 --var ADMIN_TOKEN:e2e-admin-token \
+ *     --var ROOM_TICKET_SECRET:local-e2e-secret --var ROOM_TEST_AUTH:1
  *   node scripts/e2e-browser.mjs [http://localhost:8787] [--screenshots <dir>]
+ *
+ * The last two vars enable the locking / view-only section (tickets, plus the loopback-only
+ * `Bearer test:<userId>:<plan>` identity the script uses to act as the room's Pro owner). Without
+ * them that section is skipped and the rest runs against the Phase 1 fallback.
  *
  * Needs Playwright resolvable from Node (it is not a dependency of this repo).
  */
@@ -56,7 +61,7 @@ async function eventually(fn, label, timeoutMs = 8000) {
   }
 }
 
-async function openUser(browser, name, color) {
+async function openUser(browser, name, color, target = `/r/${ROOM}`) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.addInitScript(
     ([profile]) => {
@@ -71,14 +76,161 @@ async function openUser(browser, name, color) {
   const page = await context.newPage();
   const consoleErrors = [];
   const sockets = [];
+  const requests = [];
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
   page.on('websocket', (ws) => sockets.push(ws.url()));
   page.on('request', (req) => {
+    requests.push(req.url());
     if (req.url().includes('liveblocks')) consoleErrors.push(`unexpected Liveblocks request: ${req.url()}`);
   });
-  await page.goto(`${BASE}/r/${ROOM}`);
+  await page.goto(target.startsWith('http') ? target : `${BASE}${target}`);
   await page.waitForSelector('#course-title-input', { timeout: 20_000 });
-  return { name, context, page, consoleErrors, sockets };
+  return { name, context, page, consoleErrors, sockets, requests };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Locking / view-only. The script plays the room's signed-in Pro owner over HTTP (the browser has
+// no Supabase session locally); the pages are anonymous guests.
+
+const OWNER_ID = '3f0c9a52-7d1e-4b7a-9d55-0c1f6f1f2a10';
+
+async function ownerApi(action, body = {}) {
+  const res = await fetch(`${BASE}/api/rooms/${ROOM}/${action}`, {
+    method: 'POST',
+    headers: { Origin: BASE, 'Content-Type': 'application/json', Authorization: `Bearer test:${OWNER_ID}:pro` },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+const storedAccess = (user) =>
+  user.page.evaluate((room) => JSON.parse(localStorage.getItem('wayline:room-access:v1') ?? '{}')[room] ?? {}, ROOM);
+
+/** Ids of controls that change the route; none may exist for a view-role page. */
+const EDIT_CONTROLS = [
+  '#mode-trail-btn', '#mode-direct-btn', '#mode-manual-btn', '#tool-select-btn', '#tool-comment-btn',
+  '#action-undo-btn', '#action-redo-btn', '#action-reverse-btn', '#action-outback-btn', '#action-loop-btn',
+  '#action-clear-btn', '#branch-variant-btn', '#spice-menu-btn', '#chaos-mode-btn',
+];
+
+async function editControlsPresent(user) {
+  const found = [];
+  for (const selector of EDIT_CONTROLS) {
+    if ((await user.page.locator(selector).count()) > 0) found.push(selector);
+  }
+  return found;
+}
+
+const isViewOnlyUi = async (user) =>
+  (await user.page.locator('#view-only-indicator').count()) === 1 && (await editControlsPresent(user)).length === 0;
+const isEditUi = async (user) =>
+  (await user.page.locator('#view-only-indicator').count()) === 0 && (await user.page.locator('#mode-manual-btn').count()) === 1;
+
+async function accessSection(browser, alice, bob) {
+  console.log('\nLocking and view-only');
+  const probe = await fetch(`${BASE}/api/rooms/${ROOM}/ticket`, {
+    method: 'POST',
+    headers: { Origin: BASE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: 'usr_probe01' }),
+  }).then((r) => r.json());
+  const testAuth = (await ownerApi('unlock')).status !== 401;
+  if (probe.ticket === null || !testAuth) {
+    console.log('  (skipped: start wrangler with --var ROOM_TICKET_SECRET:… --var ROOM_TEST_AUTH:1)');
+    return;
+  }
+
+  check('every room socket was opened with a ticket and nothing else', [...alice.sockets, ...bob.sockets].every((u) => /\/ws\?ticket=v1\.[\w-]+\.[\w-]+$/.test(u)), alice.sockets.join());
+  const creatorSecret = (await storedAccess(alice)).creatorSecret;
+  check('the browser that created the room kept a creator secret', typeof creatorSecret === 'string' && creatorSecret.length >= 43);
+  check('a browser that joined later kept none', (await storedAccess(bob)).creatorSecret === undefined);
+
+  // Two waypoints so the export stays available throughout.
+  await clickMap(alice, 760, 520);
+  await eventually(async () => (await exportDoc()).waypointOrder.length === 2, 'second waypoint');
+
+  await bob.page.evaluate(() => {
+    window.waylineUpgradeEvents = [];
+    window.addEventListener('wayline:upgrade', (e) => window.waylineUpgradeEvents.push(e.detail?.feature));
+  });
+  // This build has no Supabase client, so the host has no billing: Pro controls must be hidden
+  // rather than shown and dead. Share stays the one-click copy it is on Liveblocks.
+  check('without billing, Share is a plain copy button (no popover, no Pro lock row)', (await bob.page.locator('#share-link-btn').getAttribute('aria-haspopup')) === null);
+  await bob.page.locator('#share-link-btn').click();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  check('…clicking it opens no popover and asks nobody to upgrade', (await bob.page.locator('.share-popover, #lock-room-toggle').count()) === 0 && JSON.stringify(await bob.page.evaluate(() => window.waylineUpgradeEvents)) === '[]');
+  check('…and does not lock the room', await isEditUi(bob));
+  if (SHOT_DIR) await bob.page.screenshot({ path: `${SHOT_DIR}/share-guest-no-billing.png` });
+
+  const rival = await fetch(`${BASE}/api/rooms/${ROOM}/lock`, { method: 'POST', headers: { Origin: BASE, Authorization: 'Bearer test:9b2d6c1e-0a4f-4e0b-8a3c-5d7e9f1a2b3c:pro' } });
+  check('a Pro user without the creator secret cannot lock this room', rival.status === 403);
+  const locked = await ownerApi('lock', { creatorSecret });
+  check('the Pro creator locks the room', locked.status === 200 && locked.body.locked === true && locked.body.claimed === true, JSON.stringify(locked));
+
+  check('both open pages turn view-only live: indicator shown, no editing controls', await eventually(async () => (await isViewOnlyUi(alice)) && (await isViewOnlyUi(bob)), 'view-only UI'), (await editControlsPresent(bob)).join());
+  check('title is read-only and sport is disabled', (await bob.page.locator('#course-title-input').getAttribute('readonly')) !== null && (await bob.page.locator('#sport-run-btn').isDisabled()));
+  check('no "tap to start" hint or draw cursor for a viewer', (await bob.page.locator('.empty-hint').count()) === 0 && (await bob.page.locator('.map-root.cursor-draw').count()) === 0);
+  if (SHOT_DIR) await bob.page.screenshot({ path: `${SHOT_DIR}/view-only.png` });
+
+  const before = JSON.stringify(await exportDoc());
+  const markersBefore = await markers(bob);
+  await clickMap(bob, 560, 560);
+  await clickMap(bob, 900, 300);
+  const box = await bob.page.locator('.waypoint-marker').first().boundingBox();
+  await bob.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await bob.page.mouse.down();
+  await bob.page.mouse.move(box.x + 120, box.y + 90, { steps: 8 });
+  await bob.page.mouse.up();
+  await bob.page.locator('.waypoint-marker').first().click({ force: true });
+  await bob.page.keyboard.press('Control+z');
+  await bob.page.keyboard.press('c');
+  await clickMap(bob, 640, 600);
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  check('a viewer cannot add a waypoint by clicking the map', (await markers(bob)) === markersBefore && (await markers(alice)) === markersBefore);
+  check('nor drag one, open its edit menu, undo, or drop a comment', (await bob.page.locator('.wp-menu, .comment-popover').count()) === 0);
+  check('the server document is untouched by all of that', JSON.stringify(await exportDoc()) === before);
+  check('the page stayed connected and never reloaded its session', (await bob.page.locator('.sync-dot.connected').count()) === 1 && bob.sockets.length === 1, String(bob.sockets.length));
+
+  check('viewing tools remain: fit route, zoom, export', (await bob.page.locator('#action-fit-btn').count()) === 1 && !(await bob.page.locator('#export-gpx-btn').isDisabled()));
+  await bob.page.locator('#export-gpx-btn').click();
+  check('export opens for a viewer with the GPX download enabled', await eventually(async () => (await bob.page.locator('#confirm-download-gpx-btn').count()) >= 1 && !(await bob.page.locator('#confirm-download-gpx-btn').first().isDisabled()), 'export modal'));
+  const download = bob.page.waitForEvent('download', { timeout: 8000 }).catch(() => null);
+  await bob.page.locator('#confirm-download-gpx-btn').first().click();
+  const file = await download;
+  check('a viewer can download the GPX', file !== null && /\.gpx$/i.test(file.suggestedFilename()), file?.suggestedFilename());
+  await bob.page.keyboard.press('Escape');
+  if ((await bob.page.locator('.modal-backdrop').count()) > 0) await bob.page.locator('.modal-backdrop').click({ position: { x: 5, y: 5 } });
+
+  await bob.page.locator('#share-link-btn').click();
+  check('Share for a locked-out guest: copy link plus a "locked by the owner" note, no lock toggle', (await bob.page.locator('#share-copy-link-btn').count()) === 1 && (await bob.page.locator('#share-locked-note').count()) === 1 && (await bob.page.locator('#lock-room-toggle').count()) === 0);
+  await bob.page.keyboard.press('Escape');
+
+  const carol = await openUser(browser, 'Carol', '#16A34A');
+  check('a guest opening the locked room starts view-only and sees the route', (await eventually(() => isViewOnlyUi(carol), 'carol view-only')) && (await markers(carol)) === markersBefore);
+  await carol.context.close();
+
+  const invite = await ownerApi('invite');
+  const token = invite.body.editToken;
+  check('owner mints a co-edit invite link with the token in the fragment', invite.status === 200 && invite.body.inviteUrl === `${BASE}/r/${ROOM}#edit=${token}`, JSON.stringify(invite.body));
+  const dave = await openUser(browser, 'Dave', '#7C3AED', invite.body.inviteUrl);
+  check('the invite holder can edit the locked room', await eventually(() => isEditUi(dave), 'dave edit UI'));
+  check('the token was stripped from the address bar', dave.page.url() === `${BASE}/r/${ROOM}`, dave.page.url());
+  check('…kept in this browser for the room', (await storedAccess(dave)).editToken === token);
+  check('…and never put in a request URL or the socket URL', ![...dave.requests, ...dave.sockets].some((u) => u.includes(token)));
+  await dave.page.locator('#mode-manual-btn').click();
+  await clickMap(dave, 560, 560);
+  check('the invite holder\'s waypoint lands and shows for the viewers', await eventually(async () => (await markers(bob)) === markersBefore + 1 && (await exportDoc()).waypointOrder.length === markersBefore + 1, 'dave waypoint'));
+
+  await dave.page.goto(`${BASE}/r/${ROOM}?mode=view`);
+  await dave.page.waitForSelector('#course-title-input');
+  check('?mode=view opens read-only even for someone who can edit', await eventually(() => isViewOnlyUi(dave), 'mode=view'));
+  await dave.context.close();
+
+  const unlocked = await ownerApi('unlock');
+  check('owner unlocks', unlocked.status === 200 && unlocked.body.locked === false);
+  check('editing controls come back live for the guests', await eventually(async () => (await isEditUi(alice)) && (await isEditUi(bob)), 'edit UI restored'));
+  await clickMap(bob, 900, 300);
+  check('…and their edits land again', await eventually(async () => (await exportDoc()).waypointOrder.length === markersBefore + 2, 'bob waypoint after unlock'));
+  await eventually(async () => (await bob.page.locator('.avatar-chip').count()) === 2, 'guests left');
 }
 
 const markers = (user) => user.page.locator('.waypoint-marker').count();
@@ -166,6 +318,8 @@ async function main() {
     await alice.page.waitForSelector('#course-title-input');
     check('after reload Alice gets the persisted room', await eventually(async () => (await alice.page.inputValue('#course-title-input')) === 'Sunday Long Run' && (await markers(alice)) === 1, 'reload'));
     check('Bob sees exactly two avatars again (no ghost of the old tab)', await eventually(async () => (await bob.page.locator('.avatar-chip').count()) === 2, 'avatars after reload'));
+
+    await accessSection(browser, alice, bob);
 
     console.log('\nPresence and disconnect');
     await alice.page.mouse.move(400, 500);

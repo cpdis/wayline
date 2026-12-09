@@ -1,0 +1,237 @@
+/**
+ * HTTP side of room access (plan A3.8): the ticket endpoint every client calls before opening
+ * its WebSocket, and the owner endpoints (lock, unlock, invite, claim, release, access).
+ *
+ * Trust boundary: this file is where callers are identified. The Durable Object is only ever
+ * told a user id that came from a verified JWT and a Pro flag that came from the entitlement
+ * lookup; it never sees request headers, and nothing in a request body is treated as identity.
+ */
+import { ROOM_TICKET_TTL_MS } from '../../shared/protocol';
+import { checkRateLimit, isAllowedOrigin } from '../lib/guard';
+import { anonymousUserId, ticketSecret, type RoomEnv } from './access';
+import {
+  accessViewFor,
+  decideSocketRole,
+  isOwnerAction,
+  type OwnerAction,
+  type RoomAccessView,
+  type RoomLockState,
+} from './accessPolicy';
+import { sha256Hex } from './accessStore';
+import type { RoomIdentity } from './identity';
+import { newTicketClaims, signTicket } from './ticket';
+
+const NO_STORE = { 'Cache-Control': 'no-store' };
+const MAX_BODY_CHARS = 4096;
+/** Edit tokens and creator secrets are 43 base64url characters; allow some slack, nothing more. */
+const SECRET_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** What the room answers to POST /access. Internal to the Worker ↔ Durable Object hop. */
+export interface RoomAccessProbe {
+  initialized: boolean;
+  state: RoomLockState;
+  /** Generation of the presented edit token when it is the current one, else null. */
+  tokenGen: number | null;
+}
+
+/** What the room answers to POST /owner on success. */
+export interface RoomOwnerOutcome {
+  state: RoomLockState;
+  claimed: boolean;
+  /** The freshly minted edit-invite token (`invite` only). Shown to the owner once, never stored. */
+  token: string | null;
+}
+
+export interface TicketResponse extends RoomAccessView {
+  /** Null when the Worker runs without ROOM_TICKET_SECRET (local dev): connect without a ticket. */
+  ticket: string | null;
+  expiresInMs: number;
+  userId: string;
+  role: 'edit' | 'view';
+  signedIn: boolean;
+  /** The room did not exist yet: the caller's creator secret will be recorded when it connects. */
+  roomIsNew: boolean;
+  /** An edit token was presented but is not (or no longer) the room's invite: forget it. */
+  editTokenRejected: boolean;
+}
+
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return Response.json(body, { status, headers: { ...NO_STORE, ...headers } });
+}
+
+function methodNotAllowed(allow: string): Response {
+  return json({ error: 'Method not allowed' }, 405, { Allow: allow });
+}
+
+async function guard(request: Request, key: string, perMinute: number): Promise<Response | null> {
+  if (!isAllowedOrigin(request)) return json({ error: 'Forbidden origin' }, 403);
+  const rate = await checkRateLimit(request, key, perMinute);
+  if (!rate.allowed) {
+    return json({ error: 'Rate limit exceeded — please wait a moment and try again.' }, 429, {
+      'Retry-After': String(rate.retryAfterSec || 60),
+    });
+  }
+  return null;
+}
+
+/** Reads a small JSON object body. An empty body is an empty object; anything else malformed is null. */
+async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
+  let raw: string;
+  try {
+    raw = await request.text();
+  } catch {
+    return null;
+  }
+  if (raw.length > MAX_BODY_CHARS) return null;
+  if (raw.trim() === '') return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function secretField(body: Record<string, unknown>, name: string): string | null {
+  const value = body[name];
+  return typeof value === 'string' && SECRET_PATTERN.test(value) ? value : null;
+}
+
+async function askRoom<T>(room: DurableObjectStub, path: string, roomId: string, body: object): Promise<{ status: number; body: T }> {
+  const target = new URL(`https://room.internal/${path}`);
+  target.searchParams.set('room', roomId);
+  const res = await room.fetch(
+    new Request(target, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  );
+  return { status: res.status, body: (await res.json()) as T };
+}
+
+export async function handleTicket(
+  request: Request,
+  env: RoomEnv,
+  roomId: string,
+  room: DurableObjectStub,
+  identity: RoomIdentity
+): Promise<Response> {
+  if (request.method !== 'POST') return methodNotAllowed('POST');
+  const denied = await guard(request, 'room-ticket', 120);
+  if (denied) return denied;
+  const body = await readJsonObject(request);
+  if (!body) return json({ error: 'Malformed request body' }, 400);
+
+  const secret = ticketSecret(env);
+  // Without a ticket secret the socket is anonymous (Phase 1 fallback), so do not pretend otherwise.
+  const user = secret ? await identity.getUser(request, env) : null;
+  const editToken = secretField(body, 'editToken');
+  const creatorSecret = secretField(body, 'creatorSecret');
+
+  // The creator secret is not sent to the room here: only its digest travels, inside the ticket.
+  const probe = await askRoom<RoomAccessProbe>(room, 'access', roomId, {
+    editToken: secret ? editToken : null,
+  });
+  if (probe.status !== 200) return json({ error: 'Room unavailable' }, 503, { 'Retry-After': '5' });
+  const { initialized, state, tokenGen } = probe.body;
+
+  const facts = {
+    userId: user ? user.userId : anonymousUserId(body.uid),
+    verified: user !== null,
+    tokenGen,
+    viewOnly: body.mode === 'view',
+  };
+  const grant = decideSocketRole(state, facts);
+
+  let ticket: string | null = null;
+  if (secret) {
+    const creatorHash = !initialized && creatorSecret ? await sha256Hex(creatorSecret) : null;
+    ticket = await signTicket(newTicketClaims({ roomId, ...facts, ...grant, creatorHash }), secret);
+  }
+
+  const response: TicketResponse = {
+    ...accessViewFor(state, grant.isOwner),
+    ticket,
+    expiresInMs: ROOM_TICKET_TTL_MS,
+    userId: facts.userId,
+    role: grant.role,
+    signedIn: user !== null,
+    roomIsNew: !initialized,
+    editTokenRejected: editToken !== null && tokenGen === null && secret !== '',
+  };
+  return json(response);
+}
+
+export async function handleAccess(
+  request: Request,
+  env: RoomEnv,
+  roomId: string,
+  room: DurableObjectStub,
+  identity: RoomIdentity
+): Promise<Response> {
+  if (request.method !== 'GET') return methodNotAllowed('GET');
+  const denied = await guard(request, 'room-access', 60);
+  if (denied) return denied;
+  const user = await identity.getUser(request, env);
+  if (!user) return json({ error: 'Sign in required' }, 401, { 'WWW-Authenticate': 'Bearer' });
+
+  const [probe, isPro] = await Promise.all([
+    askRoom<RoomAccessProbe>(room, 'access', roomId, { editToken: null }),
+    identity.isPro(user.userId, env),
+  ]);
+  if (probe.status !== 200) return json({ error: 'Room unavailable' }, 503, { 'Retry-After': '5' });
+  const { state } = probe.body;
+  const isOwner = state.ownerUserId !== null && state.ownerUserId === user.userId;
+  return json({
+    ...accessViewFor(state, isOwner),
+    isPro,
+    lockingAvailable: ticketSecret(env) !== '',
+  });
+}
+
+export async function handleOwnerAction(
+  request: Request,
+  env: RoomEnv,
+  roomId: string,
+  room: DurableObjectStub,
+  identity: RoomIdentity,
+  action: OwnerAction
+): Promise<Response> {
+  if (request.method !== 'POST') return methodNotAllowed('POST');
+  const denied = await guard(request, 'room-owner', 60);
+  if (denied) return denied;
+  const user = await identity.getUser(request, env);
+  if (!user) return json({ error: 'Sign in required' }, 401, { 'WWW-Authenticate': 'Bearer' });
+  if (!ticketSecret(env)) {
+    // Without tickets no socket carries a verified identity, so a lock could not exempt its owner.
+    return json({ error: 'Room locking is not configured', code: 'locking_unavailable' }, 503);
+  }
+  const body = await readJsonObject(request);
+  if (!body) return json({ error: 'Malformed request body' }, 400);
+
+  const isPro = await identity.isPro(user.userId, env);
+  const result = await askRoom<RoomOwnerOutcome & { error?: string; code?: string }>(room, 'owner', roomId, {
+    action,
+    userId: user.userId,
+    isPro,
+    creatorSecret: secretField(body, 'creatorSecret'),
+  });
+  if (result.status !== 200) {
+    return json({ error: result.body.error ?? 'Request failed', code: result.body.code }, result.status);
+  }
+  const { state, claimed, token } = result.body;
+  const origin = new URL(request.url).origin;
+  return json({
+    ...accessViewFor(state, state.ownerUserId === user.userId),
+    claimed,
+    // The token rides in the fragment so it never reaches a server log or a Referer header.
+    ...(token ? { inviteUrl: `${origin}/r/${roomId}#edit=${token}`, editToken: token } : {}),
+  });
+}
+
+export function ownerActionFromPath(segment: string): OwnerAction | null {
+  return isOwnerAction(segment) ? segment : null;
+}
