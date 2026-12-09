@@ -2452,24 +2452,20 @@ a,
 
 /* ---------- Menu button, status and side menu ---------- */
 
+/* No fill or outline in any state: the button reads as part of the bar, and the chevron alone
+   carries hover and open. */
 .app-menu-btn {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   height: 34px;
-  padding: 0 5px 0 2px;
-  border: 1px solid transparent;
+  padding: 0 6px 0 3px;
+  border: 0;
   border-radius: 10px;
   background: transparent;
   color: var(--ink-700);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 120ms var(--ease), border-color 120ms var(--ease);
-}
-
-.app-menu-btn:hover {
-  background: var(--ink-50);
-  border-color: var(--border-hairline);
 }
 
 .app-menu-btn:active {
@@ -2481,17 +2477,15 @@ a,
   outline-offset: 2px;
 }
 
-/* Open state: the button stays lit while its menu hangs below it. */
-.app-menu-btn[aria-expanded='true'] {
-  background: var(--ink-50);
-  border-color: var(--border-hairline);
-}
-
 /* Chevron points right when closed and turns down while the menu is open. */
 .app-menu-btn-icon {
   color: var(--ink-500);
   flex-shrink: 0;
-  transition: transform 160ms var(--ease);
+  transition: transform 160ms var(--ease), color 120ms var(--ease);
+}
+
+.app-menu-btn:hover .app-menu-btn-icon {
+  color: var(--ink-800);
 }
 
 .app-menu-btn[aria-expanded='true'] .app-menu-btn-icon {
@@ -2527,6 +2521,11 @@ a,
 /* The bar rides above the menu's scrim, so the button shows its open state and closes it again. */
 .top-hud.menu-open {
   z-index: 51;
+}
+
+/* The pills are glass, so the scrim behind them would grey the bar. Solid keeps its colour. */
+.top-hud.menu-open .hud-pill {
+  background: var(--surface-solid);
 }
 
 /* Bleeds like .modal-backdrop so the scrim reaches behind iOS Safari's bars on phones. */
