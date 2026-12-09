@@ -18,6 +18,7 @@ import {
 import type { ApiKeysConfig, BasemapId } from '../types/route';
 import { getActiveMapProviderLabel } from '../lib/mapStyles';
 import { useRoomActions, useRoomDocument } from '../sync/RoomContext';
+import { MapDisplayOptions } from './MapDisplayOptions';
 
 interface FloatingToolsProps {
   basemap: BasemapId;
@@ -367,6 +368,7 @@ export const FloatingTools = memo(function FloatingTools({
               <Milestone size={14.5} />
               <span>Distance markers</span>
             </button>
+            <MapDisplayOptions layout="inline" />
           </div>
         )}
 
@@ -401,6 +403,7 @@ export const FloatingTools = memo(function FloatingTools({
           >
             <Milestone size={14} />
           </button>
+          <MapDisplayOptions layout="pill" />
         </div>
       </aside>
     </>

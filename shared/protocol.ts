@@ -6,6 +6,10 @@
  *   PRESENCE ↑ := varString(json)                              — client → server
  *   PRESENCE ↓ := varUint(connId) varString(json)              — server → client, connId stamped by the server
  *   CONTROL  ↓ := varUint(kind) …                              — server → client only
+ *   VOTE     ↑ := varString(variantId) varUint(on)             — client → server, edit AND view sockets
+ *   VOTES    ↓ := varUint(flags) varUint(n) n×(varString(variantId) varUint(count))
+ *                 varUint(m) m×varString(variantId)            — server → client; the m ids are the
+ *                                                                receiving socket's own votes
  *
  * Presence is deliberately NOT the Yjs Awareness protocol: awareness heartbeats every 15 s,
  * which would keep the Durable Object awake and defeat WebSocket hibernation.
@@ -17,9 +21,13 @@ import * as encoding from 'lib0/encoding';
 export const FRAME_SYNC = 0;
 export const FRAME_PRESENCE = 1;
 export const FRAME_CONTROL = 2;
-/** Reserved for Phase 2 (server-mediated variant votes). */
+/**
+ * Client → server: cast or withdraw this connection's vote for one variant (plan A3.3). Votes are
+ * not document writes: the room records them in SQLite under the identity on the socket, so
+ * view-role sockets may send this frame.
+ */
 export const FRAME_VOTE = 3;
-/** Reserved for Phase 2 (vote tallies broadcast by the server). */
+/** Server → client: voting mode, the tally per variant, and the receiving socket's own votes. */
 export const FRAME_VOTE_TALLY = 4;
 
 /** y-protocols/sync sub-types. */
@@ -44,6 +52,13 @@ export const MAX_FRAME_BYTES = 1024 * 1024;
 /** Largest presence payload (UTF-8 JSON) the server relays. */
 export const MAX_PRESENCE_BYTES = 4 * 1024;
 
+/** Variant ids are `var_<12 hex>` or `main`; anything longer is not a variant. */
+export const MAX_VARIANT_ID_CHARS = 64;
+/** A vote frame is a type byte, a short id and a flag: anything larger is not a vote. */
+export const MAX_VOTE_FRAME_BYTES = 96;
+/** Upper bound on the variants a votes frame may list (a decoder guard, not a product limit). */
+export const MAX_VOTE_TALLY_ENTRIES = 4096;
+
 export const CLOSE_FRAME_TOO_LARGE = 1009;
 
 export type RoomRole = 'edit' | 'view';
@@ -52,6 +67,15 @@ export const ERROR_FRAME_TOO_LARGE = 'frame_too_large';
 export const ERROR_DOC_TOO_LARGE = 'doc_too_large';
 export const ERROR_READ_ONLY = 'read_only';
 export const ERROR_BAD_FRAME = 'bad_frame';
+/**
+ * A vote frame was refused. Every such code starts with `vote_`; the room follows it with a
+ * fresh votes frame so an optimistic client can fall back to the server's state.
+ */
+export const ERROR_VOTE_DISABLED = 'vote_disabled';
+export const ERROR_VOTE_RATE_LIMITED = 'vote_rate_limited';
+export const ERROR_VOTE_UNKNOWN_VARIANT = 'vote_unknown_variant';
+export const ERROR_VOTE_LIMIT = 'vote_limit';
+export const VOTE_ERROR_PREFIX = 'vote_';
 
 /** How long a room ticket (POST /api/rooms/:id/ticket) stays valid. */
 export const ROOM_TICKET_TTL_MS = 60_000;
@@ -75,14 +99,26 @@ export type ControlMessage =
   | { kind: 'room-state'; locked: boolean; isOwner: boolean }
   | { kind: 'error'; code: string; message: string; retryable: boolean };
 
+/** What the room tells one socket about voting. `mine` is specific to the receiving socket. */
+export interface VotesMessage {
+  /** Voting mode is on. When off, `tallies` and `mine` are empty (the stored votes are kept). */
+  enabled: boolean;
+  /** Vote count per variant id (`main` for the Main route). Variants without votes are omitted. */
+  tallies: Record<string, number>;
+  /** Variant ids the receiving socket's identity has voted for. */
+  mine: string[];
+}
+
 export type ClientFrame =
   | { type: 'sync'; subType: SyncSubType; payload: Uint8Array }
-  | { type: 'presence'; payload: Uint8Array };
+  | { type: 'presence'; payload: Uint8Array }
+  | { type: 'vote'; variantId: string; on: boolean };
 
 export type ServerFrame =
   | { type: 'sync'; subType: SyncSubType; payload: Uint8Array }
   | { type: 'presence'; connId: number; json: string }
-  | { type: 'control'; message: ControlMessage };
+  | { type: 'control'; message: ControlMessage }
+  | ({ type: 'votes' } & VotesMessage);
 
 /** Cheap header inspection: never touches the payload. */
 export interface FrameHeader {
@@ -131,6 +167,33 @@ export function encodePresenceRelayFrame(connId: number, payload: Uint8Array): U
   encoding.writeVarUint(encoder, FRAME_PRESENCE);
   encoding.writeVarUint(encoder, connId);
   encoding.writeVarUint8Array(encoder, payload);
+  return encoding.toUint8Array(encoder);
+}
+
+/** Client → server: vote for (`on`) or withdraw a vote from (`!on`) one variant. */
+export function encodeVoteFrame(variantId: string, on: boolean): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, FRAME_VOTE);
+  encoding.writeVarString(encoder, variantId);
+  encoding.writeVarUint(encoder, on ? 1 : 0);
+  return encoding.toUint8Array(encoder);
+}
+
+const VOTES_FLAG_ENABLED = 1;
+
+/** Server → client. Tallies of zero are not written. */
+export function encodeVotesFrame(message: VotesMessage): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, FRAME_VOTE_TALLY);
+  encoding.writeVarUint(encoder, message.enabled ? VOTES_FLAG_ENABLED : 0);
+  const entries = Object.entries(message.tallies).filter(([, count]) => count > 0);
+  encoding.writeVarUint(encoder, entries.length);
+  for (const [variantId, count] of entries) {
+    encoding.writeVarString(encoder, variantId);
+    encoding.writeVarUint(encoder, count);
+  }
+  encoding.writeVarUint(encoder, message.mine.length);
+  for (const variantId of message.mine) encoding.writeVarString(encoder, variantId);
   return encoding.toUint8Array(encoder);
 }
 
@@ -211,6 +274,15 @@ export function decodeClientFrame(bytes: Uint8Array): ClientFrame | null {
       if (decoding.hasContent(decoder)) return null;
       return { type: 'presence', payload };
     }
+    if (type === FRAME_VOTE) {
+      // Strict, like every client frame: a vote is tiny and has exactly two fields.
+      if (bytes.byteLength > MAX_VOTE_FRAME_BYTES) return null;
+      const variantId = decoding.readVarString(decoder);
+      const on = decoding.readVarUint(decoder);
+      if (decoding.hasContent(decoder) || (on !== 0 && on !== 1)) return null;
+      if (variantId.length === 0 || variantId.length > MAX_VARIANT_ID_CHARS) return null;
+      return { type: 'vote', variantId, on: on === 1 };
+    }
     return null;
   } catch {
     return null;
@@ -263,6 +335,30 @@ function readControl(decoder: decoding.Decoder): ControlMessage | null {
   }
 }
 
+function readVotes(decoder: decoding.Decoder): ServerFrame & { type: 'votes' } {
+  const flags = decoding.readVarUint(decoder);
+  const count = decoding.readVarUint(decoder);
+  if (count > MAX_VOTE_TALLY_ENTRIES) throw new Error('Too many tallies');
+  const entries: [string, number][] = [];
+  for (let i = 0; i < count; i++) {
+    const variantId = decoding.readVarString(decoder);
+    entries.push([variantId, decoding.readVarUint(decoder)]);
+  }
+  const mineCount = decoding.readVarUint(decoder);
+  if (mineCount > MAX_VOTE_TALLY_ENTRIES) throw new Error('Too many votes');
+  const mine: string[] = [];
+  for (let i = 0; i < mineCount; i++) mine.push(decoding.readVarString(decoder));
+  // Anything after this point belongs to a later protocol revision and is ignored, the same way
+  // an older client stops reading `hello` before its trailing flags.
+  return {
+    type: 'votes',
+    enabled: (flags & VOTES_FLAG_ENABLED) !== 0,
+    // fromEntries defines own properties, so an id such as "__proto__" cannot reach a prototype.
+    tallies: Object.fromEntries(entries),
+    mine,
+  };
+}
+
 /** Decodes a frame sent by the server. Null when malformed or of an unknown (future) type. */
 export function decodeServerFrame(bytes: Uint8Array): ServerFrame | null {
   try {
@@ -278,6 +374,7 @@ export function decodeServerFrame(bytes: Uint8Array): ServerFrame | null {
       const message = readControl(decoder);
       return message ? { type: 'control', message } : null;
     }
+    if (type === FRAME_VOTE_TALLY) return readVotes(decoder);
     return null;
   } catch {
     return null;

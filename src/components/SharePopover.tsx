@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eye, Link2, Loader2, Lock, RefreshCw, UserPlus } from 'lucide-react';
+import { Eraser, Eye, Link2, Loader2, Lock, RefreshCw, UserPlus } from 'lucide-react';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { useRoomActions, useRoomDocument, type RoomAccessOutcome } from '../sync/RoomContext';
 
@@ -9,7 +9,7 @@ interface ShareControlProps {
   onNotify?: (message: string) => void;
 }
 
-type Busy = 'lock' | 'view' | 'invite' | 'reset' | null;
+type Busy = 'lock' | 'view' | 'invite' | 'reset' | 'voting' | 'clear-votes' | null;
 
 /** Small "View only" marker shown wherever editing controls are hidden. */
 export function ViewOnlyBadge({ className = '' }: { className?: string }) {
@@ -30,8 +30,8 @@ export function ViewOnlyBadge({ className = '' }: { className?: string }) {
  * the room link for everyone, and the lock, view link and co-edit invite for the room's Pro owner.
  */
 export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
-  const { accessControl, role, locked, isOwner } = useRoomDocument();
-  const { lockRoom, unlockRoom, getViewLink, getEditInviteLink } = useRoomActions();
+  const { accessControl, role, locked, isOwner, voting } = useRoomDocument();
+  const { lockRoom, unlockRoom, getViewLink, getEditInviteLink, setVotingEnabled, clearVotes } = useRoomActions();
   const { signedIn, isPro, billingAvailable } = useBilling();
 
   const [open, setOpen] = useState(false);
@@ -63,6 +63,47 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
   // cannot open, so the popover is skipped (one click copies the link, as on Liveblocks) unless
   // the room is locked or owned: an owner can always unlock, and guests see why they cannot edit.
   const withPopover = accessControl && (billingAvailable || locked || isOwner);
+
+  // Voting Mode: a Pro feature to turn on (voting itself is free for everyone in the room). Hidden
+  // where there is no billing or no server-side voting, and where someone else owns the room.
+  const showVoting = voting.supported && billingAvailable && !lockedBySomeoneElse;
+
+  const handleToggleVoting = async () => {
+    // The organizer who turned voting on may turn it off after their plan lapses, so an "off"
+    // request from any signed-in user is put to the server; everything else needs Pro (or the owner).
+    if (!signedIn || (!canManage && !voting.enabled)) {
+      openUpgrade('voting');
+      return;
+    }
+    if (busy) return;
+    const next = !voting.enabled;
+    setBusy('voting');
+    const outcome = await setVotingEnabled(next);
+    setBusy(null);
+    if (!outcome.ok) {
+      if (outcome.code === 'pro_required') openUpgrade('voting');
+      else notify(outcome.message);
+      return;
+    }
+    notify(
+      next
+        ? 'Voting is on — everyone in the room can 👍 the options they like.'
+        : 'Voting is off — the votes are kept in case you turn it back on.'
+    );
+  };
+
+  const handleClearVotes = async () => {
+    if (busy) return;
+    setBusy('clear-votes');
+    const outcome = await clearVotes();
+    setBusy(null);
+    if (!outcome.ok) {
+      if (outcome.code === 'pro_required') openUpgrade('voting');
+      else notify(outcome.message);
+      return;
+    }
+    notify('Votes cleared.');
+  };
 
   const reportFailure = (outcome: Extract<RoomAccessOutcome, { ok: false }>) => {
     if (outcome.code === 'pro_required') {
@@ -253,6 +294,55 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
                 </span>
               </button>
             </div>
+          )}
+
+          {showVoting && (
+            <>
+              <div className="spice-divider" />
+              <button
+                id="voting-mode-toggle"
+                type="button"
+                role="switch"
+                aria-checked={voting.enabled}
+                className={`spice-toggle-row ${voting.enabled ? 'on' : ''}`}
+                disabled={busy === 'voting'}
+                onClick={handleToggleVoting}
+              >
+                <div className="spice-toggle-copy">
+                  <div className="spice-toggle-title">
+                    Voting mode
+                    {!canManage && <span className="pro-badge">Pro</span>}
+                  </div>
+                  <div className="spice-toggle-sub">Everyone can 👍 the route options</div>
+                </div>
+                {busy === 'voting' ? (
+                  <Loader2 size={15} className="spin-icon" />
+                ) : (
+                  <span className={`spice-switch ${voting.enabled ? 'on' : ''}`} aria-hidden="true">
+                    <span className="spice-switch-thumb" />
+                  </span>
+                )}
+              </button>
+              {canManage && voting.enabled && (
+                <div className="spice-actions">
+                  <button
+                    id="clear-votes-btn"
+                    type="button"
+                    className="spice-option-btn"
+                    disabled={busy !== null || Object.keys(voting.tallies).length === 0}
+                    onClick={handleClearVotes}
+                  >
+                    <span className="spice-option-icon share-icon">
+                      {busy === 'clear-votes' ? <Loader2 size={14} className="spin-icon" /> : <Eraser size={14} />}
+                    </span>
+                    <span className="spice-option-copy">
+                      <span className="spice-option-title">Clear votes</span>
+                      <span className="spice-option-sub">Everyone starts again from zero</span>
+                    </span>
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

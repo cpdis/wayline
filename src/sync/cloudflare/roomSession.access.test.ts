@@ -4,7 +4,9 @@ import {
   decodeClientFrame,
   encodeControlFrame,
   encodeSyncFrame,
+  encodeVotesFrame,
   ERROR_READ_ONLY,
+  ERROR_VOTE_RATE_LIMITED,
   SYNC_STEP1,
   SYNC_STEP2,
   SYNC_UPDATE,
@@ -175,5 +177,70 @@ describe('room session access state', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(slow.sockets).toHaveLength(0);
+  });
+});
+
+describe('room session voting', () => {
+  const votesSent = (sockets: { sent: (string | Uint8Array)[] }[]) =>
+    sockets[sockets.length - 1]!.sent
+      .filter((d): d is Uint8Array => typeof d !== 'string')
+      .map((d) => decodeClientFrame(d))
+      .filter((f) => f?.type === 'vote');
+
+  it('is unsupported until the server sends a votes frame (an older server never does)', async () => {
+    const { session, accept, sockets } = connect({ role: 'edit' });
+    accept();
+    expect(session.voting.getSnapshot()).toEqual({ supported: false, enabled: false, tallies: {}, mine: [] });
+    expect(await session.castVote('main', true)).toMatchObject({ ok: false, code: 'unsupported' });
+    expect(votesSent(sockets)).toEqual([]);
+  });
+
+  it('a view-role session can vote, and still sends no document writes', async () => {
+    const { session, accept, receive, sockets, writes } = connect({ role: 'view', locked: true });
+    accept();
+    receive(encodeVotesFrame({ enabled: true, tallies: { main: 1 }, mine: [] }));
+    expect(session.getStatus().role).toBe('view');
+    expect(session.voting.getSnapshot()).toEqual({ supported: true, enabled: true, tallies: { main: 1 }, mine: [] });
+
+    const outcome = session.castVote('main', true);
+    expect(votesSent(sockets)).toEqual([{ type: 'vote', variantId: 'main', on: true }]);
+    expect(session.voting.getSnapshot()).toMatchObject({ tallies: { main: 2 }, mine: ['main'] });
+    receive(encodeVotesFrame({ enabled: true, tallies: { main: 2 }, mine: ['main'] }));
+    expect(await outcome).toEqual({ ok: true });
+
+    session.controller.setTitle('Viewer tries to write');
+    expect(writes()).toEqual([]);
+  });
+
+  it('a refused vote is undone and does not mark the session stale', async () => {
+    const { session, accept, receive } = connect({ role: 'edit' });
+    accept();
+    receive(encodeVotesFrame({ enabled: true, tallies: {}, mine: [] }));
+    const outcome = session.castVote('main', true);
+    receive(encodeControlFrame({ kind: 'error', code: ERROR_VOTE_RATE_LIMITED, message: 'Too fast', retryable: true }));
+    receive(encodeVotesFrame({ enabled: true, tallies: {}, mine: [] }));
+    expect(await outcome).toEqual({ ok: false, code: 'rate_limited', message: 'Too fast' });
+    expect(session.voting.getSnapshot().mine).toEqual([]);
+    expect(session.getStatus()).toMatchObject({ stale: false, fatalError: null });
+  });
+
+  it('votes never touch the presence store or the session status (no renders from vote traffic there, none from cursors here)', () => {
+    const { session, accept, receive } = connect({ role: 'edit' });
+    accept();
+    let presenceNotifications = 0;
+    let statusNotifications = 0;
+    let votingNotifications = 0;
+    session.presenceStore.subscribe(() => (presenceNotifications += 1));
+    session.subscribeStatus(() => (statusNotifications += 1));
+    session.voting.subscribe(() => (votingNotifications += 1));
+
+    receive(encodeVotesFrame({ enabled: true, tallies: { main: 1 }, mine: [] }));
+    expect([presenceNotifications, statusNotifications, votingNotifications]).toEqual([0, 0, 1]);
+
+    const before = session.voting.getSnapshot();
+    for (let i = 0; i < 50; i++) session.updatePresence({ cursor: { lng: i, lat: i } });
+    expect(votingNotifications).toBe(1);
+    expect(session.voting.getSnapshot()).toBe(before);
+    expect(statusNotifications).toBe(0);
   });
 });

@@ -4,12 +4,14 @@ import {
   decodeServerFrame,
   encodePresenceFrame,
   encodeSyncFrame,
+  encodeVoteFrame,
   KEEPALIVE_PING,
   MAX_FRAME_BYTES,
   SYNC_STEP1,
   SYNC_STEP2,
   SYNC_UPDATE,
   type RoomRole,
+  type VotesMessage,
 } from '../../../shared/protocol';
 
 export type RoomSocketStatus = 'connecting' | 'connected' | 'reconnecting';
@@ -60,6 +62,8 @@ export interface RoomSocketOptions {
   onRole: (role: RoomRole) => void;
   /** The room was locked or unlocked, or its ownership changed, while connected. */
   onRoomState?: (access: RoomAccessInfo) => void;
+  /** Voting mode, tallies and this connection's own votes: after every hello and on every change. */
+  onVotes?: (votes: VotesMessage) => void;
   onError: (error: RoomSocketError) => void;
   createSocket?: (url: string) => SocketLike;
   presenceThrottleMs?: number;
@@ -158,6 +162,16 @@ export class RoomSocketProvider {
       this.presenceTimer = null;
       this.sendPresenceNow();
     }, wait);
+  }
+
+  /**
+   * Sends one vote frame. Unlike document updates this is sent whatever the role: the server
+   * accepts votes from view sockets. False when there is no open socket (nothing is queued).
+   */
+  sendVote(variantId: string, on: boolean): boolean {
+    if (!this.isOpen()) return false;
+    this.send(encodeVoteFrame(variantId, on));
+    return true;
   }
 
   private isOpen(): boolean {
@@ -344,6 +358,11 @@ export class RoomSocketProvider {
 
     if (frame.type === 'presence') {
       this.opts.onPresence(frame.connId, frame.json);
+      return;
+    }
+
+    if (frame.type === 'votes') {
+      this.opts.onVotes?.({ enabled: frame.enabled, tallies: frame.tallies, mine: frame.mine });
       return;
     }
 

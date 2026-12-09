@@ -29,6 +29,7 @@ import {
   type RoomAccessOutcome,
   type RoomActionsContextValue,
   type RoomDocumentContextValue,
+  type RoomVotingActions,
 } from './RoomContext';
 import {
   consumeInviteFromLocation,
@@ -37,6 +38,7 @@ import {
   requestRoomTicket,
   RoomAccessError,
   roomSocketUrl,
+  setRoomVoting,
   viewLinkFor,
   wantsViewMode,
 } from './cloudflare/roomAccess';
@@ -146,6 +148,25 @@ function CloudflareBridge({
         accessOutcome(async () => ({ url: (await editInviteLink(roomId, options)).url })),
     };
   }, [roomId, ticketInfo, onResetSession]);
+  // Votes travel beside the document, not in it: the cast goes over the socket (so it works for
+  // view-only guests too), the mode toggle over HTTP with the user's sign-in.
+  const voting = useSyncExternalStore(session.voting.subscribe, session.voting.getSnapshot);
+  const votingActions: RoomVotingActions = useMemo(
+    () => ({
+      castVote: (variantId, on) => session.castVote(variantId, on),
+      setVotingEnabled: (enabled) =>
+        accessOutcome(async () => {
+          await setRoomVoting(roomId, { enabled });
+          return {};
+        }),
+      clearVotes: () =>
+        accessOutcome(async () => {
+          await setRoomVoting(roomId, { clear: true });
+          return {};
+        }),
+    }),
+    [roomId, session]
+  );
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const history = useSyncExternalStore(controller.subscribeHistory, controller.getHistory);
   const { meta, mainWaypoints, variants, comments, sharedSegments } = snapshot;
@@ -404,8 +425,10 @@ function CloudflareBridge({
       sharedSegments,
       canUndo,
       canRedo,
+      voting,
     }),
     [
+      voting,
       roomId,
       role,
       isOwner,
@@ -429,6 +452,7 @@ function CloudflareBridge({
       guardMutations(
         {
       ...accessActions,
+      ...votingActions,
       updatePresence,
       setTitle,
       setSport,
@@ -464,6 +488,7 @@ function CloudflareBridge({
     [
       canEdit,
       accessActions,
+      votingActions,
       updatePresence,
       setTitle,
       setSport,
