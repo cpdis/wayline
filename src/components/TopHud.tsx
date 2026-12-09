@@ -1,7 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import {
   Bike,
-  ChevronDown,
+  ChevronRight,
   Download,
   Footprints,
   MessageSquarePlus,
@@ -19,6 +19,7 @@ import {
   useRoomDocument,
 } from '../sync/RoomContext';
 import { ShareControl, ViewOnlyBadge } from './SharePopover';
+import { APP_MENU_SHEET_ID } from './AppMenuSheet';
 
 interface TopHudProps {
   activeTool: ActiveTool;
@@ -30,7 +31,8 @@ interface TopHudProps {
   onNotify?: (message: string) => void;
   onOpenExport: () => void;
   /** Side menu: saved routes, settings, subscription. */
-  onOpenMenu: () => void;
+  menuOpen: boolean;
+  onToggleMenu: () => void;
   isCloudSynced: boolean;
   hasWaypoints: boolean;
   isRouting: boolean;
@@ -53,7 +55,8 @@ export const TopHud = memo(function TopHud({
   onCopyShareLink,
   onNotify,
   onOpenExport,
-  onOpenMenu,
+  menuOpen,
+  onToggleMenu,
   isCloudSynced,
   hasWaypoints,
   isRouting,
@@ -100,17 +103,19 @@ export const TopHud = memo(function TopHud({
       : 'Local mode';
 
   return (
-    <header className="top-hud">
+    <header className={`top-hud ${menuOpen ? 'menu-open' : ''}`}>
       {/* Left: menu (routes, settings), Course Name & Sport */}
       <div className="hud-pill hud-left">
         <button
           id="open-menu-btn"
           type="button"
           className="app-menu-btn"
-          onClick={onOpenMenu}
+          onClick={onToggleMenu}
           title={isCloudSynced ? 'Menu: my routes, settings · Cloud synced' : 'Menu: my routes, settings'}
-          aria-label="Open menu: my routes and settings"
+          aria-label="Menu: my routes and settings"
           aria-haspopup="dialog"
+          aria-expanded={menuOpen}
+          aria-controls={APP_MENU_SHEET_ID}
         >
           <span className="brand-mark">
             <img
@@ -123,7 +128,8 @@ export const TopHud = memo(function TopHud({
             />
             {isCloudSynced && <span className="brand-sync-pip" aria-hidden="true" />}
           </span>
-          <ChevronDown size={14} strokeWidth={2.2} className="app-menu-btn-icon" />
+          {/* Points right when closed; CSS turns it down while the menu is open. */}
+          <ChevronRight size={14} strokeWidth={2.2} className="app-menu-btn-icon" />
         </button>
 
         <input

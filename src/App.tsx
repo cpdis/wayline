@@ -789,6 +789,10 @@ function RouteStudioWorkspace({
     setMenuOpen(true);
   }, [onboarding.routesHintDismissed, onUpdateOnboarding]);
   const handleCloseMenu = useCallback(() => setMenuOpen(false), []);
+  const handleToggleMenu = useCallback(() => {
+    if (menuOpen) setMenuOpen(false);
+    else handleOpenMenu();
+  }, [menuOpen, handleOpenMenu]);
   const { signOut } = savedRoutes;
   const handleMenuSignOut = useCallback(() => {
     void signOut();
@@ -973,7 +977,8 @@ function RouteStudioWorkspace({
         onCopyShareLink={handleCopyShareLink}
         onNotify={showToast}
         onOpenExport={handleOpenExport}
-        onOpenMenu={handleOpenMenu}
+        menuOpen={menuOpen}
+        onToggleMenu={handleToggleMenu}
         isCloudSynced={Boolean(savedRoutes.user)}
         hasWaypoints={waypoints.length >= 2}
         isRouting={isRouting}
@@ -1051,6 +1056,7 @@ function RouteStudioWorkspace({
       <AppMenuSheet
         open={menuOpen}
         onClose={handleCloseMenu}
+        anchorId="open-menu-btn"
         routes={savedRoutes.routes}
         currentRoomId={roomId}
         unit={unit}

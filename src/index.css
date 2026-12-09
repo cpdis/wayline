@@ -2481,9 +2481,21 @@ a,
   outline-offset: 2px;
 }
 
+/* Open state: the button stays lit while its menu hangs below it. */
+.app-menu-btn[aria-expanded='true'] {
+  background: var(--ink-50);
+  border-color: var(--border-hairline);
+}
+
+/* Chevron points right when closed and turns down while the menu is open. */
 .app-menu-btn-icon {
   color: var(--ink-500);
   flex-shrink: 0;
+  transition: transform 160ms var(--ease);
+}
+
+.app-menu-btn[aria-expanded='true'] .app-menu-btn-icon {
+  transform: rotate(90deg);
 }
 
 /* The title input has its own inset; pull it in so the name sits close to the menu button. */
@@ -2512,19 +2524,31 @@ a,
   cursor: default;
 }
 
+/* The bar rides above the menu's scrim, so the button shows its open state and closes it again. */
+.top-hud.menu-open {
+  z-index: 51;
+}
+
+/* Bleeds like .modal-backdrop so the scrim reaches behind iOS Safari's bars on phones. */
 .app-menu-backdrop {
-  position: fixed;
-  inset: 0;
+  position: absolute;
+  top: calc(-1 * var(--safari-top-bleed));
+  bottom: calc(-1 * var(--safari-bottom-bleed));
+  left: 0;
+  right: 0;
   z-index: 50;
   background: var(--backdrop-scrim);
+  touch-action: none;
   animation: fadeIn 140ms ease;
 }
 
+/* The component measures the menu button's pill and overrides top and left to hang below it. */
 .app-menu-sheet {
   position: absolute;
-  top: max(10px, env(safe-area-inset-top));
+  z-index: 52;
+  top: 66px;
+  left: 14px;
   bottom: max(10px, env(safe-area-inset-bottom));
-  left: max(10px, env(safe-area-inset-left));
   width: min(340px, calc(100vw - 20px));
   display: flex;
   flex-direction: column;
@@ -2532,17 +2556,18 @@ a,
   padding: 14px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   background: var(--surface-solid);
   border: 1px solid var(--border-hairline);
   border-radius: 18px;
   box-shadow: var(--shadow-float);
   outline: none;
-  animation: appMenuIn 180ms var(--ease);
+  animation: appMenuIn 160ms var(--ease);
 }
 
 @keyframes appMenuIn {
   from {
-    transform: translateX(-16px);
+    transform: translateY(-6px);
     opacity: 0;
   }
 }
@@ -2552,25 +2577,9 @@ a,
   .app-menu-backdrop {
     animation: none;
   }
-}
-
-.app-menu-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.app-menu-head .brand-mark-img {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-}
-
-.app-menu-brand {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--ink-950);
-  margin-right: auto;
+  .app-menu-btn-icon {
+    transition: none;
+  }
 }
 
 .app-menu-section-head {

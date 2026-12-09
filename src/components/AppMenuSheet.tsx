@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Bike, ChevronRight, Cloud, CreditCard, Footprints, LogOut, Plus, Search, Settings, Sparkles, X } from 'lucide-react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Bike, ChevronRight, Cloud, CreditCard, Footprints, LogOut, Plus, Search, Settings, Sparkles } from 'lucide-react';
 import type { DistanceUnit } from '../types/route';
 import { DEFAULT_LIBRARY_FILTER, filterSavedRoutes, type SavedRouteSummary } from '../lib/savedRoutes';
 import { formatDistance, formatElevation } from '../lib/geo';
@@ -10,9 +10,14 @@ import { describePlan } from '../lib/planCopy';
 /** How many routes the sheet lists before "See all". */
 const RECENT_LIMIT = 6;
 
+/** DOM id of the panel, for the menu button's aria-controls. */
+export const APP_MENU_SHEET_ID = 'app-menu-sheet';
+
 interface AppMenuSheetProps {
   open: boolean;
   onClose: () => void;
+  /** Id of the menu button. The panel hangs below its pill, and clicks on it are left to it. */
+  anchorId: string;
   routes: SavedRouteSummary[];
   currentRoomId: string;
   unit: DistanceUnit;
@@ -39,12 +44,14 @@ function initials(name: string): string {
 }
 
 /**
- * Left side sheet opened from the menu button beside the logo: recent routes with search, then
- * the account block (settings, subscription, sign out). The full library stays in RoutesModal.
+ * Side menu that drops down from the logo button: recent routes with search, then the account
+ * block (settings, subscription, sign out). The full library stays in RoutesModal. The top bar
+ * stays visible above the scrim, so the button shows its open state and closes the menu again.
  */
 export const AppMenuSheet = memo(function AppMenuSheet({
   open,
   onClose,
+  anchorId,
   routes,
   currentRoomId,
   unit,
@@ -61,20 +68,51 @@ export const AppMenuSheet = memo(function AppMenuSheet({
 }: AppMenuSheetProps) {
   const billing = useBilling();
   const [query, setQuery] = useState('');
-  const searchRef = useRef<HTMLInputElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
+  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
+
+  // Hang the panel just below the menu button's pill, wherever the layout puts it.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const button = document.getElementById(anchorId);
+      const pill = button?.closest('.hud-pill') ?? button;
+      const frame = sheetRef.current?.offsetParent;
+      if (!pill || !frame) return;
+      const pillRect = pill.getBoundingClientRect();
+      const frameRect = frame.getBoundingClientRect();
+      setAnchor({ top: pillRect.bottom - frameRect.top + 8, left: pillRect.left - frameRect.left });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open, anchorId]);
 
   useEffect(() => {
     if (!open) return;
     setQuery('');
+    const button = document.getElementById(anchorId);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      onClose();
+      button?.focus();
+    };
+    // The top bar sits above the scrim, so a press there has to close the menu too. A press on
+    // the menu button itself is left alone: its own click toggles the menu.
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target || sheetRef.current?.contains(target) || button?.contains(target)) return;
+      onClose();
     };
     window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointerDown, true);
     // Focus the sheet, not the search box: on phones that would pop the keyboard.
     sheetRef.current?.focus();
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [open, onClose, anchorId]);
 
   const matches = useMemo(() => {
     const filtered = filterSavedRoutes(routes, { ...DEFAULT_LIBRARY_FILTER, query }, unit);
@@ -97,23 +135,21 @@ export const AppMenuSheet = memo(function AppMenuSheet({
   };
 
   return (
-    <div className="app-menu-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+    <>
+      <div className="app-menu-backdrop" aria-hidden="true" />
       <aside
         ref={sheetRef}
+        id={APP_MENU_SHEET_ID}
         className="app-menu-sheet"
         role="dialog"
-        aria-modal="true"
         aria-label="Wayline menu"
         tabIndex={-1}
+        style={
+          anchor
+            ? { top: anchor.top, left: anchor.left, maxWidth: `calc(100vw - ${anchor.left * 2}px)` }
+            : undefined
+        }
       >
-        <div className="app-menu-head">
-          <img src="/favicon.svg" alt="" width={28} height={28} className="brand-mark-img" />
-          <span className="app-menu-brand">Wayline</span>
-          <button type="button" className="hud-btn icon-only" onClick={onClose} aria-label="Close menu">
-            <X size={16} />
-          </button>
-        </div>
-
         <div className="app-menu-section-head">
           <span>My routes{routes.length > 0 ? ` · ${routes.length}` : ''}</span>
           <button
@@ -132,7 +168,6 @@ export const AppMenuSheet = memo(function AppMenuSheet({
           <div className="library-search">
             <Search size={14} />
             <input
-              ref={searchRef}
               id="menu-routes-search"
               type="search"
               className="text-input"
@@ -230,6 +265,6 @@ export const AppMenuSheet = memo(function AppMenuSheet({
           )}
         </div>
       </aside>
-    </div>
+    </>
   );
 });
