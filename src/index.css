@@ -697,7 +697,8 @@ a,
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);
-  width: min(580px, calc(100vw - 480px));
+  /* Leaves room for the basemap pill (bottom right) so the two never overlap. */
+  width: min(640px, calc(100vw - 600px));
   z-index: 20;
   background: var(--surface-glass-strong);
   backdrop-filter: blur(20px) saturate(180%);
@@ -712,50 +713,105 @@ a,
 .elevation-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 9px 14px;
+  gap: 14px;
+  padding: 10px 12px 10px 16px;
 }
 
-.metrics-row {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.metric {
+.drawer-variant-tag {
   display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-50);
+  flex-shrink: 1;
+  min-width: 0;
 }
 
-.metric svg,
-.metric .variant-dot {
-  align-self: center;
+.drawer-variant-tag .variant-dot {
   flex-shrink: 0;
 }
 
-.metric-val {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--ink-950);
-  letter-spacing: -0.02em;
+/* Four equal stat cells: small caps label above a large tabular value. */
+.drawer-stats {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px 14px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
 }
 
-.metric-lbl {
+.drawer-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.drawer-stat + .drawer-stat {
+  padding-left: 14px;
+  border-left: 1px solid var(--border-hairline);
+}
+
+.drawer-stat dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+  white-space: nowrap;
+}
+
+.drawer-stat dt svg {
+  flex-shrink: 0;
+}
+
+.drawer-stat-val {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: var(--ink-950);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drawer-stat-unit {
+  margin-left: 3px;
   font-size: 11.5px;
   font-weight: 500;
-  line-height: 1;
+  letter-spacing: 0;
   color: var(--ink-500);
+}
+
+.drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.drawer-unit-toggle .seg-item {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
 }
 
 .elevation-chart-wrap {
   position: relative;
-  height: 78px;
+  height: 84px;
   padding: 0 14px 10px;
   border-top: 1px solid var(--border-hairline);
   cursor: crosshair;
@@ -778,6 +834,38 @@ a,
   align-items: center;
   gap: 6px;
   box-shadow: var(--shadow-float);
+}
+
+/* Max/min elevation and total distance, laid over the profile's corners. */
+.elevation-axis {
+  position: absolute;
+  inset: 4px 16px 4px 16px;
+  pointer-events: none;
+  font-size: 10px;
+  color: var(--ink-500);
+}
+
+.elevation-axis span {
+  position: absolute;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--surface-glass-strong);
+  line-height: 14px;
+}
+
+.elevation-axis .axis-max {
+  top: 0;
+  left: 0;
+}
+
+.elevation-axis .axis-min {
+  bottom: 0;
+  left: 0;
+}
+
+.elevation-axis .axis-end {
+  bottom: 0;
+  right: 0;
 }
 
 /* ---------- Empty Hint Pill ---------- */
@@ -1876,10 +1964,6 @@ a,
   }
 }
 
-.variant-drawer-tag {
-  padding-right: 4px;
-}
-
 .variant-drawer-name {
   font-size: 12px;
   font-weight: 600;
@@ -1993,21 +2077,27 @@ a,
   .hide-sm {
     display: none !important;
   }
+}
+
+/* Below this width a centred drawer would run into the basemap pill, so it spans the
+   width and the right-hand map controls stack above it. */
+@media (max-width: 1180px) {
   .elevation-drawer {
     width: calc(100vw - 24px);
+    max-width: 760px;
     bottom: 62px;
   }
   .right-map-controls {
-    bottom: 196px;
+    bottom: 216px;
   }
   .right-map-controls.drawer-collapsed {
-    bottom: 120px;
+    bottom: 132px;
   }
   .empty-hint {
-    bottom: 242px;
+    bottom: 262px;
   }
   .empty-hint.drawer-collapsed {
-    bottom: 168px;
+    bottom: 180px;
   }
 }
 
@@ -2153,22 +2243,22 @@ a,
   .left-tools {
     left: 10px;
     top: auto;
-    bottom: calc(198px + env(safe-area-inset-bottom));
+    bottom: calc(210px + env(safe-area-inset-bottom));
     transform: none;
     transition: bottom 200ms var(--ease);
   }
   .left-tools.drawer-collapsed {
-    bottom: calc(118px + env(safe-area-inset-bottom));
+    bottom: calc(126px + env(safe-area-inset-bottom));
   }
   .right-map-controls {
     right: 10px;
     top: auto;
-    bottom: calc(198px + env(safe-area-inset-bottom));
+    bottom: calc(210px + env(safe-area-inset-bottom));
     transform: none;
     transition: bottom 200ms var(--ease);
   }
   .right-map-controls.drawer-collapsed {
-    bottom: calc(118px + env(safe-area-inset-bottom));
+    bottom: calc(126px + env(safe-area-inset-bottom));
   }
   .left-tools .hud-stack,
   .right-map-controls .hud-stack {
@@ -2190,36 +2280,40 @@ a,
     border-radius: 14px;
   }
   .elevation-header {
-    padding: 7px 10px;
-    gap: 6px;
-    min-height: 44px;
-  }
-  .metrics-row {
-    flex-wrap: nowrap;
+    padding: 8px 8px 8px 12px;
     gap: 8px;
-    min-width: 0;
-    overflow: hidden;
+    min-height: 48px;
   }
-  .metric {
-    gap: 4px;
-    flex-shrink: 0;
+  .drawer-stats {
+    gap: 2px 10px;
   }
-  .variant-drawer-tag {
-    flex-shrink: 1;
-    min-width: 0;
+  .drawer-stat + .drawer-stat {
+    padding-left: 10px;
   }
-  .variant-drawer-name {
-    max-width: 78px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .metric-val {
-    font-size: 13px;
-    white-space: nowrap;
-  }
-  .metric-lbl {
+  .drawer-stat-loss {
     display: none;
+  }
+  .drawer-stat dt {
+    font-size: 9.5px;
+  }
+  .drawer-stat dt svg {
+    display: none;
+  }
+  .drawer-stat-val {
+    font-size: 14.5px;
+  }
+  .drawer-stat-unit {
+    font-size: 10.5px;
+    margin-left: 2px;
+  }
+  .drawer-variant-tag {
+    padding: 0 6px;
+  }
+  .drawer-variant-tag .variant-drawer-name {
+    display: none;
+  }
+  .drawer-actions {
+    gap: 4px;
   }
 
   /* Hide redundant empty hint on mobile — elevation bar & map stay completely unobstructed */
@@ -2735,10 +2829,21 @@ a,
   height: 34px;
 }
 
+/* Folder chips and sport/distance selects share one row. Chips scroll
+   horizontally when there are many folders; the selects never wrap. */
+.library-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .library-chips {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 1px;
@@ -2752,7 +2857,7 @@ a,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
+  height: 28px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-hairline);
@@ -2781,6 +2886,17 @@ a,
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Narrow phones: Pinned shows as a pin icon so the chips and both selects fit one row. */
+@media (max-width: 440px) {
+  .library-chip-label-optional {
+    display: none;
+  }
+  .library-chip:has(.library-chip-label-optional) {
+    padding: 0 9px;
+  }
 }
 
 .library-select {
