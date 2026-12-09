@@ -267,6 +267,19 @@ export async function ownerAction(
 }
 
 /**
+ * Turns Voting Mode on or off, or clears the votes. The server decides who may (the room's owner,
+ * or a signed-in Pro user in an unowned room); connected clients hear the result from the room.
+ */
+export async function setRoomVoting(
+  roomId: string,
+  change: { enabled: boolean } | { clear: true },
+  deps: RoomAccessDeps = defaultDeps
+): Promise<{ enabled: boolean; cleared: number }> {
+  const token = await requireToken(deps);
+  return call<{ enabled: boolean; cleared: number }>(deps, roomId, 'voting', { method: 'POST', token, body: change });
+}
+
+/**
  * The co-edit invite link. The server keeps only a digest of the token, so the link can be shown
  * again only by the browser that minted it; anywhere else (or with `reset`) a new token is minted,
  * which invalidates the previous link and downgrades everyone who joined with it.

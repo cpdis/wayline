@@ -11,6 +11,8 @@ export interface Env {
   RATE_LIMIT_120: RateLimit;
 
   ADMIN_TOKEN?: string;
+  /** "1" or "true" turns on Garmin Activity API auto-sync for heatmaps (worker/heatmap). Default off. */
+  GARMIN_ACTIVITY_SYNC_ENABLED?: string;
   GARMIN_CLIENT_ID?: string;
   GARMIN_CLIENT_SECRET?: string;
   GARMIN_REDIRECT_URI?: string;

@@ -1,32 +1,11 @@
 import { guardApiRequest } from './_guard.js';
+import { queryOverpassElements, queryPostpassFeatures } from './_overpass.js';
 
 type DiscoverKind = 'laneways' | 'trails';
 
 interface DiscoverRequestBody {
   kind?: DiscoverKind;
   bbox?: [number, number, number, number]; // [south, west, north, east]
-}
-
-interface OverpassElement {
-  type: string;
-  id: number;
-  lat?: number;
-  lon?: number;
-  center?: { lat: number; lon: number };
-  tags?: Record<string, string>;
-}
-
-interface PostpassFeature {
-  geometry?: {
-    type?: string;
-    coordinates?: number[];
-  };
-  properties?: {
-    highway?: string | null;
-    service?: string | null;
-    surface?: string | null;
-    name?: string | null;
-  };
 }
 
 interface CandidateFeature {
@@ -36,9 +15,6 @@ interface CandidateFeature {
   name?: string;
   score: number;
 }
-
-const POSTPASS_ENDPOINT = 'https://postpass.geofabrik.de/api/0.2/interpreter';
-const OVERPASS_FALLBACK_ENDPOINT = 'https://overpass-api.de/api/interpreter';
 
 function buildPostpassSql(kind: DiscoverKind, bbox: [number, number, number, number]): string {
   const [s, w, n, e] = bbox.map((v) => v.toFixed(5));
@@ -133,27 +109,10 @@ async function queryPostpass(
   bbox: [number, number, number, number]
 ): Promise<CandidateFeature[]> {
   const sql = buildPostpassSql(kind, bbox);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7500);
   try {
-    const upstream = await fetch(POSTPASS_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-        Referer: 'https://wayline.run',
-        'User-Agent': 'WaylineRouteStudio/1.0 (+https://wayline.run)',
-      },
-      body: new URLSearchParams({ data: sql }).toString(),
-      signal: controller.signal,
-    });
-    if (!upstream.ok) {
-      throw new Error(`Postpass HTTP ${upstream.status}`);
-    }
-
-    const json = (await upstream.json()) as { features?: PostpassFeature[] };
+    const features = await queryPostpassFeatures(sql);
     const candidates: CandidateFeature[] = [];
-    for (const f of json.features ?? []) {
+    for (const f of features) {
       const coords = f.geometry?.coordinates;
       if (!Array.isArray(coords) || coords.length < 2) continue;
       const [lng, lat] = coords;
@@ -178,8 +137,6 @@ async function queryPostpass(
   } catch (err) {
     console.warn('[discover] postpass failed:', err instanceof Error ? err.message : err);
     throw err;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -188,31 +145,10 @@ async function queryOverpassFallback(
   bbox: [number, number, number, number]
 ): Promise<CandidateFeature[]> {
   const query = buildOverpassQuery(kind, bbox);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6500);
   try {
-    const upstream = await fetch(OVERPASS_FALLBACK_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-        'User-Agent': 'WaylineRouteStudio/1.0 (+https://wayline.run)',
-      },
-      body: `data=${encodeURIComponent(query)}`,
-      signal: controller.signal,
-    });
-    if (!upstream.ok) {
-      throw new Error(`Overpass HTTP ${upstream.status}`);
-    }
-
-    const text = await upstream.text();
-    if (!text.trimStart().startsWith('{')) {
-      throw new Error('Overpass non-JSON response');
-    }
-
-    const json = JSON.parse(text) as { elements?: OverpassElement[] };
+    const elements = await queryOverpassElements(query);
     const candidates: CandidateFeature[] = [];
-    for (const el of json.elements ?? []) {
+    for (const el of elements) {
       const lat = el.center?.lat ?? el.lat;
       const lng = el.center?.lon ?? el.lon;
       if (typeof lat !== 'number' || typeof lng !== 'number') continue;
@@ -245,8 +181,6 @@ async function queryOverpassFallback(
   } catch (err) {
     console.warn('[discover] overpass fallback failed:', err instanceof Error ? err.message : err);
     throw err;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

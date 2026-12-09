@@ -39,6 +39,8 @@ import {
   DISTANCE_MARKER_SOURCE_ID,
   setDistanceMarkers,
 } from './distanceMarkerLayers';
+import { isProOverlayHit, MapProLayers } from './MapProLayers';
+import { HeatmapLayers } from './heatmapLayer';
 
 export interface MapCanvasHandle {
   zoomIn: () => void;
@@ -49,6 +51,8 @@ export interface MapCanvasHandle {
   setHoverPoint: (lngLat: [number, number] | null) => void;
   /** Frames arbitrary [lng, lat] coordinates (e.g. an imported track preview). */
   fitCoords: (coords: [number, number][]) => void;
+  /** The MapLibre instance, for self-contained overlays (e.g. the loop generator preview). */
+  getMap: () => maplibregl.Map | null;
 }
 
 export interface BackgroundVariantOverlay {
@@ -417,7 +421,10 @@ export const MapCanvas = memo(
     const cursorsLayerRef = useRef<HTMLDivElement | null>(null);
     const mapRef = useRef<maplibregl.Map | null>(null);
     const overlayRef = useRef<MapOverlay | null>(null);
+    const heatmapLayersRef = useRef<HeatmapLayers | null>(null);
     const styleLoadedRef = useRef(false);
+    // Map instance for <MapProLayers> (child effects run before this component's init effect).
+    const [proLayersMap, setProLayersMap] = useState<maplibregl.Map | null>(null);
 
     // Incremental diff state for `route` and `variants-bg` GeoJSON sources (Phase 2a)
     const renderedRouteRef = useRef<Map<string, RouteSegment>>(new Map());
@@ -765,6 +772,7 @@ export const MapCanvas = memo(
         zoomIn: () => mapRef.current?.zoomIn({ duration: 220 }),
         zoomOut: () => mapRef.current?.zoomOut({ duration: 220 }),
         resetNorth: () => mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 300 }),
+        getMap: () => mapRef.current,
         setHoverPoint: (lngLat: [number, number] | null) => {
           overlayRef.current?.setDot(lngLat, activeColorRef.current);
         },
@@ -850,6 +858,7 @@ export const MapCanvas = memo(
       );
 
       mapRef.current = map;
+      setProLayersMap(map);
       const overlay = new MapOverlay(map);
       overlay.setDarkMode(isDarkMapRef.current);
       overlayRef.current = overlay;
@@ -928,6 +937,8 @@ export const MapCanvas = memo(
 
       // Register on `style.load` only (avoid duplicate initial sync from `load` + `style.load`)
       map.on('style.load', onStyleReady);
+      // Heatmap layers (Pro): after onStyleReady, so they are inserted beneath the route layers.
+      heatmapLayersRef.current = new HeatmapLayers(map, isDarkMapRef.current || basemap === 'satellite');
 
       // MapLibre's AttributionControl adds `maplibregl-compact-show` when the first source metadata
       // arrives (`sourcedata`); collapse it once automatically so it starts minimized to (i).
@@ -982,6 +993,7 @@ export const MapCanvas = memo(
               [pt.x + 10, pt.y + 10],
             ];
             let nextCursor = '';
+            if (isProOverlayHit(map, box)) nextCursor = 'pointer';
             if (activeToolRef.current === 'draw' && map.getLayer('route-casing')) {
               const routeHits = map.queryRenderedFeatures(box, { layers: ['route-casing'] });
               if (routeHits.length > 0) nextCursor = 'copy';
@@ -1046,6 +1058,10 @@ export const MapCanvas = memo(
       // Main map click handler: draw waypoint, insert on route line (20px box), switch variant, or drop comment pin
       map.on('click', (e) => {
         if (performance.now() < suppressNextMapClickUntilRef.current) return;
+        // Pro overlay features (water/toilets/cafes) handle their own clicks in MapProLayers.
+        if (isProOverlayHit(map, e.point)) return;
+        // Placing a heatmap privacy zone takes the click instead of the active tool.
+        if (heatmapLayersRef.current?.consumeClick(e.lngLat)) return;
 
         setSelectedWpId(null);
 
@@ -1108,8 +1124,11 @@ export const MapCanvas = memo(
         cmtMarkers.clear();
         overlay.dispose();
         overlayRef.current = null;
+        heatmapLayersRef.current?.dispose();
+        heatmapLayersRef.current = null;
         map.remove();
         mapRef.current = null;
+        setProLayersMap(null);
         styleLoadedRef.current = false;
         routeInitializedRef.current = false;
         bgInitializedRef.current = false;
@@ -1155,6 +1174,10 @@ export const MapCanvas = memo(
         },
       });
     }, [styleKey, basemap, apiKeys, isDark]);
+
+    useEffect(() => {
+      heatmapLayersRef.current?.setBright(isDarkMap || basemap === 'satellite');
+    }, [isDarkMap, basemap]);
 
     // Split MapLibre sync effects (Phase 2a):
     // 1) Paint properties only
@@ -1858,6 +1881,10 @@ export const MapCanvas = memo(
         }`}
       >
         <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+
+        {proLayersMap && (
+          <MapProLayers map={proLayersMap} segments={segments} isDarkMap={isDarkMap} />
+        )}
 
         {/* Live Geo-Anchored Multiplayer Cursors (imperatively managed, zero React renders) */}
         <div ref={cursorsLayerRef} className="cursors-layer" aria-hidden="true" />

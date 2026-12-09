@@ -5,11 +5,13 @@ import * as preview from '../api/preview';
 import { renderRoomMeta } from '../api/room-meta';
 import * as routeEndpoint from '../api/route';
 import { handleBillingRequest } from './billing/routes';
+import { handleHeatmapRequest } from './heatmap/routes';
 import type { Env } from './env';
 import { crawlerRoomId } from './lib/crawler';
 import { withSecurityHeaders } from './lib/headers';
 import { handleOgRequest } from './lib/og';
 import { configureWorkerPlatform } from './lib/platform';
+import { handlePoisRequest, productionDeps } from './pois/handler';
 
 type Handler = (request: Request) => Promise<Response>;
 interface EndpointModule {
@@ -80,6 +82,11 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
     const exact = ENDPOINTS[pathname.replace(/\/+$/, '')];
     if (exact) return dispatch(exact, request);
 
+    // /api/rooms-heatmap/:roomId, /api/heatmap/* and /api/garmin/activity (worker/heatmap/routes.ts).
+    // Before the Garmin rewrite below, which would otherwise claim /api/garmin/activity.
+    const heatmap = await handleHeatmapRequest(request, env, ctx);
+    if (heatmap) return heatmap;
+
     // vercel.json rewrite: /api/garmin/:action → /api/garmin?action=:action
     const garminMatch = GARMIN_ACTION_RE.exec(pathname);
     if (garminMatch) {
@@ -103,6 +110,9 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
       return request.method === 'GET'
         ? handleOgRequest(request, ctx)
         : json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
+    }
+    if (pathname === '/api/pois') {
+      return handlePoisRequest(request, env, productionDeps(env, ctx, request));
     }
     if (pathname === '/api/room-meta') {
       return renderRoomMeta(request, assetsIndexLoader(env, request));

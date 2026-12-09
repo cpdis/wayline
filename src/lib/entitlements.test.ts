@@ -161,19 +161,21 @@ describe('copy tables', () => {
   it('has a prompt for every Pro feature and lists what ships today first', () => {
     expect(Object.values(FEATURE_PROMPTS).every((text) => text.includes('Wayline Pro'))).toBe(true);
     const firstSoon = PRO_FEATURES.findIndex((f) => f.comingSoon);
-    expect(firstSoon).toBeGreaterThan(0);
-    expect(PRO_FEATURES.slice(firstSoon).every((f) => f.comingSoon)).toBe(true);
+    // Every wave has shipped, so nothing is "coming soon"; if that changes, they must come last.
+    expect(firstSoon === -1 || firstSoon > 0).toBe(true);
+    expect(firstSoon === -1 || PRO_FEATURES.slice(firstSoon).every((f) => f.comingSoon)).toBe(true);
   });
 
-  it('"included now" is exactly what Phase 2 ships; later waves are on the way', () => {
+  it('"included now" is exactly what has shipped; later waves are on the way', () => {
     const included = PRO_FEATURES.filter((f) => !f.comingSoon).map((f) => f.text);
-    expect(included).toHaveLength(4);
+    expect(included).toHaveLength(10);
     expect(included.some((t) => /Garmin.*all your devices/.test(t))).toBe(true);
     expect(included.some((t) => /View-only.*locking/.test(t))).toBe(true);
     expect(included.some((t) => /Unlimited saved routes.*folders.*tags.*duplicate/.test(t))).toBe(true);
     expect(included.some((t) => /GPX, FIT and TCX import.*end of your route/.test(t))).toBe(true);
     const soon = PRO_FEATURES.filter((f) => f.comingSoon).map((f) => f.text).join(' | ');
-    for (const later of ['overlay', 'colouring', 'pace', 'voting', 'heatmaps', 'loop']) expect(soon).toContain(later);
+    for (const shipped of ['overlay', 'colouring', 'pace', 'voting', 'heatmaps', 'loop']) expect(included.join(' | ')).toContain(shipped);
+    expect(soon).toBe('');
     // Free for everyone: never sold as Pro.
     expect(PRO_FEATURES.some((f) => /distance marker|Send to Garmin$/i.test(f.text))).toBe(false);
   });

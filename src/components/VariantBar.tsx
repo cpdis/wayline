@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useRef, useState } from 'react';
 import {
   Bike,
   Check,
@@ -38,6 +38,7 @@ import {
   useRoomDocument,
 } from '../sync/RoomContext';
 import { ViewOnlyBadge } from './SharePopover';
+import { VotePill } from './VotePill';
 
 interface VariantBarProps {
   segmentsByVariantId: Record<string, RouteSegment[]>;
@@ -79,7 +80,7 @@ export const VariantBar = memo(function VariantBar({
   isRouting,
   onNotify,
 }: VariantBarProps) {
-  const { meta, waypoints, mainWaypoints, variants, activeVariantId, activeVariant, role } =
+  const { meta, waypoints, mainWaypoints, variants, activeVariantId, activeVariant, role, voting } =
     useRoomDocument();
   // View-only: variants can still be selected to compare them; creating, renaming, adopting,
   // deleting and the routing tools are hidden.
@@ -95,6 +96,7 @@ export const VariantBar = memo(function VariantBar({
     setChaosMode,
     setPreferLaneways,
     setPreferRoads,
+    castVote,
   } = useRoomActions();
   const others = usePresence(selectSlowOthers, slowPeersEqual);
 
@@ -257,6 +259,33 @@ export const VariantBar = memo(function VariantBar({
     onNotify(`Deleted option "${name}"`);
   };
 
+  // Voting needs something to choose between: Main plus at least one alternate. Everyone in the
+  // room may vote, view-only guests included (the server records votes, not the document).
+  const showVotes = voting.supported && voting.enabled && variants.length >= 1;
+  const tallyOf = (variantId: string) => voting.tallies[variantId] ?? 0;
+  let topTally = 0;
+  let topCount = 0;
+  if (showVotes) {
+    for (const id of [MAIN_VARIANT_ID, ...variants.map((v) => v.id)]) {
+      const tally = tallyOf(id);
+      if (tally > topTally) {
+        topTally = tally;
+        topCount = 1;
+      } else if (tally === topTally) {
+        topCount += 1;
+      }
+    }
+  }
+  // A tie has no leader.
+  const isLeading = (variantId: string) => topTally > 0 && topCount === 1 && tallyOf(variantId) === topTally;
+
+  const handleVote = (variantId: string, on: boolean) => {
+    // Shown at once; the server confirms or the pill falls back, and only a refusal is announced.
+    void castVote(variantId, on).then((outcome) => {
+      if (!outcome.ok) onNotify(outcome.message);
+    });
+  };
+
   const peersOn = (variantId: string) =>
     others.filter((p) => p.activeVariantId === variantId);
 
@@ -336,6 +365,16 @@ export const VariantBar = memo(function VariantBar({
             </span>
           )}
         </button>
+        {showVotes && (
+          <VotePill
+            variantId={MAIN_VARIANT_ID}
+            label="Main"
+            count={tallyOf(MAIN_VARIANT_ID)}
+            mine={voting.mine.includes(MAIN_VARIANT_ID)}
+            leading={isLeading(MAIN_VARIANT_ID)}
+            onToggle={handleVote}
+          />
+        )}
 
         {/* Alternate variant pills */}
         {variants.map((v) => {
@@ -345,8 +384,8 @@ export const VariantBar = memo(function VariantBar({
           const peers = peersOn(v.id);
 
           return (
+            <Fragment key={v.id}>
             <div
-              key={v.id}
               role="tab"
               aria-selected={isActive}
               className={`variant-chip ${isActive ? 'active' : ''} ${meta.chaosMode ? 'dimmed' : ''}`}
@@ -395,6 +434,17 @@ export const VariantBar = memo(function VariantBar({
                 </span>
               )}
             </div>
+            {showVotes && (
+              <VotePill
+                variantId={v.id}
+                label={v.name}
+                count={tallyOf(v.id)}
+                mine={voting.mine.includes(v.id)}
+                leading={isLeading(v.id)}
+                onToggle={handleVote}
+              />
+            )}
+            </Fragment>
           );
         })}
 

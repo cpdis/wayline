@@ -47,6 +47,8 @@ import {
   type RoomDocumentContextValue,
   INERT_ROOM_ACCESS,
   INERT_ROOM_ACCESS_ACTIONS,
+  INERT_ROOM_VOTING,
+  INERT_ROOM_VOTING_ACTIONS,
 } from './RoomContext';
 
 const MAX_SYNCED_SEGMENTS = 120;
@@ -382,6 +384,7 @@ function LiveblocksBridge({
         createdAt: Date.now(),
         waypoints: cloned,
         ...(prefs?.preferLaneways !== undefined ? { preferLaneways: prefs.preferLaneways } : {}),
+        ...(prefs?.preferRoads !== undefined ? { preferRoads: prefs.preferRoads } : {}),
         ...(prefs?.preferHills !== undefined ? { preferHills: prefs.preferHills } : {}),
       };
       createVariantMut(variant);
@@ -908,6 +911,8 @@ function LiveblocksBridge({
       roomId,
       // This transport never locks: everyone edits and the owner actions are inert.
       ...INERT_ROOM_ACCESS,
+      // No server-mediated votes on this transport: voting UI stays hidden.
+      voting: INERT_ROOM_VOTING,
       transportMode: 'liveblocks',
       connectionState,
       meta,
@@ -969,6 +974,7 @@ function LiveblocksBridge({
       undo,
       redo,
       ...INERT_ROOM_ACCESS_ACTIONS,
+      ...INERT_ROOM_VOTING_ACTIONS,
     }),
     [
       updatePresence,

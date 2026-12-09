@@ -1,10 +1,16 @@
 import * as Y from 'yjs';
-import { ERROR_READ_ONLY, type RoomRole } from '../../../shared/protocol';
+import { ERROR_READ_ONLY, VOTE_ERROR_PREFIX, type RoomRole } from '../../../shared/protocol';
 import type { Collaborator, UserPresence, UserProfile } from '../../types/route';
-import { createPresenceStore, type ConnectionState, type MutablePresenceStore } from '../RoomContext';
+import {
+  createPresenceStore,
+  type ConnectionState,
+  type MutablePresenceStore,
+  type RoomAccessOutcome,
+} from '../RoomContext';
 import { buildInitialPresence, normalizePresence, parseRemotePresence } from './presence';
 import { RoomDocController } from './roomDocController';
 import { RoomSocketProvider, type RoomSocketOptions } from './roomSocketProvider';
+import { createVotingStore, type VotingStore } from './votingStore';
 
 export interface RoomSessionStatus {
   connectionState: ConnectionState;
@@ -31,6 +37,10 @@ export interface RoomSession {
   subscribeStatus: (listener: () => void) => () => void;
   /** Merges a patch into local presence and schedules a throttled send. Never touches React state. */
   updatePresence: (patch: Partial<UserPresence>) => void;
+  /** Voting mode, tallies and this user's votes. Separate from presence: cursors never touch it. */
+  voting: Pick<VotingStore, 'getSnapshot' | 'subscribe'>;
+  /** Casts or withdraws a vote. Works for view-role sessions: votes are not document writes. */
+  castVote: (variantId: string, on: boolean) => Promise<RoomAccessOutcome>;
   destroy: () => void;
 }
 
@@ -49,6 +59,7 @@ export function createRoomSession(
   const doc = new Y.Doc();
   const controller = new RoomDocController(doc);
   const presenceStore = createPresenceStore(buildInitialPresence(profile));
+  const voting = createVotingStore();
 
   let status: RoomSessionStatus = {
     connectionState: 'connecting',
@@ -94,7 +105,9 @@ export function createRoomSession(
     onPeerLeave: (connId) => {
       if (peers.delete(connId)) publishPeers();
     },
+    onVotes: (votes) => voting.applyServer(votes),
     onPeersLost: () => {
+      voting.connectionLost();
       if (peers.size === 0) return;
       peers.clear();
       publishPeers();
@@ -108,6 +121,9 @@ export function createRoomSession(
         setStatus({ fatalError: error.message });
       } else if (error.code === ERROR_READ_ONLY) {
         if (!status.stale) setStatus({ stale: true });
+      } else if (error.code.startsWith(VOTE_ERROR_PREFIX)) {
+        // A refused vote is not a document problem: undo the optimistic vote, nothing more.
+        voting.applyVoteError(error.code, error.message);
       } else {
         console.warn(`[wayline] room sync: ${error.code} — ${error.message}`);
       }
@@ -128,7 +144,10 @@ export function createRoomSession(
       presenceStore.setSelf(normalizePresence({ ...presenceStore.getSelf(), ...patch }));
       provider.notifyPresenceChanged();
     },
+    voting,
+    castVote: (variantId, on) => voting.cast(variantId, on, (id, value) => provider.sendVote(id, value)),
     destroy: () => {
+      voting.destroy();
       provider.destroy();
       controller.destroy();
       statusListeners.clear();

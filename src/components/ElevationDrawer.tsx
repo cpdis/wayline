@@ -11,6 +11,7 @@ import {
   type ElevationSampleWithGap,
 } from '../lib/geo';
 import { MAIN_ROUTE_COLOR } from '../sync/RoomContext';
+import { PaceCardLauncher } from './PaceCardLauncher';
 
 export interface ComparisonVariantSeries {
   id: string;
@@ -265,6 +266,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <PaceCardLauncher segments={segments} sport={sport} unit={unit} />
           <button
             id="unit-toggle-btn"
             type="button"
