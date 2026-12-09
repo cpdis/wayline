@@ -1,0 +1,270 @@
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Bike, ChevronRight, Cloud, CreditCard, Footprints, LogOut, Plus, Search, Settings, Sparkles } from 'lucide-react';
+import type { DistanceUnit } from '../types/route';
+import { DEFAULT_LIBRARY_FILTER, filterSavedRoutes, type SavedRouteSummary } from '../lib/savedRoutes';
+import { formatDistance, formatElevation } from '../lib/geo';
+import { formatRelativeTime } from '../lib/relativeTime';
+import { openUpgrade, useBilling } from '../lib/entitlements';
+import { describePlan } from '../lib/planCopy';
+
+/** How many routes the sheet lists before "See all". */
+const RECENT_LIMIT = 6;
+
+/** DOM id of the panel, for the menu button's aria-controls. */
+export const APP_MENU_SHEET_ID = 'app-menu-sheet';
+
+interface AppMenuSheetProps {
+  open: boolean;
+  onClose: () => void;
+  /** Id of the menu button. The panel hangs below its pill, and clicks on it are left to it. */
+  anchorId: string;
+  routes: SavedRouteSummary[];
+  currentRoomId: string;
+  unit: DistanceUnit;
+  profileName: string;
+  profileColor: string;
+  /** Signed-in email, or null when signed out. */
+  userEmail: string | null;
+  isCloudEnabled: boolean;
+  authLoading: boolean;
+  onSelectRoom: (roomId: string) => void;
+  onCreateNewRoom: () => void;
+  /** Full route library dialog (filters, folders, import, sign-in). */
+  onOpenRoutes: () => void;
+  onOpenSettings: () => void;
+  onSignOut: () => void;
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const [first, second] = parts;
+  if (!first) return '?';
+  if (!second) return first.slice(0, 2).toUpperCase();
+  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
+}
+
+/**
+ * Side menu that drops down from the logo button: recent routes with search, then the account
+ * block (settings, subscription, sign out). The full library stays in RoutesModal. The top bar
+ * stays visible above the scrim, so the button shows its open state and closes the menu again.
+ */
+export const AppMenuSheet = memo(function AppMenuSheet({
+  open,
+  onClose,
+  anchorId,
+  routes,
+  currentRoomId,
+  unit,
+  profileName,
+  profileColor,
+  userEmail,
+  isCloudEnabled,
+  authLoading,
+  onSelectRoom,
+  onCreateNewRoom,
+  onOpenRoutes,
+  onOpenSettings,
+  onSignOut,
+}: AppMenuSheetProps) {
+  const billing = useBilling();
+  const [query, setQuery] = useState('');
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
+
+  // Hang the panel just below the menu button's pill, wherever the layout puts it.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const button = document.getElementById(anchorId);
+      const pill = button?.closest('.hud-pill') ?? button;
+      const frame = sheetRef.current?.offsetParent;
+      if (!pill || !frame) return;
+      const pillRect = pill.getBoundingClientRect();
+      const frameRect = frame.getBoundingClientRect();
+      setAnchor({ top: pillRect.bottom - frameRect.top + 8, left: pillRect.left - frameRect.left });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open, anchorId]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    const button = document.getElementById(anchorId);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      onClose();
+      button?.focus();
+    };
+    // The top bar sits above the scrim, so a press there has to close the menu too. A press on
+    // the menu button itself is left alone: its own click toggles the menu.
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target || sheetRef.current?.contains(target) || button?.contains(target)) return;
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    // Focus the sheet, not the search box: on phones that would pop the keyboard.
+    sheetRef.current?.focus();
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [open, onClose, anchorId]);
+
+  const matches = useMemo(() => {
+    const filtered = filterSavedRoutes(routes, { ...DEFAULT_LIBRARY_FILTER, query }, unit);
+    return [...filtered].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+  }, [routes, query, unit]);
+
+  if (!open) return null;
+
+  const visible = matches.slice(0, RECENT_LIMIT);
+  const plan = billing.billingAvailable && !billing.loading ? describePlan(billing) : null;
+  const PRO_PREFIX = 'Wayline Pro · ';
+  const planLine = !plan
+    ? null
+    : plan.title.startsWith(PRO_PREFIX)
+      ? `${plan.title.slice(PRO_PREFIX.length)}${plan.badge === 'Active' ? '' : ` (${plan.badge})`}`
+      : 'Free plan';
+  const then = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
+
+  return (
+    <>
+      <div className="app-menu-backdrop" aria-hidden="true" />
+      <aside
+        ref={sheetRef}
+        id={APP_MENU_SHEET_ID}
+        className="app-menu-sheet"
+        role="dialog"
+        aria-label="Wayline menu"
+        tabIndex={-1}
+        style={
+          anchor
+            ? { top: anchor.top, left: anchor.left, maxWidth: `calc(100vw - ${anchor.left * 2}px)` }
+            : undefined
+        }
+      >
+        <div className="app-menu-section-head">
+          <span>My routes{routes.length > 0 ? ` · ${routes.length}` : ''}</span>
+          <button
+            id="menu-new-route-btn"
+            type="button"
+            className="hud-btn primary"
+            style={{ height: 30, padding: '0 10px', fontSize: 12.5 }}
+            onClick={then(onCreateNewRoom)}
+          >
+            <Plus size={13.5} />
+            <span>New</span>
+          </button>
+        </div>
+
+        {routes.length > 0 && (
+          <div className="library-search">
+            <Search size={14} />
+            <input
+              id="menu-routes-search"
+              type="search"
+              className="text-input"
+              placeholder="Search routes, folders, #tags"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search saved routes"
+            />
+          </div>
+        )}
+
+        <div className="app-menu-routes" data-testid="menu-routes-list">
+          {routes.length === 0 ? (
+            <div className="field-hint" style={{ padding: '6px 4px' }}>
+              Routes you plan are saved here automatically.
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="field-hint" style={{ padding: '6px 4px' }}>
+              No routes match “{query}”.
+            </div>
+          ) : (
+            visible.map((r) => {
+              const isCurrent = r.roomId === currentRoomId;
+              return (
+                <button
+                  key={r.roomId}
+                  type="button"
+                  className={`app-menu-route ${isCurrent ? 'current' : ''}`}
+                  aria-current={isCurrent ? 'page' : undefined}
+                  onClick={then(() => {
+                    if (!isCurrent) onSelectRoom(r.roomId);
+                  })}
+                >
+                  <span className="app-menu-route-icon">
+                    {r.sport === 'bike' ? <Bike size={15} /> : <Footprints size={15} />}
+                  </span>
+                  <span className="app-menu-route-text">
+                    <span className="app-menu-route-title">{r.title}</span>
+                    <span className="app-menu-route-meta mono">
+                      {formatDistance(r.distanceMeters, unit)} · ↗ {formatElevation(r.ascentMeters, unit)}
+                      {r.updatedAt ? ` · ${formatRelativeTime(r.updatedAt)}` : ''}
+                    </span>
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <button id="menu-all-routes-btn" type="button" className="app-menu-link" onClick={then(onOpenRoutes)}>
+          <span>{routes.length > RECENT_LIMIT ? `See all ${routes.length} routes` : 'Open route library'}</span>
+          <ChevronRight size={15} />
+        </button>
+
+        <div className="app-menu-account">
+          <div className="app-menu-profile">
+            <span className="app-menu-avatar" style={{ backgroundColor: profileColor }} aria-hidden="true">
+              {initials(profileName)}
+            </span>
+            <span style={{ minWidth: 0 }}>
+              <span className="app-menu-profile-name">{profileName}</span>
+              <span className="field-hint app-menu-profile-sub">
+                {userEmail ?? (isCloudEnabled ? 'Not signed in' : 'Saved on this device')}
+                {planLine && userEmail ? ` · ${planLine}` : ''}
+              </span>
+            </span>
+          </div>
+
+          {isCloudEnabled && !userEmail && !authLoading && (
+            <button type="button" className="app-menu-item" onClick={then(onOpenRoutes)}>
+              <Cloud size={15} />
+              <span>Sign in to sync routes</span>
+            </button>
+          )}
+          <button id="menu-settings-btn" type="button" className="app-menu-item" onClick={then(onOpenSettings)}>
+            <Settings size={15} />
+            <span>Settings</span>
+          </button>
+          {plan && userEmail && (
+            <button
+              id="menu-subscription-btn"
+              type="button"
+              className="app-menu-item"
+              onClick={then(() => openUpgrade())}
+            >
+              {plan.action === 'manage' ? <CreditCard size={15} /> : <Sparkles size={15} />}
+              <span>{plan.action === 'manage' ? 'Manage subscription' : 'Upgrade to Pro'}</span>
+            </button>
+          )}
+          {userEmail && (
+            <button id="menu-sign-out-btn" type="button" className="app-menu-item" onClick={then(onSignOut)}>
+              <LogOut size={15} />
+              <span>Sign out</span>
+            </button>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+});

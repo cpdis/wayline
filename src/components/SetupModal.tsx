@@ -4,6 +4,7 @@ import type { UserProfile } from '../types/route';
 import { COLLABORATOR_COLORS } from '../lib/config';
 import type { EffectiveTheme, ThemePreference } from '../lib/theme';
 import type { ConnectionState, SyncTransportMode } from '../sync/RoomContext';
+import { AccountPlanSection } from './AccountPlanSection';
 
 interface SetupModalProps {
   open: boolean;
@@ -111,12 +112,12 @@ export function SetupModal({
         style={{ maxWidth: 400 }}
         role="dialog"
         aria-modal="true"
-        aria-label={welcomeMode ? 'Welcome to Wayline' : 'Profile & Settings'}
+        aria-label={welcomeMode ? 'Welcome to Wayline' : 'Settings'}
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSave}
       >
         <div className="modal-header">
-          <h2>{welcomeMode ? 'Welcome to Wayline' : 'Profile & Settings'}</h2>
+          <h2>{welcomeMode ? 'Welcome to Wayline' : 'Settings'}</h2>
           <button
             type="button"
             className="hud-btn icon-only"
@@ -218,6 +219,9 @@ export function SetupModal({
                   })}
                 </div>
               </div>
+
+              {/* Wayline Pro: plan and Manage subscription / Upgrade (hidden where billing is absent) */}
+              <AccountPlanSection />
 
               {/* Minimal green / yellow / red service status indicator */}
               <div
