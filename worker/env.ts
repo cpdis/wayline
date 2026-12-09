@@ -1,6 +1,8 @@
 /** Bindings and secrets available to the Wayline Worker. Extend here; keep alphabetical within groups. */
 export interface Env {
   ASSETS: Fetcher;
+  /** Profile photos (worker/avatar). Optional so a Worker without the bucket answers 503, not 500. */
+  AVATARS?: R2Bucket;
   ROUTE_ROOMS: DurableObjectNamespace;
 
   /** Workers Rate Limiting bindings, one per per-minute limit used by api/_guard.ts (wrangler.jsonc). */

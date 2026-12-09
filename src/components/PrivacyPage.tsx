@@ -30,7 +30,7 @@ export function PrivacyPage() {
             <ShieldCheck size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
               <h1>Privacy Policy</h1>
-              <p className="privacy-updated">Last updated: December 8, 2026 · wayline.run</p>
+              <p className="privacy-updated">Last updated: December 9, 2026 · wayline.run</p>
             </div>
           </div>
 
@@ -50,6 +50,12 @@ export function PrivacyPage() {
                 <strong>Local profile preferences:</strong> Your chosen display name, cursor color,
                 distance unit (km/mi), appearance theme, and last map center are stored locally in
                 your browser (<code>localStorage</code>).
+              </li>
+              <li>
+                <strong>Profile photo (optional):</strong> If you are signed in and add a photo, it
+                is cropped and shrunk to a small square in your browser, and only that small image
+                is uploaded. It is shown on your avatar to anyone in a room with you, and is
+                reachable by its web address. You can replace or remove it in Settings at any time.
               </li>
               <li>
                 <strong>Shared route rooms:</strong> Waypoints, route variants, and map comment
@@ -90,7 +96,7 @@ export function PrivacyPage() {
               <li>
                 <strong>Cloudflare</strong> — web application and API hosting (Workers) and
                 real-time route rooms (Durable Objects), including room contents and live cursor
-                positions.
+                positions, and storage of profile photos (R2).
               </li>
               <li>
                 <strong>Liveblocks</strong> — real-time multiplayer state and cursor

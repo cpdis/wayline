@@ -12,6 +12,7 @@ import type {
   UserProfile,
   Waypoint,
 } from '../types/route';
+import { toAvatarRef } from '../../shared/avatar';
 import { createId } from '../lib/config';
 import {
   createPresenceStore,
@@ -99,6 +100,7 @@ function buildInitialPresence(profile: UserProfile): UserPresence {
     userId: profile.userId,
     name: profile.name,
     color: sanitizeHexColor(profile.color),
+    avatar: toAvatarRef(profile.avatar),
     cursor: null,
     viewport: null,
     activeTool: 'draw',
@@ -154,6 +156,7 @@ export function LocalRoomShell({
         presence: {
           ...entry.presence,
           color: sanitizeHexColor(entry.presence.color),
+          avatar: toAvatarRef(entry.presence.avatar),
           activeVariantId: entry.presence.activeVariantId || MAIN_VARIANT_ID,
           draggingCoord: entry.presence.draggingCoord ?? null,
         },
@@ -229,12 +232,14 @@ export function LocalRoomShell({
     if (
       cur.userId !== profile.userId ||
       cur.name !== profile.name ||
-      cur.color !== profile.color
+      cur.color !== profile.color ||
+      cur.avatar !== toAvatarRef(profile.avatar)
     ) {
       updatePresence({
         userId: profile.userId,
         name: profile.name,
         color: profile.color,
+        avatar: toAvatarRef(profile.avatar),
       });
     }
   }, [profile, presenceStore, updatePresence]);

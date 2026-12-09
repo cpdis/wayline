@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Monitor, Moon, Sun, User, X } from 'lucide-react';
+import { Camera, Check, Monitor, Moon, Sun, User, X } from 'lucide-react';
 import type { UserProfile } from '../types/route';
+import { prepareAvatarImage, removeAvatar, uploadAvatar, useAvatarService } from '../lib/avatar';
 import { COLLABORATOR_COLORS } from '../lib/config';
 import type { EffectiveTheme, ThemePreference } from '../lib/theme';
 import type { ConnectionState, SyncTransportMode } from '../sync/RoomContext';
 import { AccountPlanSection } from './AccountPlanSection';
+import { AvatarFace } from './AvatarFace';
 
 interface SetupModalProps {
   open: boolean;
@@ -17,15 +19,6 @@ interface SetupModalProps {
   connectionState: ConnectionState;
   onSaveProfile: (profile: UserProfile) => void;
   welcomeMode?: boolean;
-}
-
-function getPreviewInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const first = parts[0];
-  const second = parts[1];
-  if (!first) return '?';
-  if (!second) return first.slice(0, 2).toUpperCase();
-  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
 export function SetupModal({
@@ -43,6 +36,12 @@ export function SetupModal({
   const [name, setName] = useState(profile.name);
   const [color, setColor] = useState(profile.color);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  // The photo is saved the moment it is picked, apart from the Save button: it lives with the
+  // account, and App copies it into the profile from the same store.
+  const photo = useAvatarService();
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -96,14 +95,45 @@ export function SetupModal({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveProfile({
-      userId: profile.userId,
+      ...profile,
       name: name.trim() || profile.name,
       color,
     });
     onClose();
   };
 
-  const previewInitials = getPreviewInitials(name || profile.name);
+  const handlePickPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Clear the input so picking the same file again still fires a change.
+    e.target.value = '';
+    if (!file || photoBusy) return;
+    setPhotoBusy(true);
+    setPhotoError(null);
+    try {
+      let image: Blob;
+      try {
+        image = await prepareAvatarImage(file);
+      } catch {
+        setPhotoError('That file could not be opened as a photo.');
+        return;
+      }
+      const result = await uploadAvatar(image);
+      if (!result.ok) setPhotoError(result.message);
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    if (photoBusy) return;
+    setPhotoBusy(true);
+    setPhotoError(null);
+    const result = await removeAvatar();
+    if (!result.ok) setPhotoError(result.message);
+    setPhotoBusy(false);
+  };
+
+  const photoRef = photo.state === 'ready' ? photo.avatar : null;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -149,7 +179,7 @@ export function SetupModal({
                 style={{ backgroundColor: color }}
                 aria-hidden="true"
               >
-                {previewInitials}
+                <AvatarFace name={name || profile.name} avatar={photoRef} />
               </div>
               <input
                 ref={nameInputRef}
@@ -173,6 +203,52 @@ export function SetupModal({
                 />
               ))}
             </div>
+
+            {/* Profile photo: only where this host stores photos, and only for an account. */}
+            {!welcomeMode && photo.state === 'ready' && (
+              <div className="profile-photo-row">
+                <input
+                  ref={photoInputRef}
+                  id="profile-photo-input"
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={handlePickPhoto}
+                />
+                <button
+                  id="profile-photo-btn"
+                  type="button"
+                  className="hud-btn"
+                  onClick={() => photoInputRef.current?.click()}
+                  disabled={photoBusy}
+                >
+                  <Camera size={14} />
+                  <span>{photoBusy ? 'Saving…' : photoRef ? 'Change photo' : 'Add photo'}</span>
+                </button>
+                {photoRef && (
+                  <button
+                    id="profile-photo-remove-btn"
+                    type="button"
+                    className="hud-btn"
+                    onClick={handleRemovePhoto}
+                    disabled={photoBusy}
+                  >
+                    Remove
+                  </button>
+                )}
+                {!photoRef && !photoError && (
+                  <span className="field-hint">Shown on your avatar to people you plan with.</span>
+                )}
+              </div>
+            )}
+            {!welcomeMode && photo.state === 'signed-out' && (
+              <div className="field-hint profile-photo-hint">Sign in from My routes to add a profile photo.</div>
+            )}
+            {photoError && (
+              <div className="field-hint profile-photo-error" role="alert">
+                {photoError}
+              </div>
+            )}
           </div>
 
           {!welcomeMode && (

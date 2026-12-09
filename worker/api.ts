@@ -4,6 +4,7 @@ import * as garmin from '../api/garmin';
 import * as preview from '../api/preview';
 import { renderRoomMeta } from '../api/room-meta';
 import * as routeEndpoint from '../api/route';
+import { handleAvatarRequest } from './avatar/routes';
 import { handleBillingRequest } from './billing/routes';
 import { handleHeatmapRequest } from './heatmap/routes';
 import type { Env } from './env';
@@ -101,6 +102,10 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
       rewritten.searchParams.set('action', action);
       return dispatch(garmin, new Request(rewritten, request));
     }
+
+    // /api/avatar and /api/avatar/:owner/:version (worker/avatar/routes.ts)
+    const avatar = await handleAvatarRequest(request, env);
+    if (avatar) return avatar;
 
     // /api/me/entitlements and /api/billing/* (worker/billing/routes.ts)
     const billing = await handleBillingRequest(request, env);

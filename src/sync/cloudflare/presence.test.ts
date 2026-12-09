@@ -15,6 +15,7 @@ const FULL: UserPresence = {
   userId: 'usr_1',
   name: 'Zoë',
   color: '#16A34A',
+  avatar: `${'ab'.repeat(16)}/0123456789abcdef`,
   cursor: { lng: 115.8, lat: -31.9 },
   viewport: { lng: 115.8, lat: -31.9, zoom: 12, bearing: 0, pitch: 0 },
   activeTool: 'select',
@@ -35,6 +36,7 @@ describe('parseRemotePresence', () => {
           userId: 'u'.repeat(500),
           name: `  ${'n'.repeat(100)}  `,
           color: 'javascript:alert(1)',
+          avatar: 'https://tracker.example/pixel.gif',
           cursor: { lng: 'x', lat: 1 },
           viewport: { lng: 1, lat: 2 },
           activeTool: 'nuke',
@@ -48,6 +50,7 @@ describe('parseRemotePresence', () => {
       userId: 'u'.repeat(64),
       name: 'n'.repeat(32),
       color: '#2563EB',
+      avatar: null,
       cursor: null,
       viewport: null,
       activeTool: 'draw',
@@ -55,6 +58,31 @@ describe('parseRemotePresence', () => {
       draggingWaypointId: null,
       draggingCoord: null,
     });
+  });
+
+  it('keeps only a well-formed photo ref, never a URL or path from a peer', () => {
+    const withAvatar = (avatar: unknown) => parseRemotePresence(JSON.stringify({ ...FULL, avatar }))?.avatar;
+    expect(withAvatar(FULL.avatar)).toBe(FULL.avatar);
+    for (const bad of [
+      undefined,
+      null,
+      '',
+      '/api/avatar/x',
+      `../${FULL.avatar}`,
+      `${FULL.avatar}?x=1`,
+      `//evil.example/${FULL.avatar}`,
+      'data:image/svg+xml,<svg/>',
+      { ref: FULL.avatar },
+    ]) {
+      expect(withAvatar(bad)).toBeNull();
+    }
+  });
+
+  it('carries the profile photo into the first presence', () => {
+    const profile = { userId: 'usr_1', name: 'Zoë', color: '#16A34A' };
+    expect(buildInitialPresence(profile).avatar).toBeNull();
+    expect(buildInitialPresence({ ...profile, avatar: FULL.avatar! }).avatar).toBe(FULL.avatar);
+    expect(buildInitialPresence({ ...profile, avatar: 'https://evil.example/a.png' }).avatar).toBeNull();
   });
 
   it('rejects unusable payloads', () => {

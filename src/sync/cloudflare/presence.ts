@@ -1,4 +1,5 @@
 import type { ActiveTool, UserPresence, UserProfile } from '../../types/route';
+import { toAvatarRef } from '../../../shared/avatar';
 import { MAIN_VARIANT_ID, sanitizeHexColor } from '../RoomContext';
 
 const ACTIVE_TOOLS: readonly ActiveTool[] = ['draw', 'select', 'comment'];
@@ -32,6 +33,7 @@ export function normalizePresence(p: UserPresence): UserPresence {
   return {
     ...p,
     color: sanitizeHexColor(p.color),
+    avatar: toAvatarRef(p.avatar),
     activeVariantId: p.activeVariantId || MAIN_VARIANT_ID,
     draggingCoord: p.draggingCoord ?? null,
   };
@@ -42,6 +44,7 @@ export function buildInitialPresence(profile: UserProfile): UserPresence {
     userId: profile.userId,
     name: profile.name,
     color: sanitizeHexColor(profile.color),
+    avatar: toAvatarRef(profile.avatar),
     cursor: null,
     viewport: null,
     activeTool: 'draw',
@@ -69,6 +72,8 @@ export function parseRemotePresence(json: string): UserPresence | null {
     userId: p.userId.slice(0, 64),
     name: p.name.trim().slice(0, 32) || 'Wayline Guest',
     color: sanitizeHexColor(p.color),
+    // Only a well-formed ref: the URL is built from it here, so a peer cannot point us elsewhere.
+    avatar: toAvatarRef(p.avatar),
     cursor: toCoord(p.cursor),
     viewport: toViewport(p.viewport),
     activeTool: ACTIVE_TOOLS.includes(p.activeTool as ActiveTool) ? (p.activeTool as ActiveTool) : 'draw',

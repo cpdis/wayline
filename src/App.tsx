@@ -39,6 +39,7 @@ import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
 import { queueRoomSeed } from './lib/roomSeed';
 import { RoomSeedApplier } from './components/RoomSeedApplier';
 import { TrackDropOverlay, useTrackFileDrop } from './components/TrackFileDrop';
+import { useAvatarService, withAccountAvatar } from './lib/avatar';
 import { useBilling } from './lib/entitlements';
 import type { ImportDoneInfo } from './components/ImportRouteDialog';
 import {
@@ -1062,6 +1063,7 @@ function RouteStudioWorkspace({
         unit={unit}
         profileName={profile.name}
         profileColor={profile.color}
+        profileAvatar={profile.avatar}
         userEmail={savedRoutes.user?.email ?? null}
         isCloudEnabled={savedRoutes.isCloudEnabled}
         authLoading={savedRoutes.authLoading}
@@ -1228,7 +1230,7 @@ export default function App() {
     const initialOnboarding = loadOnboardingState(hadStoredProfile);
     return { initialProfile, initialOnboarding };
   });
-  const [profile, setProfile] = useState<UserProfile>(initialSession.initialProfile);
+  const [storedProfile, setStoredProfile] = useState<UserProfile>(initialSession.initialProfile);
   const [onboarding, setOnboarding] = useState<OnboardingState>(initialSession.initialOnboarding);
   const [apiKeys, setApiKeys] = useState<ApiKeysConfig>(() => loadApiKeys());
   const theme = useTheme();
@@ -1265,8 +1267,20 @@ export default function App() {
 
   const handleSaveProfile = useCallback((next: UserProfile) => {
     saveUserProfile(next);
-    setProfile(next);
+    setStoredProfile(next);
   }, []);
+
+  // The profile photo belongs to the signed-in account: what the server says wins over the stored
+  // copy (which only bridges the moment before the answer arrives), and sign-out drops it. The
+  // result feeds presence and every avatar, and is written back so the next load starts with it.
+  const avatarService = useAvatarService();
+  const profile = useMemo(
+    () => withAccountAvatar(storedProfile, avatarService),
+    [storedProfile, avatarService]
+  );
+  useEffect(() => {
+    if (profile !== storedProfile) saveUserProfile(profile);
+  }, [profile, storedProfile]);
 
   const handleUpdateOnboarding = useCallback((patch: Partial<OnboardingState>) => {
     setOnboarding((prev) => {

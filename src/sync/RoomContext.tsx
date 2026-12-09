@@ -84,6 +84,7 @@ export interface SlowPeerInfo {
   userId: string;
   name: string;
   color: string;
+  avatar: string | null;
   activeVariantId: string;
   activeTool: ActiveTool;
   draggingWaypointId: string | null;
@@ -102,6 +103,7 @@ export function slowPeersEqual(a: SlowPeerInfo[], b: SlowPeerInfo[]): boolean {
       x.userId !== y.userId ||
       x.name !== y.name ||
       x.color !== y.color ||
+      x.avatar !== y.avatar ||
       x.activeVariantId !== y.activeVariantId ||
       x.activeTool !== y.activeTool ||
       x.draggingWaypointId !== y.draggingWaypointId
@@ -121,6 +123,7 @@ export function selectSlowCollaborators(snap: PresenceSnapshot): SlowPeerInfo[] 
       userId: self.userId,
       name: self.name,
       color: self.color,
+      avatar: self.avatar ?? null,
       activeVariantId: self.activeVariantId || MAIN_VARIANT_ID,
       activeTool: self.activeTool,
       draggingWaypointId: self.draggingWaypointId,
@@ -133,6 +136,7 @@ export function selectSlowCollaborators(snap: PresenceSnapshot): SlowPeerInfo[] 
       userId: peer.presence.userId,
       name: peer.presence.name,
       color: peer.presence.color,
+      avatar: peer.presence.avatar ?? null,
       activeVariantId: peer.presence.activeVariantId || MAIN_VARIANT_ID,
       activeTool: peer.presence.activeTool,
       draggingWaypointId: peer.presence.draggingWaypointId,
@@ -148,6 +152,7 @@ export function selectSlowOthers(snap: PresenceSnapshot): SlowPeerInfo[] {
     userId: peer.presence.userId,
     name: peer.presence.name,
     color: peer.presence.color,
+    avatar: peer.presence.avatar ?? null,
     activeVariantId: peer.presence.activeVariantId || MAIN_VARIANT_ID,
     activeTool: peer.presence.activeTool,
     draggingWaypointId: peer.presence.draggingWaypointId,

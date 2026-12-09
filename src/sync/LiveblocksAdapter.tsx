@@ -31,6 +31,7 @@ import type {
   UserProfile,
   Waypoint,
 } from '../types/route';
+import { toAvatarRef } from '../../shared/avatar';
 import { createId } from '../lib/config';
 import { deserializeSegment, serializeSegment } from '../lib/routing';
 import {
@@ -116,6 +117,7 @@ function normalizePresence(p: UserPresence): UserPresence {
   return {
     ...p,
     color: sanitizeHexColor(p.color),
+    avatar: toAvatarRef(p.avatar),
     activeVariantId: p.activeVariantId || MAIN_VARIANT_ID,
     draggingCoord: p.draggingCoord ?? null,
   };
@@ -194,13 +196,15 @@ function LiveblocksBridge({
   useEffect(() => {
     if (
       prevProfileRef.current.name !== profile.name ||
-      prevProfileRef.current.color !== profile.color
+      prevProfileRef.current.color !== profile.color ||
+      prevProfileRef.current.avatar !== profile.avatar
     ) {
       prevProfileRef.current = profile;
       updatePresence({
         userId: profile.userId,
         name: profile.name,
         color: profile.color,
+        avatar: toAvatarRef(profile.avatar),
       });
     }
   }, [profile, updatePresence]);
@@ -1035,6 +1039,7 @@ export function LiveblocksRoomShell({
     userId: profile.userId,
     name: profile.name,
     color: sanitizeHexColor(profile.color),
+    avatar: toAvatarRef(profile.avatar),
     cursor: null,
     viewport: null,
     activeTool: 'draw',

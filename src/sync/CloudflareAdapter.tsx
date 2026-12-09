@@ -42,6 +42,7 @@ import {
   viewLinkFor,
   wantsViewMode,
 } from './cloudflare/roomAccess';
+import { toAvatarRef } from '../../shared/avatar';
 import { createAuthReconnectGate } from './cloudflare/authReconnect';
 import { guardMutations } from './cloudflare/guardMutations';
 import { createRoomSession, type RoomSession } from './cloudflare/roomSession';
@@ -179,13 +180,15 @@ function CloudflareBridge({
   useEffect(() => {
     if (
       prevProfileRef.current.name !== profile.name ||
-      prevProfileRef.current.color !== profile.color
+      prevProfileRef.current.color !== profile.color ||
+      prevProfileRef.current.avatar !== profile.avatar
     ) {
       prevProfileRef.current = profile;
       updatePresence({
         userId: profile.userId,
         name: profile.name,
         color: profile.color,
+        avatar: toAvatarRef(profile.avatar),
       });
     }
   }, [profile, updatePresence]);
