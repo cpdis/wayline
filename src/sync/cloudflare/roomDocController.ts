@@ -1,0 +1,615 @@
+import * as Y from 'yjs';
+import {
+  getRoomRoots,
+  readMainWaypoints,
+  readRoomMeta,
+  type RoomRoots,
+} from '../../../shared/roomDoc';
+import type {
+  MapComment,
+  RouteMeta,
+  RouteSegment,
+  RouteVariant,
+  RoutingMode,
+  Sport,
+  SyncedRouteSegment,
+  UserProfile,
+  Waypoint,
+} from '../../types/route';
+import { createId } from '../../lib/config';
+import { deserializeSegment } from '../../lib/routing';
+import { MAIN_VARIANT_ID } from '../RoomContext';
+
+const MAX_SYNCED_SEGMENTS = 120;
+const PRUNE_TARGET_SEGMENTS = 85;
+/** Keeps one cacheSegments transaction (= one wire frame) far below the server's 1 MB frame cap. */
+const SEGMENT_BATCH_CHARS = 200_000;
+
+/** Origin of every user edit: the only origin the undo manager tracks. */
+export const LOCAL_ORIGIN = Symbol('wayline-local-edit');
+/** Origin of local writes that must never be undoable (default mode, shared segment cache). */
+export const BACKGROUND_ORIGIN = Symbol('wayline-background');
+
+export interface RoomDocSnapshot {
+  meta: RouteMeta;
+  mainWaypoints: Waypoint[];
+  variants: RouteVariant[];
+  comments: MapComment[];
+  sharedSegments: Record<string, RouteSegment>;
+}
+
+export interface RoomHistoryState {
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+const decodedSegmentCache = new Map<string, { raw: SyncedRouteSegment; seg: RouteSegment }>();
+
+function getOrDecodeSegment(key: string, raw: SyncedRouteSegment): RouteSegment {
+  const hit = decodedSegmentCache.get(key);
+  if (hit && hit.raw === raw) return hit.seg;
+  const seg = deserializeSegment(raw);
+  if (decodedSegmentCache.size > 400) {
+    const oldest = decodedSegmentCache.keys().next().value;
+    if (oldest !== undefined) decodedSegmentCache.delete(oldest);
+  }
+  decodedSegmentCache.set(key, { raw, seg });
+  return seg;
+}
+
+function shallowArrayEqual<T>(a: T[], b: T[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function metaEqual(a: RouteMeta, b: RouteMeta): boolean {
+  return (
+    a.title === b.title &&
+    a.sport === b.sport &&
+    a.defaultMode === b.defaultMode &&
+    a.chaosMode === b.chaosMode &&
+    a.preferLaneways === b.preferLaneways &&
+    a.preferRoads === b.preferRoads
+  );
+}
+
+function sortedByCreation<T extends { id: string; createdAt: number }>(map: Y.Map<T>): T[] {
+  const arr: T[] = [];
+  for (const value of map.values()) {
+    if (value) arr.push(value);
+  }
+  // Map iteration order differs between clients, so ties need a deterministic order.
+  arr.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return arr;
+}
+
+/** Ordered Main-route ids without repeats or non-strings. */
+function orderedIds(order: Y.Array<string>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of order.toArray()) {
+    if (typeof id !== 'string' || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/**
+ * Framework-free core of the Cloudflare adapter: reads the Y.Doc into immutable snapshots
+ * whose array/object identities only change when their own data changes (what `shallow`
+ * did for the Liveblocks adapter), and performs every room mutation with the same semantics
+ * as LiveblocksAdapter, action by action.
+ */
+export class RoomDocController {
+  readonly doc: Y.Doc;
+  private readonly roots: RoomRoots;
+  private readonly undoManager: Y.UndoManager;
+  private snapshot: RoomDocSnapshot;
+  private history: RoomHistoryState = { canUndo: false, canRedo: false };
+  private readonly listeners = new Set<() => void>();
+  private readonly historyListeners = new Set<() => void>();
+
+  constructor(doc: Y.Doc) {
+    this.doc = doc;
+    this.roots = getRoomRoots(doc);
+    this.snapshot = {
+      meta: readRoomMeta(this.roots.meta),
+      mainWaypoints: readMainWaypoints(this.roots),
+      variants: sortedByCreation(this.roots.variants),
+      comments: sortedByCreation(this.roots.comments),
+      sharedSegments: this.readSharedSegments(),
+    };
+
+    // One undo step per action (captureTimeout 0), local user edits only. The segment cache is
+    // out of scope altogether, and background writes use an origin that is not tracked.
+    this.undoManager = new Y.UndoManager(
+      [
+        this.roots.meta,
+        this.roots.waypointOrder,
+        this.roots.waypointsById,
+        this.roots.variants,
+        this.roots.comments,
+      ],
+      {
+        captureTimeout: 0,
+        trackedOrigins: new Set([LOCAL_ORIGIN]),
+        // Liveblocks parity: undoing your change to a value restores what you replaced even if a
+        // collaborator has since changed that same value. Without this Yjs treats the step as a
+        // conflict, skips it, and silently undoes your next-older action instead.
+        ignoreRemoteMapChanges: true,
+      }
+    );
+    this.undoManager.on('stack-item-added', this.refreshHistory);
+    this.undoManager.on('stack-item-popped', this.refreshHistory);
+    this.undoManager.on('stack-cleared', this.refreshHistory);
+
+    doc.on('afterTransaction', this.handleTransaction);
+  }
+
+  destroy(): void {
+    this.doc.off('afterTransaction', this.handleTransaction);
+    this.undoManager.destroy();
+    this.listeners.clear();
+    this.historyListeners.clear();
+  }
+
+  // ---- Reading -------------------------------------------------------------------------------
+
+  getSnapshot = (): RoomDocSnapshot => this.snapshot;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getHistory = (): RoomHistoryState => this.history;
+
+  subscribeHistory = (listener: () => void): (() => void) => {
+    this.historyListeners.add(listener);
+    return () => {
+      this.historyListeners.delete(listener);
+    };
+  };
+
+  private readSharedSegments(): Record<string, RouteSegment> {
+    const out: Record<string, RouteSegment> = {};
+    for (const [key, raw] of this.roots.segmentCache.entries()) {
+      if (!raw || typeof raw.encodedPath !== 'string') continue;
+      out[key] = getOrDecodeSegment(key, raw);
+    }
+    return out;
+  }
+
+  private handleTransaction = (transaction: Y.Transaction): void => {
+    const changed = transaction.changedParentTypes;
+    if (changed.size === 0) return;
+    const { roots } = this;
+    const prev = this.snapshot;
+    // Root types are compared by identity only, so their element types are irrelevant here.
+    const changedRoots = changed as unknown as Map<object, unknown>;
+    const touched = (type: object) => changedRoots.has(type);
+
+    let { meta, mainWaypoints, variants, comments, sharedSegments } = prev;
+
+    if (touched(roots.meta)) {
+      const next = readRoomMeta(roots.meta);
+      if (!metaEqual(prev.meta, next)) meta = next;
+    }
+    if (touched(roots.waypointOrder) || touched(roots.waypointsById)) {
+      const next = readMainWaypoints(roots);
+      if (!shallowArrayEqual(prev.mainWaypoints, next)) mainWaypoints = next;
+    }
+    if (touched(roots.variants)) {
+      const next = sortedByCreation(roots.variants);
+      if (!shallowArrayEqual(prev.variants, next)) variants = next;
+    }
+    if (touched(roots.comments)) {
+      const next = sortedByCreation(roots.comments);
+      if (!shallowArrayEqual(prev.comments, next)) comments = next;
+    }
+    if (touched(roots.segmentCache)) {
+      sharedSegments = this.readSharedSegments();
+    }
+
+    if (
+      meta === prev.meta &&
+      mainWaypoints === prev.mainWaypoints &&
+      variants === prev.variants &&
+      comments === prev.comments &&
+      sharedSegments === prev.sharedSegments
+    ) {
+      return;
+    }
+    this.snapshot = { meta, mainWaypoints, variants, comments, sharedSegments };
+    for (const listener of this.listeners) listener();
+  };
+
+  private refreshHistory = (): void => {
+    const canUndo = this.undoManager.undoStack.length > 0;
+    const canRedo = this.undoManager.redoStack.length > 0;
+    if (canUndo === this.history.canUndo && canRedo === this.history.canRedo) return;
+    this.history = { canUndo, canRedo };
+    for (const listener of this.historyListeners) listener();
+  };
+
+  // ---- History -------------------------------------------------------------------------------
+
+  undo(): void {
+    this.undoManager.undo();
+  }
+
+  redo(): void {
+    this.undoManager.redo();
+  }
+
+  private edit(fn: () => void): void {
+    this.doc.transact(fn, LOCAL_ORIGIN);
+  }
+
+  private background(fn: () => void): void {
+    this.doc.transact(fn, BACKGROUND_ORIGIN);
+  }
+
+  private defaultMode(): RoutingMode {
+    return readRoomMeta(this.roots.meta).defaultMode;
+  }
+
+  // ---- Meta ----------------------------------------------------------------------------------
+
+  setTitle(title: string): void {
+    this.edit(() => this.roots.meta.set('title', title));
+  }
+
+  setSport(sport: Sport): void {
+    this.edit(() => this.roots.meta.set('sport', sport));
+  }
+
+  /** Not undoable (was `history.disable` on Liveblocks). */
+  setDefaultMode(mode: RoutingMode): void {
+    this.background(() => this.roots.meta.set('defaultMode', mode));
+  }
+
+  setChaosMode(enabled: boolean): void {
+    this.edit(() => this.roots.meta.set('chaosMode', enabled));
+  }
+
+  setPreferLaneways(enabled: boolean): void {
+    this.edit(() => {
+      this.roots.meta.set('preferLaneways', enabled);
+      if (enabled) this.roots.meta.set('preferRoads', false);
+    });
+  }
+
+  setPreferRoads(enabled: boolean): void {
+    this.edit(() => {
+      this.roots.meta.set('preferRoads', enabled);
+      if (enabled) this.roots.meta.set('preferLaneways', false);
+    });
+  }
+
+  // ---- Variants (whole-object last-writer-wins values) ---------------------------------------
+
+  createVariant(variant: RouteVariant): void {
+    this.edit(() => {
+      this.roots.variants.set(variant.id, variant);
+      if (this.roots.meta.get('chaosMode')) this.roots.meta.set('chaosMode', false);
+    });
+  }
+
+  renameVariant(id: string, name: string): void {
+    this.edit(() => {
+      const existing = this.roots.variants.get(id);
+      if (!existing) return;
+      this.roots.variants.set(id, { ...existing, name: name.trim() || existing.name });
+    });
+  }
+
+  deleteVariant(id: string): void {
+    this.edit(() => this.roots.variants.delete(id));
+  }
+
+  adoptVariantAsMain(id: string): void {
+    this.edit(() => {
+      const { variants, waypointOrder, waypointsById, meta } = this.roots;
+      const target = variants.get(id);
+      if (!target) return;
+
+      for (const oldId of waypointOrder.toArray()) {
+        if (typeof oldId === 'string') waypointsById.delete(oldId);
+      }
+      waypointOrder.delete(0, waypointOrder.length);
+
+      const newIds: string[] = [];
+      for (const wp of target.waypoints) {
+        const newId = createId('wp');
+        waypointsById.set(newId, { id: newId, lng: wp.lng, lat: wp.lat, modeFromPrev: wp.modeFromPrev });
+        newIds.push(newId);
+      }
+      if (newIds.length > 0) waypointOrder.push(newIds);
+
+      if (target.preferLaneways) meta.set('preferLaneways', true);
+      variants.delete(id);
+    });
+  }
+
+  private updateVariant(variantId: string, update: (existing: RouteVariant) => RouteVariant | null): void {
+    const existing = this.roots.variants.get(variantId);
+    if (!existing) return;
+    const next = update(existing);
+    if (next) this.roots.variants.set(variantId, next);
+  }
+
+  // ---- Waypoints -----------------------------------------------------------------------------
+
+  addWaypoint(variantId: string, lng: number, lat: number, mode?: RoutingMode): void {
+    this.edit(() => {
+      const id = createId('wp');
+      const wp: Waypoint = { id, lng, lat, modeFromPrev: mode ?? this.defaultMode() };
+      if (variantId === MAIN_VARIANT_ID) {
+        this.roots.waypointsById.set(id, wp);
+        this.roots.waypointOrder.push([id]);
+        return;
+      }
+      this.updateVariant(variantId, (v) => ({ ...v, waypoints: [...v.waypoints, wp] }));
+    });
+  }
+
+  insertWaypointAt(variantId: string, index: number, lng: number, lat: number, mode?: RoutingMode): void {
+    this.edit(() => {
+      const id = createId('wp');
+      const wp: Waypoint = { id, lng, lat, modeFromPrev: mode ?? this.defaultMode() };
+      if (variantId === MAIN_VARIANT_ID) {
+        const order = this.roots.waypointOrder;
+        this.roots.waypointsById.set(id, wp);
+        order.insert(Math.max(0, Math.min(order.length, index)), [id]);
+        return;
+      }
+      this.updateVariant(variantId, (v) => {
+        const next = [...v.waypoints];
+        next.splice(Math.max(0, Math.min(v.waypoints.length, index)), 0, wp);
+        return { ...v, waypoints: next };
+      });
+    });
+  }
+
+  moveWaypoint(variantId: string, id: string, lng: number, lat: number): void {
+    this.edit(() => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const existing = this.roots.waypointsById.get(id);
+        if (!existing) return;
+        this.roots.waypointsById.set(id, { ...existing, lng, lat });
+        return;
+      }
+      this.updateVariant(variantId, (v) => ({
+        ...v,
+        waypoints: v.waypoints.map((w) => (w.id === id ? { ...w, lng, lat } : w)),
+      }));
+    });
+  }
+
+  removeWaypoint(variantId: string, id: string): void {
+    this.edit(() => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const order = this.roots.waypointOrder;
+        this.roots.waypointsById.delete(id);
+        for (let i = order.length - 1; i >= 0; i--) {
+          if (order.get(i) === id) order.delete(i, 1);
+        }
+        return;
+      }
+      this.updateVariant(variantId, (v) => ({ ...v, waypoints: v.waypoints.filter((w) => w.id !== id) }));
+    });
+  }
+
+  setWaypointMode(variantId: string, id: string, mode: RoutingMode): void {
+    this.edit(() => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const existing = this.roots.waypointsById.get(id);
+        if (!existing) return;
+        this.roots.waypointsById.set(id, { ...existing, modeFromPrev: mode });
+        return;
+      }
+      this.updateVariant(variantId, (v) => ({
+        ...v,
+        waypoints: v.waypoints.map((w) => (w.id === id ? { ...w, modeFromPrev: mode } : w)),
+      }));
+    });
+  }
+
+  reverseRoute(variantId: string): void {
+    this.edit(() => {
+      if (variantId === MAIN_VARIANT_ID) {
+        // Y.Array has no move: delete and reinsert in one transaction (readers de-duplicate ids).
+        const order = this.roots.waypointOrder;
+        const ids = orderedIds(order);
+        if (ids.length < 2) return;
+        order.delete(0, order.length);
+        order.push(ids.reverse());
+        return;
+      }
+      this.updateVariant(variantId, (v) =>
+        v.waypoints.length < 2 ? null : { ...v, waypoints: [...v.waypoints].reverse() }
+      );
+    });
+  }
+
+  makeOutAndBack(variantId: string): void {
+    this.edit(() => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const { waypointOrder, waypointsById } = this.roots;
+        const snapshot = orderedIds(waypointOrder);
+        if (snapshot.length < 2) return;
+        const added: string[] = [];
+        for (let i = snapshot.length - 2; i >= 0; i--) {
+          const srcId = snapshot[i];
+          const nextId = snapshot[i + 1];
+          if (!srcId) continue;
+          const src = waypointsById.get(srcId);
+          const next = nextId ? waypointsById.get(nextId) : undefined;
+          if (!src) continue;
+          const newId = createId('wp');
+          waypointsById.set(newId, {
+            id: newId,
+            lng: src.lng,
+            lat: src.lat,
+            modeFromPrev: next?.modeFromPrev ?? src.modeFromPrev,
+          });
+          added.push(newId);
+        }
+        if (added.length > 0) waypointOrder.push(added);
+        return;
+      }
+      this.updateVariant(variantId, (v) => {
+        if (v.waypoints.length < 2) return null;
+        const tail: Waypoint[] = [];
+        for (let i = v.waypoints.length - 2; i >= 0; i--) {
+          const src = v.waypoints[i];
+          if (!src) continue;
+          const next = v.waypoints[i + 1];
+          tail.push({
+            id: createId('wp'),
+            lng: src.lng,
+            lat: src.lat,
+            modeFromPrev: next?.modeFromPrev ?? src.modeFromPrev,
+          });
+        }
+        return { ...v, waypoints: [...v.waypoints, ...tail] };
+      });
+    });
+  }
+
+  closeLoop(variantId: string): void {
+    this.edit(() => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const { waypointOrder, waypointsById } = this.roots;
+        const ids = orderedIds(waypointOrder);
+        const firstId = ids[0];
+        if (ids.length < 2 || !firstId) return;
+        const first = waypointsById.get(firstId);
+        if (!first) return;
+        const newId = createId('wp');
+        waypointsById.set(newId, {
+          id: newId,
+          lng: first.lng,
+          lat: first.lat,
+          modeFromPrev: this.defaultMode(),
+        });
+        waypointOrder.push([newId]);
+        return;
+      }
+      this.updateVariant(variantId, (v) => {
+        const first = v.waypoints[0];
+        if (v.waypoints.length < 2 || !first) return null;
+        return {
+          ...v,
+          waypoints: [
+            ...v.waypoints,
+            { id: createId('wp'), lng: first.lng, lat: first.lat, modeFromPrev: this.defaultMode() },
+          ],
+        };
+      });
+    });
+  }
+
+  clearRoute(variantId: string): void {
+    this.edit(() => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const { waypointOrder, waypointsById } = this.roots;
+        for (const id of waypointOrder.toArray()) {
+          if (typeof id === 'string') waypointsById.delete(id);
+        }
+        waypointOrder.delete(0, waypointOrder.length);
+        return;
+      }
+      this.updateVariant(variantId, (v) => ({ ...v, waypoints: [] }));
+    });
+  }
+
+  // ---- Shared segment cache (never undoable) -------------------------------------------------
+
+  cacheSegments(serialized: SyncedRouteSegment[], activeKeys?: string[]): void {
+    if (serialized.length === 0) return;
+    const cache = this.roots.segmentCache;
+
+    // Large routes are written as several transactions so no single wire frame gets huge.
+    let batch: SyncedRouteSegment[] = [];
+    let batchChars = 0;
+    const flush = () => {
+      if (batch.length === 0) return;
+      const pending = batch;
+      batch = [];
+      batchChars = 0;
+      this.background(() => {
+        for (const seg of pending) {
+          if (!cache.has(seg.key)) cache.set(seg.key, seg);
+        }
+      });
+    };
+    for (const seg of serialized) {
+      if (cache.has(seg.key)) continue;
+      batch.push(seg);
+      batchChars += seg.encodedPath.length + seg.encodedElevations.length + 256 * (seg.maneuvers.length + 1);
+      if (batchChars >= SEGMENT_BATCH_CHARS) flush();
+    }
+    flush();
+
+    if (cache.size > MAX_SYNCED_SEGMENTS) {
+      this.background(() => {
+        const activeSet = new Set(activeKeys ?? []);
+        let size = cache.size;
+        for (const key of Array.from(cache.keys())) {
+          if (size <= PRUNE_TARGET_SEGMENTS) break;
+          if (!activeSet.has(key)) {
+            cache.delete(key);
+            size -= 1;
+          }
+        }
+      });
+    }
+  }
+
+  // ---- Comments ------------------------------------------------------------------------------
+
+  addComment(comment: MapComment): void {
+    this.edit(() => this.roots.comments.set(comment.id, comment));
+  }
+
+  replyComment(commentId: string, text: string, author: UserProfile): void {
+    this.edit(() => {
+      const existing = this.roots.comments.get(commentId);
+      if (!existing) return;
+      this.roots.comments.set(commentId, {
+        ...existing,
+        messages: [
+          ...existing.messages,
+          {
+            id: createId('msg'),
+            authorId: author.userId,
+            authorName: author.name,
+            authorColor: author.color,
+            text,
+            createdAt: Date.now(),
+          },
+        ],
+      });
+    });
+  }
+
+  toggleResolveComment(commentId: string): void {
+    this.edit(() => {
+      const existing = this.roots.comments.get(commentId);
+      if (!existing) return;
+      this.roots.comments.set(commentId, { ...existing, resolved: !existing.resolved });
+    });
+  }
+
+  deleteComment(commentId: string): void {
+    this.edit(() => this.roots.comments.delete(commentId));
+  }
+}

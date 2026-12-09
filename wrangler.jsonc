@@ -1,0 +1,51 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wayline",
+  "main": "worker/index.ts",
+  // Newest date the pinned wrangler's workerd (1.20261201.x) accepts; bump together with wrangler.
+  "compatibility_date": "2026-12-01",
+  // nodejs_compat also populates process.env from vars/secrets, which the shared api/*.ts read.
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": true },
+    "traces": { "enabled": true, "head_sampling_rate": 0.1 }
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/r/*", "/"]
+  },
+  // Bundled Inter fonts for the OG renderer (worker/lib/og.ts). *.wasm is CompiledWasm by default.
+  "rules": [{ "type": "Data", "globs": ["**/*.woff"], "fallthrough": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "ROUTE_ROOMS", "class_name": "RouteRoomDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RouteRoomDO"] }],
+  // Per-IP limits used by api/_guard.ts, keyed `endpoint:ip`; counters are per Cloudflare location.
+  // namespace_id must be unique per account; period may only be 10 or 60.
+  "ratelimits": [
+    { "name": "RATE_LIMIT_20", "namespace_id": "4120", "simple": { "limit": 20, "period": 60 } },
+    { "name": "RATE_LIMIT_30", "namespace_id": "4130", "simple": { "limit": 30, "period": 60 } },
+    { "name": "RATE_LIMIT_60", "namespace_id": "4160", "simple": { "limit": 60, "period": 60 } },
+    { "name": "RATE_LIMIT_90", "namespace_id": "4190", "simple": { "limit": 90, "period": 60 } },
+    { "name": "RATE_LIMIT_120", "namespace_id": "4200", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "env": {
+    // `npm run deploy:staging` → wayline-staging.<account>.workers.dev. Bindings are not inherited.
+    "staging": {
+      "name": "wayline-staging",
+      "durable_objects": {
+        "bindings": [{ "name": "ROUTE_ROOMS", "class_name": "RouteRoomDO" }]
+      },
+      "ratelimits": [
+        { "name": "RATE_LIMIT_20", "namespace_id": "5120", "simple": { "limit": 20, "period": 60 } },
+        { "name": "RATE_LIMIT_30", "namespace_id": "5130", "simple": { "limit": 30, "period": 60 } },
+        { "name": "RATE_LIMIT_60", "namespace_id": "5160", "simple": { "limit": 60, "period": 60 } },
+        { "name": "RATE_LIMIT_90", "namespace_id": "5190", "simple": { "limit": 90, "period": 60 } },
+        { "name": "RATE_LIMIT_120", "namespace_id": "5200", "simple": { "limit": 120, "period": 60 } }
+      ]
+    }
+  }
+}

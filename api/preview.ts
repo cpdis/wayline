@@ -9,7 +9,7 @@ import {
 const MAX_BODY_BYTES = 24_000;
 
 export async function POST(request: Request): Promise<Response> {
-  const blocked = guardApiRequest(request, 'preview', 60);
+  const blocked = await guardApiRequest(request, 'preview', 60);
   if (blocked) return blocked;
 
   let rawBody: string;

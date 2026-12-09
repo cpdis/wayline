@@ -5,31 +5,48 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:worker": "VITE_SYNC_TRANSPORT=cloudflare vite build && wrangler dev",
     "build": "tsc -b && vite build",
     "lint": "oxlint --deny-warnings",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "cf-typegen": "wrangler types worker/worker-configuration.d.ts --include-runtime=false --env-interface GeneratedEnv --env-file .dev.vars.example",
+    "cf-typecheck": "wrangler types worker/worker-configuration.d.ts --include-runtime=false --env-interface GeneratedEnv --env-file .dev.vars.example --check",
+    "deploy": "VITE_SYNC_TRANSPORT=cloudflare vite build && wrangler deploy --env=\"\"",
+    "deploy:staging": "VITE_SYNC_TRANSPORT=cloudflare vite build && wrangler deploy --env staging",
+    "deploy:dry-run": "VITE_SYNC_TRANSPORT=cloudflare vite build && wrangler deploy --env=\"\" --dry-run --outdir .wrangler/dry-run"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.3.1",
     "@liveblocks/client": "^3.25.2",
     "@liveblocks/node": "^3.25.2",
     "@liveblocks/react": "^3.25.2",
     "@resvg/resvg-js": "^2.6.2",
+    "@resvg/resvg-wasm": "^2.6.2",
     "@supabase/supabase-js": "^2.120.0",
+    "jose": "^6.3.0",
+    "lib0": "^0.2.120",
     "lucide-react": "^1.88.0",
     "maplibre-gl": "^6.21.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "satori": "^0.64.3"
+    "satori": "^0.64.3",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.1",
+    "@cloudflare/workers-types": "^5.20261207.1",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.0",
     "oxlint": "^1.94.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.1",
+    "ws": "^8.23.1"
   }
 }

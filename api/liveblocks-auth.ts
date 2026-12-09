@@ -34,7 +34,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const blocked = guardApiRequest(request, 'liveblocks-auth', 120);
+  const blocked = await guardApiRequest(request, 'liveblocks-auth', 120);
   if (blocked) return blocked;
 
   const liveblocks = getLiveblocksClient();

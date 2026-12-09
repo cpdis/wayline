@@ -251,7 +251,7 @@ async function queryOverpassFallback(
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const blocked = guardApiRequest(request, 'discover', 30);
+  const blocked = await guardApiRequest(request, 'discover', 30);
   if (blocked) return blocked;
 
   let body: DiscoverRequestBody;

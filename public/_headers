@@ -1,0 +1,8 @@
+# Cloudflare Workers static assets: applied to every asset and SPA-fallback response.
+# Mirrors the global headers in vercel.json; Worker-generated responses get the same set from
+# worker/lib/headers.ts (this file does not apply to them).
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(self), camera=(), microphone=()

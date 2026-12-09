@@ -1,61 +1,121 @@
-import crypto from 'node:crypto';
+/**
+ * Garmin OAuth cookie crypto on Web Crypto, so the same code runs on Vercel (Node) and Cloudflare
+ * Workers (workerd). Cookie format is frozen: base64url(iv(12) ‖ tag(16) ‖ ciphertext), AES-256-GCM
+ * with a key from HKDF-SHA256(secret, salt, info). Cross-implementation vectors live in the test.
+ */
 
 const HKDF_SALT = 'wayline-garmin-cookie-v1';
 const HKDF_INFO = 'aes-256-gcm';
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-function deriveKey(secret: string): Buffer {
-  const derived = crypto.hkdfSync(
-    'sha256',
-    Buffer.from(secret, 'utf8'),
-    Buffer.from(HKDF_SALT, 'utf8'),
-    Buffer.from(HKDF_INFO, 'utf8'),
-    32
-  );
-  return Buffer.from(derived);
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+let cachedKey: { secret: string; key: Promise<CryptoKey> } | null = null;
+
+function deriveKey(secret: string): Promise<CryptoKey> {
+  if (cachedKey && cachedKey.secret === secret) return cachedKey.key;
+  const key = crypto.subtle
+    .importKey('raw', encoder.encode(secret), 'HKDF', false, ['deriveKey'])
+    .then((ikm) =>
+      crypto.subtle.deriveKey(
+        { name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(HKDF_SALT), info: encoder.encode(HKDF_INFO) },
+        ikm,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      )
+    );
+  cachedKey = { secret, key };
+  key.catch(() => {
+    if (cachedKey?.key === key) cachedKey = null;
+  });
+  return key;
 }
 
-export function generatePkcePair(): { verifier: string; challenge: string } {
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> | null {
+  const trimmed = value.replace(/=+$/, '');
+  if (!/^[A-Za-z0-9_-]*$/.test(trimmed) || trimmed.length % 4 === 1) return null;
+  const binary = atob(trimmed.replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function randomBase64Url(byteLength: number): string {
+  return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(byteLength)));
+}
+
+export async function pkceChallengeFor(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(verifier));
+  return bytesToBase64Url(new Uint8Array(digest));
+}
+
+export async function generatePkcePair(): Promise<{ verifier: string; challenge: string }> {
   // 48 random bytes -> 64 base64url chars (RFC 7636 requires 43..128 chars)
-  const verifier = crypto.randomBytes(48).toString('base64url');
-  const challenge = crypto.createHash('sha256').update(verifier, 'ascii').digest('base64url');
-  return { verifier, challenge };
+  const verifier = randomBase64Url(48);
+  return { verifier, challenge: await pkceChallengeFor(verifier) };
 }
 
 export function generateOAuthState(): string {
-  return crypto.randomBytes(24).toString('base64url');
+  return randomBase64Url(24);
 }
 
 export function timingSafeStringEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  const bytesA = encoder.encode(a);
+  const bytesB = encoder.encode(b);
+  if (bytesA.length !== bytesB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i++) diff |= bytesA[i]! ^ bytesB[i]!;
+  return diff === 0;
 }
 
-export function encryptCookiePayload<T>(payload: T, secret: string): string {
-  const key = deriveKey(secret);
-  const iv = crypto.randomBytes(IV_BYTES);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const plaintext = Buffer.from(JSON.stringify(payload), 'utf8');
-  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return Buffer.concat([iv, tag, encrypted]).toString('base64url');
+export async function encryptCookiePayload<T>(payload: T, secret: string): Promise<string> {
+  const key = await deriveKey(secret);
+  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+  // Web Crypto returns ciphertext ‖ tag; the cookie layout is iv ‖ tag ‖ ciphertext.
+  const sealed = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, tagLength: TAG_BYTES * 8 },
+      key,
+      encoder.encode(JSON.stringify(payload))
+    )
+  );
+  const ciphertext = sealed.subarray(0, sealed.length - TAG_BYTES);
+  const tag = sealed.subarray(sealed.length - TAG_BYTES);
+  const out = new Uint8Array(IV_BYTES + TAG_BYTES + ciphertext.length);
+  out.set(iv, 0);
+  out.set(tag, IV_BYTES);
+  out.set(ciphertext, IV_BYTES + TAG_BYTES);
+  return bytesToBase64Url(out);
 }
 
-export function decryptCookiePayload<T>(token: string, secret: string): T | null {
+export async function decryptCookiePayload<T>(token: string, secret: string): Promise<T | null> {
   try {
-    const raw = Buffer.from(token, 'base64url');
-    if (raw.length <= IV_BYTES + TAG_BYTES) return null;
-    const iv = raw.subarray(0, IV_BYTES);
+    const raw = base64UrlToBytes(token);
+    if (!raw || raw.length <= IV_BYTES + TAG_BYTES) return null;
+    const iv = raw.slice(0, IV_BYTES);
     const tag = raw.subarray(IV_BYTES, IV_BYTES + TAG_BYTES);
     const ciphertext = raw.subarray(IV_BYTES + TAG_BYTES);
-    const key = deriveKey(secret);
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    decipher.setAuthTag(tag);
-    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-    return JSON.parse(decrypted.toString('utf8')) as T;
+    const sealed = new Uint8Array(ciphertext.length + TAG_BYTES);
+    sealed.set(ciphertext, 0);
+    sealed.set(tag, ciphertext.length);
+    const key = await deriveKey(secret);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, tagLength: TAG_BYTES * 8 },
+      key,
+      sealed
+    );
+    return JSON.parse(decoder.decode(decrypted)) as T;
   } catch {
     return null;
   }

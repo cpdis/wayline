@@ -1,6 +1,30 @@
 /**
- * Shared origin, rate-limit, and error-sanitization guard for Wayline Vercel Functions.
+ * Shared origin, rate-limit, and error-sanitization guard for Wayline API endpoints.
+ * Runs unchanged on Vercel Functions and on the Cloudflare Worker; the Worker injects its
+ * platform pieces (trusted client-IP header, Rate Limiting bindings) via configureGuardPlatform.
  */
+
+/** Structural match for the Cloudflare Workers Rate Limiting binding. */
+export interface RateLimiterBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+export interface GuardPlatform {
+  /** Header carrying the edge-verified client IP (e.g. `cf-connecting-ip`). Unset on Vercel. */
+  clientIpHeader?: string;
+  /** Distributed limiters keyed by their per-minute limit. Missing limits use the in-memory limiter. */
+  rateLimiters?: Partial<Record<number, RateLimiterBinding>>;
+}
+
+let platform: GuardPlatform = {};
+
+/** Installs platform hooks for this isolate. Vercel never calls this and keeps the defaults. */
+export function configureGuardPlatform(next: GuardPlatform): void {
+  platform = next;
+}
+
+/** Retry-After for distributed limiters, which do not report time remaining (period is 60 s). */
+const DISTRIBUTED_RETRY_AFTER_SEC = 60;
 
 const ALLOWED_EXACT_ORIGINS = new Set([
   'https://wayline.run',
@@ -15,13 +39,29 @@ function isAllowedHost(hostname: string): boolean {
   return false;
 }
 
+/**
+ * A `*.workers.dev` page may call the Worker that served it (staging / preview URLs), but only
+ * same-origin: other people's `wayline.*.workers.dev` Workers stay forbidden.
+ */
+function isSameOriginWorkersDev(candidate: URL, request: Request): boolean {
+  if (candidate.protocol !== 'https:' || !candidate.hostname.toLowerCase().endsWith('.workers.dev')) {
+    return false;
+  }
+  try {
+    const self = new URL(request.url);
+    return self.protocol === 'https:' && self.host.toLowerCase() === candidate.host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export function isAllowedOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
   if (origin) {
     if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
     try {
       const parsed = new URL(origin);
-      return isAllowedHost(parsed.hostname);
+      return isAllowedHost(parsed.hostname) || isSameOriginWorkersDev(parsed, request);
     } catch {
       return false;
     }
@@ -31,7 +71,7 @@ export function isAllowedOrigin(request: Request): boolean {
   if (referer) {
     try {
       const parsed = new URL(referer);
-      return isAllowedHost(parsed.hostname);
+      return isAllowedHost(parsed.hostname) || isSameOriginWorkersDev(parsed, request);
     } catch {
       return false;
     }
@@ -49,7 +89,11 @@ interface RateBucket {
 const buckets = new Map<string, RateBucket>();
 const MAX_BUCKETS = 2000;
 
-function getClientIp(request: Request): string {
+export function getClientIp(request: Request): string {
+  if (platform.clientIpHeader) {
+    const edgeIp = request.headers.get(platform.clientIpHeader)?.trim();
+    if (edgeIp) return edgeIp;
+  }
   const fwd = request.headers.get('x-forwarded-for');
   if (fwd) {
     const first = fwd.split(',')[0]?.trim();
@@ -58,18 +102,34 @@ function getClientIp(request: Request): string {
   return request.headers.get('x-real-ip')?.trim() || 'unknown';
 }
 
-export function checkRateLimit(
+export async function checkRateLimit(
   request: Request,
   endpointKey: string,
   maxPerMinute: number
-): { allowed: boolean; retryAfterSec: number } {
-  const now = Date.now();
+): Promise<{ allowed: boolean; retryAfterSec: number }> {
   const hasBrowserOrigin = Boolean(request.headers.get('origin') || request.headers.get('referer'));
   // Apply a stricter cap to unattributed non-browser scripts
   const effectiveLimit = hasBrowserOrigin ? maxPerMinute : Math.min(maxPerMinute, 20);
   const ip = getClientIp(request);
   const key = `${endpointKey}:${ip}`;
 
+  const limiter = platform.rateLimiters?.[effectiveLimit];
+  if (limiter) {
+    try {
+      const { success } = await limiter.limit({ key });
+      return { allowed: success, retryAfterSec: success ? 0 : DISTRIBUTED_RETRY_AFTER_SEC };
+    } catch {
+      // Binding unavailable: fall back to the per-isolate limiter below
+    }
+  }
+  return checkMemoryRateLimit(key, effectiveLimit);
+}
+
+function checkMemoryRateLimit(
+  key: string,
+  effectiveLimit: number
+): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
   let entry = buckets.get(key);
   if (!entry || now >= entry.resetAt) {
     if (buckets.size >= MAX_BUCKETS) {
@@ -97,16 +157,16 @@ export function checkRateLimit(
   return { allowed: true, retryAfterSec: 0 };
 }
 
-export function guardApiRequest(
+export async function guardApiRequest(
   request: Request,
   endpointKey: string,
   maxPerMinute: number
-): Response | null {
+): Promise<Response | null> {
   if (!isAllowedOrigin(request)) {
     return Response.json({ error: 'Forbidden origin' }, { status: 403 });
   }
 
-  const rate = checkRateLimit(request, endpointKey, maxPerMinute);
+  const rate = await checkRateLimit(request, endpointKey, maxPerMinute);
   if (!rate.allowed) {
     return Response.json(
       { error: 'Rate limit exceeded — please wait a moment and try again.' },

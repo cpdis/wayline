@@ -1,0 +1,32 @@
+/** Bindings and secrets available to the Wayline Worker. Extend here; keep alphabetical within groups. */
+export interface Env {
+  ASSETS: Fetcher;
+  ROUTE_ROOMS: DurableObjectNamespace;
+
+  /** Workers Rate Limiting bindings, one per per-minute limit used by api/_guard.ts (wrangler.jsonc). */
+  RATE_LIMIT_20: RateLimit;
+  RATE_LIMIT_30: RateLimit;
+  RATE_LIMIT_60: RateLimit;
+  RATE_LIMIT_90: RateLimit;
+  RATE_LIMIT_120: RateLimit;
+
+  ADMIN_TOKEN?: string;
+  GARMIN_CLIENT_ID?: string;
+  GARMIN_CLIENT_SECRET?: string;
+  GARMIN_REDIRECT_URI?: string;
+  GARMIN_TOKEN_SECRET?: string;
+  LIVEBLOCKS_SECRET_KEY?: string;
+  MAPBOX_TOKEN?: string;
+  STADIA_API_KEY?: string;
+  SUPABASE_PUBLISHABLE_KEY?: string;
+  SUPABASE_URL?: string;
+}
+
+type Expect<T extends true> = T;
+/**
+ * Compile-time guard: every binding/secret in wrangler.jsonc and .dev.vars.example (as generated
+ * into worker/worker-configuration.d.ts by `npm run cf-typegen`) must be declared on Env above.
+ */
+export type EnvCoversWranglerConfig = Expect<
+  [Exclude<keyof GeneratedEnv, keyof Env>] extends [never] ? true : false
+>;
