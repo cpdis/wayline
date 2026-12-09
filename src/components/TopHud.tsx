@@ -112,7 +112,6 @@ export const TopHud = memo(function TopHud({
           aria-label="Open menu: my routes and settings"
           aria-haspopup="dialog"
         >
-          <Menu size={17} className="app-menu-btn-icon" />
           <span className="brand-mark">
             <img
               src="/favicon.svg"
@@ -124,6 +123,7 @@ export const TopHud = memo(function TopHud({
             />
             {isCloudSynced && <span className="brand-sync-pip" aria-hidden="true" />}
           </span>
+          <Menu size={17} className="app-menu-btn-icon" />
         </button>
 
         <input
