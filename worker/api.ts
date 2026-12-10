@@ -4,6 +4,9 @@ import * as garmin from '../api/garmin';
 import * as preview from '../api/preview';
 import { renderRoomMeta } from '../api/room-meta';
 import * as routeEndpoint from '../api/route';
+import { HOME_MARKDOWN } from './agents/content';
+import { HOME_LINK_HEADER, handleAgentDiscovery, markdownResponse, prefersMarkdown } from './agents/discovery';
+import { handleMcpRequest } from './agents/mcp';
 import { handleAvatarRequest } from './avatar/routes';
 import { handleBillingRequest } from './billing/routes';
 import { handleHeatmapRequest } from './heatmap/routes';
@@ -79,6 +82,11 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
     return Response.redirect(url.toString(), status);
   }
 
+  // Agent access (worker/agents): MCP server, /.well-known manifests, llms.txt, Markdown home.
+  if (pathname === '/mcp') return handleMcpRequest(request);
+  const discovery = await handleAgentDiscovery(request);
+  if (discovery) return discovery;
+
   if (pathname.startsWith('/api/')) {
     const exact = ENDPOINTS[pathname.replace(/\/+$/, '')];
     if (exact) return dispatch(exact, request);
@@ -140,7 +148,21 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
     return renderRoomMeta(roomMetaRequest(request, roomId), assetsIndexLoader(env, request));
   }
 
+  if (pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')) {
+    if (prefersMarkdown(request.headers.get('accept'))) return markdownResponse(HOME_MARKDOWN);
+    return withAgentLinks(await env.ASSETS.fetch(request));
+  }
+
   return env.ASSETS.fetch(request);
+}
+
+/** Home page HTML: RFC 8288 Link header pointing agents at the discovery documents. */
+function withAgentLinks(response: Response): Response {
+  if (!response.ok) return response;
+  const copy = new Response(response.body, response);
+  copy.headers.append('Link', HOME_LINK_HEADER);
+  copy.headers.append('Vary', 'Accept');
+  return copy;
 }
 
 /** Routes every non-room Worker request (ported api/* endpoints, /r/:roomId crawler meta, asset fall-through). */
