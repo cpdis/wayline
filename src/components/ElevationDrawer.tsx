@@ -35,6 +35,21 @@ interface ElevationDrawerProps {
   onHoverPoint: (lngLat: [number, number] | null) => void;
 }
 
+/** "4.49 km" → large number, small unit. */
+function StatValue({ text }: { text: string }) {
+  // Only split off a trailing alphabetic unit ("km", "ft", "min"), never "1h 05m".
+  const lastSpace = text.lastIndexOf(' ');
+  const cut = lastSpace > 0 && /^[a-z]+$/i.test(text.slice(lastSpace + 1)) ? lastSpace : -1;
+  const num = cut > 0 ? text.slice(0, cut) : text;
+  const unitLabel = cut > 0 ? text.slice(cut + 1) : '';
+  return (
+    <dd className="drawer-stat-val">
+      {num}
+      {unitLabel && <span className="drawer-stat-unit">{unitLabel}</span>}
+    </dd>
+  );
+}
+
 export const ElevationDrawer = memo(function ElevationDrawer({
   segments,
   comparisonSeries = [],
@@ -182,6 +197,8 @@ export const ElevationDrawer = memo(function ElevationDrawer({
       areaPath: areaChunks.join(' '),
       ghostPaths,
       totalDist,
+      minEle,
+      maxEle,
     };
   }, [samples, comparisonSamples]);
 
@@ -228,56 +245,59 @@ export const ElevationDrawer = memo(function ElevationDrawer({
   return (
     <section className="elevation-drawer" aria-label="Course stats and elevation profile">
       <div className="elevation-header">
-        <div className="metrics-row">
-          {activeLabel && (
-            <div className="metric variant-drawer-tag">
-              <span className="variant-dot" style={{ backgroundColor: accentColor }} />
-              <span className="variant-drawer-name">{activeLabel}</span>
-            </div>
-          )}
-
-          <div className="metric">
-            <span className="metric-val">{formatDistance(stats.dist, unit)}</span>
-            <span className="metric-lbl">dist</span>
+        {activeLabel && (
+          <div className="drawer-variant-tag" title={activeLabel}>
+            <span className="variant-dot" style={{ backgroundColor: accentColor }} />
+            <span className="variant-drawer-name">{activeLabel}</span>
           </div>
+        )}
 
-          <div className="metric">
-            <TrendingUp size={13.5} style={{ color: accentColor }} />
-            <span className="metric-val">{formatElevation(stats.ascent, unit)}</span>
-            <span className="metric-lbl">gain</span>
+        <dl className="drawer-stats">
+          <div className="drawer-stat">
+            <dt>Distance</dt>
+            <StatValue text={formatDistance(stats.dist, unit)} />
           </div>
-
-          <div className="metric hide-sm">
-            <TrendingDown size={13.5} style={{ color: 'var(--ink-500)' }} />
-            <span className="metric-val">{formatElevation(stats.descent, unit)}</span>
-            <span className="metric-lbl">loss</span>
+          <div className="drawer-stat">
+            <dt>
+              <TrendingUp size={11} style={{ color: accentColor }} />
+              Gain
+            </dt>
+            <StatValue text={formatElevation(stats.ascent, unit)} />
           </div>
-
-          <div className="metric" title="Estimated moving time">
-            <Clock size={12.5} style={{ color: 'var(--ink-500)', flexShrink: 0 }} />
-            <span className="metric-val">~{formatDuration(stats.estSec)}</span>
-            <span className="metric-lbl">est</span>
+          <div className="drawer-stat drawer-stat-loss">
+            <dt>
+              <TrendingDown size={11} />
+              Loss
+            </dt>
+            <StatValue text={formatElevation(stats.descent, unit)} />
           </div>
-
-          <div className="metric hide-sm">
-            <span className="metric-val">{waypointCount}</span>
-            <span className="metric-lbl">{waypointCount === 1 ? 'point' : 'points'}</span>
+          <div className="drawer-stat" title={`Estimated moving time across ${waypointCount} ${waypointCount === 1 ? 'point' : 'points'}`}>
+            <dt>
+              <Clock size={11} />
+              Time
+            </dt>
+            <StatValue text={`~${formatDuration(stats.estSec)}`} />
           </div>
-        </div>
+        </dl>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div className="drawer-actions">
           <PaceCardLauncher segments={segments} sport={sport} unit={unit} />
-          <button
-            id="unit-toggle-btn"
-            type="button"
-            className="hud-btn mono"
-            style={{ fontSize: 12, padding: '0 8px', height: 28 }}
-            onClick={onToggleUnit}
-            title="Switch kilometers / miles"
-          >
-            {unit}
-          </button>
-
+          <div className="segmented drawer-unit-toggle" role="group" aria-label="Distance unit">
+            {(['km', 'mi'] as const).map((u) => (
+              <button
+                key={u}
+                id={u === unit ? 'unit-toggle-btn' : undefined}
+                type="button"
+                className={`seg-item mono ${unit === u ? 'active' : ''}`}
+                aria-pressed={unit === u}
+                onClick={() => {
+                  if (unit !== u) onToggleUnit();
+                }}
+              >
+                {u}
+              </button>
+            ))}
+          </div>
           <button
             id="elevation-toggle-btn"
             type="button"
@@ -285,6 +305,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
             style={{ height: 28, width: 28 }}
             onClick={onToggleExpanded}
             title={expanded ? 'Collapse elevation profile' : 'Expand elevation profile'}
+            aria-expanded={expanded}
           >
             {expanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </button>
@@ -360,6 +381,12 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                   </>
                 )}
               </svg>
+
+              <div className="elevation-axis mono" aria-hidden="true">
+                <span className="axis-max">{formatElevation(svgData.maxEle, unit)}</span>
+                <span className="axis-min">{formatElevation(svgData.minEle, unit)}</span>
+                <span className="axis-end">{formatDistance(svgData.totalDist, unit)}</span>
+              </div>
 
               {hoveredPoint && !hoveredPoint.sample.pending && (
                 <div

@@ -39,6 +39,7 @@ import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
 import { queueRoomSeed } from './lib/roomSeed';
 import { RoomSeedApplier } from './components/RoomSeedApplier';
 import { TrackDropOverlay, useTrackFileDrop } from './components/TrackFileDrop';
+import { useAvatarService, withAccountAvatar } from './lib/avatar';
 import { useBilling } from './lib/entitlements';
 import type { ImportDoneInfo } from './components/ImportRouteDialog';
 import {
@@ -62,6 +63,7 @@ import {
 } from './sync/RoomContext';
 import { LocalRoomShell } from './sync/LocalAdapter';
 import { TopHud } from './components/TopHud';
+import { AppMenuSheet } from './components/AppMenuSheet';
 import { VariantBar } from './components/VariantBar';
 import { FloatingTools } from './components/FloatingTools';
 import { ElevationDrawer, type ComparisonVariantSeries } from './components/ElevationDrawer';
@@ -317,6 +319,7 @@ function RouteStudioWorkspace({
     () => initialGarminReturn.openExport || reopenModal === 'export'
   );
   const [routesOpen, setRoutesOpen] = useState(() => reopenModal === 'routes');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [activeHint, setActiveHint] = useState<'routes' | 'export' | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [toast, setToast] = useState<string | null>(() => initialGarminReturn.toast);
@@ -779,6 +782,24 @@ function RouteStudioWorkspace({
   }, [onboarding.routesHintDismissed, onUpdateOnboarding]);
   const handleCloseRoutes = useCallback(() => setRoutesOpen(false), []);
 
+  const handleOpenMenu = useCallback(() => {
+    setActiveHint((prev) => (prev === 'routes' ? null : prev));
+    if (!onboarding.routesHintDismissed) {
+      onUpdateOnboarding({ routesHintDismissed: true });
+    }
+    setMenuOpen(true);
+  }, [onboarding.routesHintDismissed, onUpdateOnboarding]);
+  const handleCloseMenu = useCallback(() => setMenuOpen(false), []);
+  const handleToggleMenu = useCallback(() => {
+    if (menuOpen) setMenuOpen(false);
+    else handleOpenMenu();
+  }, [menuOpen, handleOpenMenu]);
+  const { signOut } = savedRoutes;
+  const handleMenuSignOut = useCallback(() => {
+    void signOut();
+    showToast('Signed out — routes remain saved on this device');
+  }, [signOut, showToast]);
+
   const handleModalRecover = useCallback(
     (message: string) => {
       setSetupOpen(false);
@@ -801,7 +822,7 @@ function RouteStudioWorkspace({
     setActiveHint(null);
   }, [activeHint, onUpdateOnboarding]);
 
-  const anyModalOpen = setupOpen || exportOpen || routesOpen || importFile !== null;
+  const anyModalOpen = setupOpen || exportOpen || routesOpen || menuOpen || importFile !== null;
 
   // Route import (GPX/TCX/FIT): file picker in My Routes, or drop a file anywhere on the map
   const fileDragActive = useTrackFileDrop(canImport && !anyModalOpen, setImportFile);
@@ -957,9 +978,8 @@ function RouteStudioWorkspace({
         onCopyShareLink={handleCopyShareLink}
         onNotify={showToast}
         onOpenExport={handleOpenExport}
-        onOpenSetup={handleOpenSetup}
-        onOpenRoutes={handleOpenRoutes}
-        savedCount={savedRoutes.routes.length}
+        menuOpen={menuOpen}
+        onToggleMenu={handleToggleMenu}
         isCloudSynced={Boolean(savedRoutes.user)}
         hasWaypoints={waypoints.length >= 2}
         isRouting={isRouting}
@@ -1034,6 +1054,26 @@ function RouteStudioWorkspace({
 
       <HeatmapHost onRequestSignIn={handleOpenRoutes} />
 
+      <AppMenuSheet
+        open={menuOpen}
+        onClose={handleCloseMenu}
+        anchorId="open-menu-btn"
+        routes={savedRoutes.routes}
+        currentRoomId={roomId}
+        unit={unit}
+        profileName={profile.name}
+        profileColor={profile.color}
+        profileAvatar={profile.avatar}
+        userEmail={savedRoutes.user?.email ?? null}
+        isCloudEnabled={savedRoutes.isCloudEnabled}
+        authLoading={savedRoutes.authLoading}
+        onSelectRoom={onSelectRoom}
+        onCreateNewRoom={onCreateNewRoom}
+        onOpenRoutes={handleOpenRoutes}
+        onOpenSettings={handleOpenSetup}
+        onSignOut={handleMenuSignOut}
+      />
+
       <ElevationDrawer
         segments={activeSegments}
         comparisonSeries={comparisonSeries}
@@ -1051,17 +1091,17 @@ function RouteStudioWorkspace({
       {/* Contextual onboarding coachmarks pointing at top-left Routes and top-right GPX/Garmin */}
       {!anyModalOpen && activeHint === 'routes' && (
         <CoachmarkPopover
-          targetId="open-routes-btn"
+          targetId="open-menu-btn"
           align="left"
           icon={<Route size={15} strokeWidth={2.2} />}
-          title="Save & sync your routes"
+          title="Your routes and settings"
           description={
             savedRoutes.user
-              ? 'Your routes are saved here and synced to your account across devices.'
-              : 'Your routes are saved here automatically. Sign in with email to save and sync them across devices.'
+              ? 'Open the menu for your saved routes, synced across devices, plus settings and your plan.'
+              : 'Routes save automatically. Open the menu to find them, sign in to sync, or change settings.'
           }
-          actionLabel="My Routes"
-          onAction={handleOpenRoutes}
+          actionLabel="Open menu"
+          onAction={handleOpenMenu}
           onDismiss={handleDismissHint}
         />
       )}
@@ -1190,7 +1230,7 @@ export default function App() {
     const initialOnboarding = loadOnboardingState(hadStoredProfile);
     return { initialProfile, initialOnboarding };
   });
-  const [profile, setProfile] = useState<UserProfile>(initialSession.initialProfile);
+  const [storedProfile, setStoredProfile] = useState<UserProfile>(initialSession.initialProfile);
   const [onboarding, setOnboarding] = useState<OnboardingState>(initialSession.initialOnboarding);
   const [apiKeys, setApiKeys] = useState<ApiKeysConfig>(() => loadApiKeys());
   const theme = useTheme();
@@ -1227,8 +1267,20 @@ export default function App() {
 
   const handleSaveProfile = useCallback((next: UserProfile) => {
     saveUserProfile(next);
-    setProfile(next);
+    setStoredProfile(next);
   }, []);
+
+  // The profile photo belongs to the signed-in account: what the server says wins over the stored
+  // copy (which only bridges the moment before the answer arrives), and sign-out drops it. The
+  // result feeds presence and every avatar, and is written back so the next load starts with it.
+  const avatarService = useAvatarService();
+  const profile = useMemo(
+    () => withAccountAvatar(storedProfile, avatarService),
+    [storedProfile, avatarService]
+  );
+  useEffect(() => {
+    if (profile !== storedProfile) saveUserProfile(profile);
+  }, [profile, storedProfile]);
 
   const handleUpdateOnboarding = useCallback((patch: Partial<OnboardingState>) => {
     setOnboarding((prev) => {

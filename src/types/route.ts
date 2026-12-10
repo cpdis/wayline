@@ -112,6 +112,8 @@ export interface UserPresence {
   userId: string;
   name: string;
   color: string;
+  /** Profile photo ref (shared/avatar.ts), or null for initials on the colour. */
+  avatar: string | null;
   cursor: { lng: number; lat: number } | null;
   viewport: { lng: number; lat: number; zoom: number; bearing: number; pitch: number } | null;
   activeTool: ActiveTool;
@@ -136,6 +138,8 @@ export interface UserProfile {
   userId: string;
   name: string;
   color: string;
+  /** Profile photo ref (shared/avatar.ts). Belongs to the signed-in account; unset when signed out. */
+  avatar?: string;
 }
 
 export interface ElevationSample {

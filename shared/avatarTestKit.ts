@@ -1,0 +1,13 @@
+/** Test helper for profile photos (shared/avatar.test.ts, worker/avatar/routes.test.ts). */
+
+/** A JPEG header declaring the given size: SOI, an APP0 segment, then a baseline frame header. */
+export function jpegHeader(width: number, height: number, marker = 0xc0): Uint8Array {
+  return new Uint8Array([
+    0xff, 0xd8,
+    0xff, 0xe0, 0x00, 0x04, 0x4a, 0x46,
+    0xff, marker, 0x00, 0x11, 0x08,
+    height >> 8, height & 0xff, width >> 8, width & 0xff,
+    0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+    0xff, 0xda, 0x00, 0x02,
+  ]);
+}

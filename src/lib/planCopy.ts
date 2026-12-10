@@ -55,7 +55,7 @@ export function describePlan(billing: BillingState): PlanSummary {
       tone: 'muted',
       badge: 'Free',
       title: 'Wayline Pro',
-      detail: 'Sign in to upgrade. No password: we email you a 6-digit code.',
+      detail: 'Sign in to upgrade. No password: we email you an 8-digit code.',
       short: 'Unlimited routes, view-only links and more',
       action: 'sign-in',
       actionLabel: 'Sign in to upgrade',

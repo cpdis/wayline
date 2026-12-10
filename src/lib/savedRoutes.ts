@@ -29,6 +29,8 @@ export type TombstoneMap = Record<string, string>;
 export const MAX_FOLDER_LENGTH = 40;
 export const MAX_TAG_LENGTH = 24;
 export const MAX_TAGS = 12;
+/** Supabase Auth email OTP length (Dashboard → Auth → Email → OTP length). */
+export const OTP_CODE_LENGTH = 8;
 
 const STORAGE_ANON_ROUTES = 'wayline:saved_routes_v1';
 const STORAGE_USER_ROUTES_PREFIX = 'wayline:saved_routes_user_v1:';
@@ -973,8 +975,8 @@ export function useSavedRoutes() {
       }
       const cleanEmail = email.trim().toLowerCase();
       const cleanToken = code.replace(/\s+/g, '');
-      if (cleanToken.length < 6) {
-        return { error: 'Enter the 6-digit code from your email.' };
+      if (cleanToken.length < OTP_CODE_LENGTH) {
+        return { error: `Enter the ${OTP_CODE_LENGTH}-digit code from your email.` };
       }
       const { error } = await supabase.auth.verifyOtp({
         email: cleanEmail,

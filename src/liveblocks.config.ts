@@ -15,6 +15,7 @@ declare global {
       userId: string;
       name: string;
       color: string;
+      avatar: string | null;
       cursor: { lng: number; lat: number } | null;
       viewport: {
         lng: number;

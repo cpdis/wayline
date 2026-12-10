@@ -24,6 +24,7 @@ import type { DistanceUnit, Sport } from '../types/route';
 import {
   DEFAULT_LIBRARY_FILTER,
   MAX_FOLDER_LENGTH,
+  OTP_CODE_LENGTH,
   distanceBuckets,
   filterSavedRoutes,
   listFolders,
@@ -34,8 +35,8 @@ import {
   type SavedRouteSummary,
 } from '../lib/savedRoutes';
 import { formatDistance, formatElevation } from '../lib/geo';
+import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
-import { AccountPlanSection } from './AccountPlanSection';
 import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
 
 /** Per the plan's tier table, Duplicate is part of the Pro route library. Flip to make it free. */
@@ -67,17 +68,6 @@ interface RoutesModalProps {
   onSignOut: () => Promise<void>;
   onRefreshCloud: () => Promise<void>;
   onNotify: (message: string) => void;
-}
-
-function formatRelativeTime(iso: string): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return '';
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return 'Just now';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-  if (diffSec < 86400 * 7) return `${Math.floor(diffSec / 86400)}d ago`;
-  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 export function RoutesModal({
@@ -370,7 +360,7 @@ export function RoutesModal({
                     </button>
                   </div>
                   <div className="field-hint">
-                    Enter the 6-digit code from your email below:
+                    Enter the {OTP_CODE_LENGTH}-digit code from your email below:
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
@@ -378,10 +368,10 @@ export function RoutesModal({
                       className="text-input mono"
                       inputMode="numeric"
                       autoComplete="one-time-code"
-                      maxLength={8}
+                      maxLength={OTP_CODE_LENGTH}
                       value={code}
                       onChange={(e) => setCode(e.target.value)}
-                      placeholder="123456"
+                      placeholder={'12345678'.slice(0, OTP_CODE_LENGTH)}
                       style={{ letterSpacing: '0.18em', fontWeight: 600 }}
                     />
                     <button
@@ -389,7 +379,7 @@ export function RoutesModal({
                       type="submit"
                       className="hud-btn primary"
                       style={{ height: 36, flexShrink: 0 }}
-                      disabled={busy || code.trim().length < 6}
+                      disabled={busy || code.replace(/\s+/g, '').length < OTP_CODE_LENGTH}
                     >
                       <Check size={14} />
                       <span>{busy ? 'Verifying…' : 'Verify'}</span>
@@ -406,7 +396,7 @@ export function RoutesModal({
                     <span>Sync routes across phone &amp; desktop</span>
                   </div>
                   <div className="field-hint">
-                    No password needed — we&apos;ll email you a 6-digit sign-in code.
+                    No password needed — we&apos;ll email you an {OTP_CODE_LENGTH}-digit sign-in code.
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
@@ -438,7 +428,6 @@ export function RoutesModal({
           )}
 
           {/* The one place to see and manage the Wayline Pro plan (renders nothing without billing) */}
-          {isCloudEnabled && user && !authLoading && <AccountPlanSection />}
 
           {unsyncedCount > 0 && (
             <div className="info-box library-notice" role="status">
@@ -504,69 +493,74 @@ export function RoutesModal({
                     aria-label="Search saved routes"
                   />
                 </div>
-                <div className="library-chips" role="tablist" aria-label="Folders">
-                  {(
-                    [
-                      { kind: 'all' },
-                      { kind: 'pinned' },
-                      ...folders.map((name) => ({ kind: 'folder' as const, name })),
-                    ] as FolderFilter[]
-                  ).map((f) => {
-                    const key = folderFilterKey(f);
-                    const label = f.kind === 'all' ? 'All' : f.kind === 'pinned' ? 'Pinned' : f.name;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        role="tab"
-                        aria-selected={activeFolderKey === key}
-                        className={`library-chip ${activeFolderKey === key ? 'active' : ''}`}
-                        onClick={() => setFilter((cur) => ({ ...cur, folder: f }))}
-                      >
-                        {f.kind === 'pinned' && <Pin size={11} />}
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="library-filter-row">
-                  <select
-                    className="library-select"
-                    aria-label="Filter by sport"
-                    value={filter.sport}
-                    onChange={(e) =>
-                      setFilter((f) => ({ ...f, sport: e.target.value as Sport | 'all' }))
-                    }
-                  >
-                    <option value="all">All sports</option>
-                    <option value="run">Running</option>
-                    <option value="bike">Cycling</option>
-                  </select>
-                  <select
-                    className="library-select"
-                    aria-label="Filter by distance"
-                    value={filter.distance}
-                    onChange={(e) =>
-                      setFilter((f) => ({ ...f, distance: e.target.value as DistanceBucketId }))
-                    }
-                  >
-                    <option value="all">Any distance</option>
-                    {distanceBuckets(unit).map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.label}
-                      </option>
-                    ))}
-                  </select>
-                  {filtersActive && (
-                    <button
-                      type="button"
-                      className="hud-btn"
-                      style={{ height: 28, padding: '0 8px', fontSize: 12, marginLeft: 'auto' }}
-                      onClick={() => setFilter(DEFAULT_LIBRARY_FILTER)}
+                <div className="library-filter-bar">
+                  <div className="library-chips" role="tablist" aria-label="Folders">
+                    {(
+                      [
+                        { kind: 'all' },
+                        { kind: 'pinned' },
+                        ...folders.map((name) => ({ kind: 'folder' as const, name })),
+                      ] as FolderFilter[]
+                    ).map((f) => {
+                      const key = folderFilterKey(f);
+                      const label = f.kind === 'all' ? 'All' : f.kind === 'pinned' ? 'Pinned' : f.name;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="tab"
+                          aria-selected={activeFolderKey === key}
+                          aria-label={label}
+                          className={`library-chip ${activeFolderKey === key ? 'active' : ''}`}
+                          onClick={() => setFilter((cur) => ({ ...cur, folder: f }))}
+                        >
+                          {f.kind === 'pinned' && <Pin size={11} />}
+                          <span className={f.kind === 'pinned' ? 'library-chip-label-optional' : undefined}>
+                            {label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="library-filter-row">
+                    <select
+                      className="library-select"
+                      aria-label="Filter by sport"
+                      value={filter.sport}
+                      onChange={(e) =>
+                        setFilter((f) => ({ ...f, sport: e.target.value as Sport | 'all' }))
+                      }
                     >
-                      Clear
-                    </button>
-                  )}
+                      <option value="all">All sports</option>
+                      <option value="run">Running</option>
+                      <option value="bike">Cycling</option>
+                    </select>
+                    <select
+                      className="library-select"
+                      aria-label="Filter by distance"
+                      value={filter.distance}
+                      onChange={(e) =>
+                        setFilter((f) => ({ ...f, distance: e.target.value as DistanceBucketId }))
+                      }
+                    >
+                      <option value="all">Any distance</option>
+                      {distanceBuckets(unit).map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </select>
+                    {filtersActive && (
+                      <button
+                        type="button"
+                        className="hud-btn"
+                        style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+                        onClick={() => setFilter(DEFAULT_LIBRARY_FILTER)}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
