@@ -17,7 +17,7 @@ import { guardApiRequest } from '../lib/guard';
  *   GET    /api/avatar                     the caller's own photo: { avatar: ref | null }
  *   PUT    /api/avatar                     body is the JPEG; replaces the caller's photo
  *   DELETE /api/avatar                     removes it
- *   GET    /api/avatar/:owner/:version     the image itself, public, cacheable for good
+ *   GET    /api/avatar/:owner/:version     the image itself, public, revalidated on every use
  *
  * Writing needs a Supabase sign-in, so storage cannot be filled anonymously. One object per
  * account, keyed by a hash of the account id: a new upload overwrites the old one and nothing is
@@ -36,7 +36,13 @@ export interface AvatarDeps {
 const productionDeps: AvatarDeps = { getUser: getAuthedUser };
 
 const READ_PATH_RE = /^\/api\/avatar\/([^/]+)\/([^/]+)$/;
-const IMMUTABLE = 'public, max-age=31536000, immutable';
+/**
+ * Browsers keep the image but must ask again before each reuse (a 304 when it is unchanged), so a
+ * removed photo stops showing on the next page load instead of living on in caches for a year.
+ * A versioned URL would allow `immutable`, but that only covers replacement, not removal.
+ * `private` keeps shared caches out; the Worker's responses are not cached at Cloudflare's edge.
+ */
+const PHOTO_CACHE_CONTROL = 'private, no-cache';
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
@@ -145,7 +151,7 @@ async function handleRead(request: Request, bucket: R2Bucket, owner: string, ver
 
   const headers = new Headers({
     'Content-Type': AVATAR_CONTENT_TYPE,
-    'Cache-Control': IMMUTABLE,
+    'Cache-Control': PHOTO_CACHE_CONTROL,
     ETag: object.httpEtag,
     // An image and nothing else, wherever it is opened.
     'Content-Security-Policy': "default-src 'none'; sandbox",

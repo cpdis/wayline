@@ -4,7 +4,8 @@
  * A photo is stored as one small square JPEG per account. Everyone else refers to it by an
  * "avatar ref": `<owner>/<version>`, where owner is a one-way hash of the account id (so a room
  * peer never learns the account id) and version is a hash of the image bytes. A ref therefore names
- * exactly one image, and its URL can be cached for good.
+ * exactly one image. Its URL is still revalidated on every use (see worker/avatar/routes.ts), so a
+ * removed photo disappears from browsers that already showed it.
  */
 
 export const AVATAR_PATH = '/api/avatar';
