@@ -116,7 +116,7 @@ describe('avatar routes', () => {
     expect((await call(env, 'POST', '/api/avatar', { user: USER_A }))?.status).toBe(405);
   });
 
-  it('stores a photo, reports it, and serves it publicly with permanent caching', async () => {
+  it('stores a photo, reports it, and serves it publicly, revalidated on every use', async () => {
     const { env } = setup();
     expect(await (await call(env, 'GET', '/api/avatar', { user: USER_A }))!.json()).toEqual({ avatar: null });
 
@@ -128,14 +128,21 @@ describe('avatar routes', () => {
     const res = await call(env, 'GET', `/api/avatar/${ref}`);
     expect(res?.status).toBe(200);
     expect(res!.headers.get('content-type')).toBe('image/jpeg');
-    expect(res!.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(res!.headers.get('cache-control')).toBe('private, no-cache');
     expect(res!.headers.get('content-security-policy')).toContain("default-src 'none'");
     expect(new Uint8Array(await res!.arrayBuffer())).toEqual(image);
 
     const etag = res!.headers.get('etag')!;
     const again = await call(env, 'GET', `/api/avatar/${ref}`, { headers: { 'If-None-Match': etag } });
     expect(again?.status).toBe(304);
+    expect(again!.headers.get('cache-control')).toBe('private, no-cache');
     expect(await again!.text()).toBe('');
+
+    // After removal, a browser revalidating its cached copy gets a 404, not a 304.
+    await call(env, 'DELETE', '/api/avatar', { user: USER_A });
+    const gone = await call(env, 'GET', `/api/avatar/${ref}`, { headers: { 'If-None-Match': etag } });
+    expect(gone?.status).toBe(404);
+    expect(gone!.headers.get('cache-control')).toBe('no-store');
   });
 
   it('keeps one photo per account and retires the old ref on replace', async () => {
