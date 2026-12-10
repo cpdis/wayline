@@ -1,3 +1,4 @@
+import { readTextCapped } from './_body.js';
 import { guardApiRequest } from './_guard.js';
 import {
   HEX_COLOR_RE,
@@ -8,13 +9,35 @@ import {
 
 const MAX_BODY_BYTES = 24_000;
 
-export async function POST(request: Request): Promise<Response> {
+/**
+ * Decides whether this caller may write the preview of `roomId`: null to allow, or the response
+ * to return. The Worker passes one that checks the caller's edit role in the room
+ * (worker/room/preview.ts); without one (the dormant Vercel copy) every caller is allowed.
+ */
+export type PreviewWriteAuthorizer = (
+  roomId: string,
+  body: Record<string, unknown>
+) => Promise<Response | null>;
+
+export function POST(request: Request): Promise<Response> {
+  return handlePreviewPost(request);
+}
+
+export async function handlePreviewPost(
+  request: Request,
+  authorize?: PreviewWriteAuthorizer
+): Promise<Response> {
   const blocked = await guardApiRequest(request, 'preview', 60);
   if (blocked) return blocked;
 
-  let rawBody: string;
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (declared > MAX_BODY_BYTES) {
+    return Response.json({ error: 'Invalid or oversized preview payload' }, { status: 413 });
+  }
+
+  let rawBody: string | null;
   try {
-    rawBody = await request.text();
+    rawBody = await readTextCapped(request, MAX_BODY_BYTES);
     if (!rawBody || rawBody.length > MAX_BODY_BYTES) {
       return Response.json({ error: 'Invalid or oversized preview payload' }, { status: 400 });
     }
@@ -32,12 +55,19 @@ export async function POST(request: Request): Promise<Response> {
       altPaths?: unknown;
       eleProfile?: unknown;
     };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return Response.json({ error: 'Invalid JSON request body' }, { status: 400 });
+    }
 
     if (typeof parsed.roomId !== 'string' || !ROOM_ID_RE.test(parsed.roomId)) {
       return Response.json({ error: 'Invalid roomId' }, { status: 400 });
     }
     if (typeof parsed.encodedPath !== 'string' || parsed.encodedPath.length > 8000) {
       return Response.json({ error: 'Invalid encodedPath' }, { status: 400 });
+    }
+    if (authorize) {
+      const denied = await authorize(parsed.roomId, parsed as Record<string, unknown>);
+      if (denied) return denied;
     }
 
     const title =

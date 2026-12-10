@@ -49,9 +49,11 @@ function replaceMetaTag(html: string, attr: 'property' | 'name', key: string, co
   );
   const replacement = `<meta ${attr}="${key}" content="${escaped}" />`;
   if (re.test(html)) {
-    return html.replace(re, replacement);
+    // Replacer callbacks, never replacement strings: a title holding `$\`` or `$'` would otherwise
+    // splice in the page around the match and grow the document on every pass.
+    return html.replace(re, () => replacement);
   }
-  return html.replace('</head>', `  ${replacement}\n  </head>`);
+  return html.replace('</head>', () => `  ${replacement}\n  </head>`);
 }
 
 function buildStandaloneHtml(meta: {
@@ -143,7 +145,8 @@ export async function renderRoomMeta(
 
   let html: string;
   if (baseHtml) {
-    html = baseHtml.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(pageTitle)}</title>`);
+    const titleTag = `<title>${escapeHtml(pageTitle)}</title>`;
+    html = baseHtml.replace(/<title>[\s\S]*?<\/title>/i, () => titleTag);
     html = replaceMetaTag(html, 'name', 'description', description);
     html = replaceMetaTag(html, 'property', 'og:url', canonicalUrl);
     html = replaceMetaTag(html, 'property', 'og:title', ogTitle);

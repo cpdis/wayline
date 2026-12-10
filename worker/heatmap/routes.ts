@@ -1,4 +1,5 @@
 import { garminAccountAccess, garminApiFetch } from '../../api/garmin';
+import type { RoomAccessProbe } from '../room/routes';
 import { sanitizeTrimEnds, sanitizeZones, type PrivacyOptions } from '../../shared/heatmap/privacy';
 import type { Env } from '../env';
 import { getAuthedUser, getEntitlements, isUuid, lookupSubscription, requireProUser } from '../lib/auth';
@@ -82,6 +83,28 @@ function crewDeps(env: Env): CrewDeps {
         `room_heatmap_shares?select=room_id&room_id=eq.${roomId}&user_id=eq.${userId.toLowerCase()}&limit=1`
       );
       return Array.isArray(rows) && rows.length === 1;
+    },
+    async hasOwnTracks(userId) {
+      if (!isUuid(userId)) return false;
+      const rows = await restJson<unknown[]>(
+        env,
+        `heatmap_tracks?select=id&user_id=eq.${userId.toLowerCase()}&limit=1`
+      );
+      return Array.isArray(rows) && rows.length === 1;
+    },
+    async isInRoom(roomId, userId) {
+      const target = new URL('https://room.internal/access');
+      target.searchParams.set('room', roomId);
+      const res = await env.ROUTE_ROOMS.get(env.ROUTE_ROOMS.idFromName(roomId)).fetch(
+        new Request(target, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ editToken: null, presentUserId: userId }),
+        })
+      );
+      if (!res.ok) throw new Error(`Room answered ${res.status}`);
+      const probe = (await res.json()) as RoomAccessProbe;
+      return probe.present === true;
     },
     async aggregate(roomId) {
       const res = await adminRpc(env, 'room_heatmap_tracks', { p_room_id: roomId });

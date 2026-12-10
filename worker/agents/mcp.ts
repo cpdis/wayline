@@ -6,6 +6,7 @@
  * plan_route goes through the same /api/route handler the app uses (api/route.ts), so it shares its
  * validation, Stadia→FOSSGIS fallback and per-IP rate limit (20/min for non-browser callers).
  */
+import { readTextCapped } from '../../api/_body';
 import * as routeEndpoint from '../../api/route';
 import { computeElevationGainLoss, decodePolyline, estimateMovingTimeSeconds, haversineMeters } from '../../src/lib/geo';
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION, SITE_ORIGIN } from './content';
@@ -421,8 +422,8 @@ export async function handleMcpRequest(
     return httpJson(rpcError(null, -32600, `Unsupported MCP-Protocol-Version: ${headerVersion}`), 400);
   }
 
-  const raw = await request.text();
-  if (raw.length > MAX_BODY_BYTES) return httpJson(rpcError(null, -32600, 'Request too large'), 413);
+  const raw = await readTextCapped(request, MAX_BODY_BYTES);
+  if (raw === null) return httpJson(rpcError(null, -32600, 'Request too large'), 413);
   let payload: unknown;
   try {
     payload = JSON.parse(raw);

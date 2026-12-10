@@ -9,6 +9,8 @@ import satori, { init as initSatori } from 'satori/standalone';
 import yogaWasm from 'satori/layout.wasm';
 import { OG_FALLBACK_IMAGE_URL, renderRouteOgImage, type OgFont, type OgRenderer } from '../../api/_ogImage';
 import { fetchRoutePreview, ROOM_ID_RE } from '../../api/_previewStore';
+import { checkRateLimit } from '../../api/_guard';
+import { ogContentKey } from './ogCacheKey';
 
 restoreSatoriShimGlobals();
 
@@ -90,7 +92,7 @@ export async function handleOgRequest(request: Request, ctx: ExecutionContext): 
 
   const cache = edgeCache();
   const cacheKey = new Request(
-    `${url.origin}/api/og/__cache/${encodeURIComponent(roomId)}/${encodeURIComponent(preview.updatedAt ?? 'none')}`
+    `${url.origin}/api/og/__cache/${encodeURIComponent(roomId)}/${await ogContentKey(preview)}`
   );
 
   if (cache) {
@@ -103,14 +105,44 @@ export async function handleOgRequest(request: Request, ctx: ExecutionContext): 
     }
   }
 
-  const rendered = await renderRouteOgImage(preview, workerRenderer);
-  if (rendered.status !== 200 || !cache) return rendered;
+  // A miss is a paid Mapbox static map plus a satori + resvg render, so misses are rate limited per
+  // IP (cache hits are not: link unfurlers share IPs and must keep getting cached images).
+  const rate = await checkRateLimit(request, 'og-render', 60);
+  if (!rate.allowed) {
+    return new Response('Too many requests', {
+      status: 429,
+      headers: { 'Retry-After': String(rate.retryAfterSec || 60), 'Cache-Control': 'no-store' },
+    });
+  }
 
+  // Concurrent misses for the same image in this isolate share one render.
+  let pending = inFlight.get(cacheKey.url);
+  if (!pending) {
+    pending = renderOnce(preview, cache, cacheKey, ctx).finally(() => inFlight.delete(cacheKey.url));
+    inFlight.set(cacheKey.url, pending);
+  }
+  const result = await pending;
+  if (!result.png) return result.response.clone();
+  return withHeaders(result.png, result.response, { 'X-Wayline-Og-Cache': 'MISS' });
+}
+
+const inFlight = new Map<string, Promise<{ response: Response; png: ArrayBuffer | null }>>();
+
+async function renderOnce(
+  preview: NonNullable<Awaited<ReturnType<typeof fetchRoutePreview>>>,
+  cache: Cache | null,
+  cacheKey: Request,
+  ctx: ExecutionContext
+): Promise<{ response: Response; png: ArrayBuffer | null }> {
+  const rendered = await renderRouteOgImage(preview, workerRenderer);
+  if (rendered.status !== 200) return { response: rendered, png: null };
   const png = await rendered.arrayBuffer();
-  ctx.waitUntil(
-    cache
-      .put(cacheKey, withHeaders(png, rendered, { 'Cache-Control': EDGE_CACHE_CONTROL }))
-      .catch(() => undefined)
-  );
-  return withHeaders(png, rendered, { 'X-Wayline-Og-Cache': 'MISS' });
+  if (cache) {
+    ctx.waitUntil(
+      cache
+        .put(cacheKey, withHeaders(png, rendered, { 'Cache-Control': EDGE_CACHE_CONTROL }))
+        .catch(() => undefined)
+    );
+  }
+  return { response: rendered, png };
 }

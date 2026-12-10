@@ -640,10 +640,21 @@ export async function loadCrew(): Promise<void> {
   try {
     const token = await getAccessToken();
     if (!token) return finish({ status: 'error' });
-    const res = await fetch(`/api/rooms-heatmap/${encodeURIComponent(roomId)}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: 'no-store',
-    });
+    const request = () =>
+      fetch(`/api/rooms-heatmap/${encodeURIComponent(roomId)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+    let res = await request();
+    if (res.status === 403) {
+      // The server also requires this user's signed-in connection to be open in the room; right
+      // after opening a room it may still be connecting, so ask once more before giving up.
+      const body = (await res.clone().json().catch(() => null)) as { code?: unknown } | null;
+      if (body?.code === 'not_in_room') {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        res = await request();
+      }
+    }
     if (res.status === 403) return finish({ status: 'not-sharing' });
     if (res.status === 402) return finish({ status: 'pro-required' });
     if (!res.ok) return finish({ status: 'error' });

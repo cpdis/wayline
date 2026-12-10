@@ -7,6 +7,10 @@
  *   room_meta      small key/value flags (initialized, migrated_from_liveblocks, …)
  */
 import * as Y from 'yjs';
+import { isValidRecord, RECORD_ROOTS } from '../../shared/roomRecords';
+
+/** Origin of the room's own repair writes (not a socket, so every client receives them). */
+export const REPAIR_ORIGIN = Symbol('room-repair');
 
 export type SqlRow = Record<string, unknown>;
 
@@ -203,6 +207,9 @@ export class PersistedRoomDoc {
   constructor(persistence: RoomPersistence) {
     this.persistence = persistence;
     this.doc = persistence.loadDoc();
+    // Define the record roots as maps up front. A root first created by a remote update is a
+    // generic type that getMap() later replaces, so the transaction would name a different object.
+    for (const root of RECORD_ROOTS) this.doc.getMap(root);
     this.doc.on('update', (update: Uint8Array, origin: unknown) => {
       persistence.appendUpdate(update);
       if (persistence.shouldCompact()) persistence.compact(this.doc);
@@ -221,12 +228,60 @@ export class PersistedRoomDoc {
       if (this.persistence.getStats().logRows > 0) this.persistence.compact(this.doc);
       if (this.persistence.wouldExceedDocLimit(update.byteLength)) return 'too-large';
     }
+    let transaction: Y.Transaction | null = null;
+    const capture = (t: Y.Transaction) => {
+      transaction = t;
+    };
+    this.doc.on('afterTransaction', capture);
     try {
       Y.applyUpdate(this.doc, update, origin);
     } catch {
+      this.dropPending();
       return 'invalid';
+    } finally {
+      this.doc.off('afterTransaction', capture);
     }
+    // An update whose dependencies the room has never seen is not integrated: Yjs parks it in
+    // pendingStructs/pendingDs and fires no 'update' event, so it would bypass the size cap above
+    // (which counts persisted updates) and later be written into the snapshot by compact().
+    // Every client syncs through this room, so a legitimate update never depends on state the
+    // room lacks: refuse it and drop what was parked.
+    if (this.dropPending()) return 'invalid';
+    if (transaction) this.removeMalformedRecords(transaction);
     return 'applied';
+  }
+
+  /**
+   * Deletes records this update wrote in a shape the app cannot read (shared/roomRecords.ts),
+   * e.g. a comment without a messages array, which would otherwise crash every participant's
+   * client on every load. Only keys the update touched are checked, so stored data is never
+   * re-judged. The deletion is an ordinary update: persisted and broadcast to everyone.
+   */
+  private removeMalformedRecords(transaction: Y.Transaction): void {
+    const bad: Array<[Y.Map<unknown>, string]> = [];
+    for (const root of RECORD_ROOTS) {
+      const map = this.doc.getMap<unknown>(root);
+      const keys = (transaction.changed as Map<unknown, Set<string | null>>).get(map);
+      if (!keys) continue;
+      for (const key of keys) {
+        if (key === null) continue;
+        const value = map.get(key);
+        if (value !== undefined && !isValidRecord(root, value)) bad.push([map, key]);
+      }
+    }
+    if (bad.length === 0) return;
+    this.doc.transact(() => {
+      for (const [map, key] of bad) map.delete(key);
+    }, REPAIR_ORIGIN);
+  }
+
+  /** Discards structs and deletes Yjs parked for missing dependencies. True if there were any. */
+  private dropPending(): boolean {
+    const store = this.doc.store;
+    if (store.pendingStructs === null && store.pendingDs === null) return false;
+    store.pendingStructs = null;
+    store.pendingDs = null;
+    return true;
   }
 
   /** Merges another document in and persists the result as a fresh snapshot. */

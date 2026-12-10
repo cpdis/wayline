@@ -92,8 +92,16 @@ describe('decideOwnerAction', () => {
 
   describe('room with no creator secret (migrated), not yet owned', () => {
     const room = state();
-    it('the first Pro user to lock it becomes the owner', () => {
-      expect(decideOwnerAction(room, caller(), 'lock')).toEqual({ ok: true, claims: true });
+    it('the sole signed-in editor may claim it by locking', () => {
+      expect(decideOwnerAction(room, caller({ soleVerifiedEditor: true }), 'lock')).toEqual({ ok: true, claims: true });
+    });
+    it('a Pro user who is not the sole signed-in editor cannot claim it', () => {
+      expect(decideOwnerAction(room, caller(), 'lock')).toEqual({ ok: false, status: 403, code: 'not_sole_editor' });
+      expect(decideOwnerAction(room, caller({ soleVerifiedEditor: false }), 'lock')).toEqual({
+        ok: false,
+        status: 403,
+        code: 'not_sole_editor',
+      });
     });
     it('claiming without locking is refused', () => {
       expect(decideOwnerAction(room, caller(), 'claim')).toEqual({ ok: false, status: 403, code: 'lock_to_claim' });

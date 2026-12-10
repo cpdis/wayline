@@ -121,6 +121,7 @@ export type RoomAccessErrorCode =
   | 'not_owner'
   | 'creator_secret_required'
   | 'lock_to_claim'
+  | 'not_sole_editor'
   | 'locking_unavailable'
   | 'room_not_found'
   | 'rate_limited'
@@ -141,6 +142,7 @@ const KNOWN_CODES = new Set<string>([
   'not_owner',
   'creator_secret_required',
   'lock_to_claim',
+  'not_sole_editor',
   'locking_unavailable',
   'room_not_found',
 ]);

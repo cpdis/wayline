@@ -7,6 +7,7 @@ import {
   resolveRoomAccess,
   type RoomEnv,
 } from './access';
+import { rateLimitSubject } from '../../api/_guard';
 import { identityFor, type RoomIdentity } from './identity';
 import { handleAccess, handleOwnerAction, handleTicket, handleVoting, ownerActionFromPath } from './routes';
 
@@ -32,7 +33,7 @@ async function handleSocketUpgrade(request: Request, env: RoomEnv, roomId: strin
   // Shares the 120/min binding the old Liveblocks token endpoint used; tests may inject their own.
   const limiter = env.ROOM_UPGRADE_LIMITER ?? env.RATE_LIMIT_120;
   if (limiter) {
-    const { success } = await limiter.limit({ key: `room-ws:${clientIp(request)}` });
+    const { success } = await limiter.limit({ key: `room-ws:${rateLimitSubject(clientIp(request))}` });
     if (!success) {
       return Response.json(
         { error: 'Rate limit exceeded — please wait a moment and try again.' },

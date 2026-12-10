@@ -1,7 +1,6 @@
 import * as discover from '../api/discover';
 import * as elevation from '../api/elevation';
 import * as garmin from '../api/garmin';
-import * as preview from '../api/preview';
 import { renderRoomMeta } from '../api/room-meta';
 import * as routeEndpoint from '../api/route';
 import { HOME_MARKDOWN } from './agents/content';
@@ -16,6 +15,7 @@ import { withSecurityHeaders } from './lib/headers';
 import { handleOgRequest } from './lib/og';
 import { configureWorkerPlatform } from './lib/platform';
 import { handlePoisRequest, productionDeps } from './pois/handler';
+import { handlePreviewWrite } from './room/preview';
 
 type Handler = (request: Request) => Promise<Response>;
 interface EndpointModule {
@@ -28,7 +28,6 @@ const ENDPOINTS: Record<string, EndpointModule> = {
   '/api/discover': discover,
   '/api/elevation': elevation,
   '/api/garmin': garmin,
-  '/api/preview': preview,
   '/api/route': routeEndpoint,
 };
 
@@ -119,6 +118,12 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
     const billing = await handleBillingRequest(request, env);
     if (billing) return billing;
 
+    if (pathname.replace(/\/+$/, '') === '/api/preview') {
+      // api/preview.ts plus a check that the caller can edit the room (worker/room/preview.ts).
+      return request.method === 'POST'
+        ? handlePreviewWrite(request, env)
+        : json({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
+    }
     if (pathname === '/api/og') {
       return request.method === 'GET'
         ? handleOgRequest(request, ctx)

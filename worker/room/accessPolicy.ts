@@ -85,9 +85,19 @@ export interface OwnerCaller {
   isPro: boolean;
   /** The creator secret the caller presented matches the room's recorded digest. */
   creatorSecretMatches: boolean;
+  /**
+   * The caller has edited this room from a verified (signed-in) connection and no other
+   * signed-in user has. Only consulted for rooms without a creator secret.
+   */
+  soleVerifiedEditor?: boolean;
 }
 
-export type OwnerDenial = 'not_owner' | 'pro_required' | 'creator_secret_required' | 'lock_to_claim';
+export type OwnerDenial =
+  | 'not_owner'
+  | 'pro_required'
+  | 'creator_secret_required'
+  | 'lock_to_claim'
+  | 'not_sole_editor';
 
 export type OwnerDecision =
   | { ok: true; /** The caller becomes the owner as part of this action. */ claims: boolean }
@@ -99,8 +109,10 @@ export type OwnerDecision =
  *    always open the room again); lock and invite do.
  *  - Unowned room with a creator secret: a Pro user presenting that secret claims it (directly,
  *    or implicitly by locking).
- *  - Unowned room without a creator secret (every migrated room): the first Pro user to lock it
- *    becomes the owner.
+ *  - Unowned room without a creator secret (every migrated room): a Pro user may claim it by
+ *    locking only when they are the one signed-in person who has edited it on this server. Anyone
+ *    with the link can open such a room, so "first to lock" alone would let a stranger take a
+ *    route someone else built and demote its author to view-only.
  */
 export function decideOwnerAction(
   state: RoomAccessState,
@@ -122,7 +134,10 @@ export function decideOwnerAction(
       ? { ok: true, claims: true }
       : { ok: false, status: 403, code: 'creator_secret_required' };
   }
-  return action === 'lock' ? { ok: true, claims: true } : { ok: false, status: 403, code: 'lock_to_claim' };
+  if (action !== 'lock') return { ok: false, status: 403, code: 'lock_to_claim' };
+  return caller.soleVerifiedEditor === true
+    ? { ok: true, claims: true }
+    : { ok: false, status: 403, code: 'not_sole_editor' };
 }
 
 /** The caller-specific view of a room's access state returned by the HTTP endpoints. */

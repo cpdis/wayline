@@ -595,3 +595,25 @@ describe('convergence between two clients', () => {
     expect(b.snap().meta.title).toBe('A');
   });
 });
+
+describe('malformed records from another editor', () => {
+  it('are skipped when reading, so one bad record cannot break the room for everyone', () => {
+    const doc = new Y.Doc();
+    const c = new RoomDocController(doc);
+    const remote = new Y.Doc();
+    const roots = getRoomRoots(remote);
+    roots.comments.set('ok', { id: 'ok', lng: 1, lat: 2, resolved: false, createdAt: 1, messages: [] });
+    roots.comments.set('bad', { id: 'bad', lng: 1, lat: 2, resolved: false, createdAt: 2 } as never);
+    roots.variants.set('v', { id: 'v', name: 'x', waypoints: null } as never);
+    roots.waypointsById.set('w', { id: 'w', lng: 'east', lat: 1, modeFromPrev: 'trail' } as never);
+    roots.waypointOrder.push(['w']);
+    roots.segmentCache.set('s', { encodedPath: 42 } as never);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote));
+
+    const snap = c.getSnapshot();
+    expect(snap.comments.map((x) => x.id)).toEqual(['ok']);
+    expect(snap.variants).toEqual([]);
+    expect(snap.mainWaypoints).toEqual([]);
+    expect(snap.sharedSegments).toEqual({});
+  });
+});
