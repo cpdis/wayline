@@ -66,6 +66,20 @@ Notes:
 - Security headers come from `public/_headers` for static assets and from `worker/lib/headers.ts` for Worker responses.
 - `www.wayline.run` requests that reach the Worker are redirected to the apex. Static assets on `www` are served before the Worker runs, so also add a zone Redirect Rule for `www.wayline.run` → `https://wayline.run` (301, preserve path and query string).
 
+## Agent access
+
+`worker/agents/` makes wayline.run usable by AI agents (checked with https://isitagentready.com):
+
+| Path | What |
+|---|---|
+| `/mcp` | Public MCP server (Streamable HTTP, stateless JSON, no auth). Tool `plan_route` goes through `/api/route`, so it shares its per-IP rate limit (20/min for non-browser callers) and Stadia → FOSSGIS fallback |
+| `/` with `Accept: text/markdown`, `/index.md` | Markdown home page; HTML `/` carries an RFC 8288 `Link` header to the documents below |
+| `/llms.txt` | llms.txt summary |
+| `/.well-known/api-catalog`, `/.well-known/mcp/server-card.json`, `/.well-known/ai-catalog.json`, `/.well-known/agent-skills/index.json` (+ `SKILL.md`), `/.well-known/security.txt` | Discovery documents; any other `/.well-known/*` path is a real 404 |
+| `public/robots.txt`, `public/sitemap.xml` | Crawl rules with Content Signals; AI crawlers kept out of `/api/` and shared rooms `/r/` |
+
+Text lives in `worker/agents/content.ts`; keep its free/Pro lists in step with `src/lib/planCopy.ts`.
+
 ## Deploying to Vercel (legacy until cutover)
 
 Production still runs on Vercel from `main` and keeps working unchanged until the Cloudflare cutover; do not remove `vercel.json` or `api/*` before then.
