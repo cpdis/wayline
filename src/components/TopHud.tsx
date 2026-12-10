@@ -20,6 +20,7 @@ import {
 } from '../sync/RoomContext';
 import { ShareControl, ViewOnlyBadge } from './SharePopover';
 import { APP_MENU_SHEET_ID } from './AppMenuSheet';
+import { AvatarFace } from './AvatarFace';
 
 interface TopHudProps {
   activeTool: ActiveTool;
@@ -36,15 +37,6 @@ interface TopHudProps {
   isCloudSynced: boolean;
   hasWaypoints: boolean;
   isRouting: boolean;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const first = parts[0];
-  const second = parts[1];
-  if (!first) return '?';
-  if (!second) return first.slice(0, 2).toUpperCase();
-  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
 export const TopHud = memo(function TopHud({
@@ -274,7 +266,7 @@ export const TopHud = memo(function TopHud({
                   style={{ backgroundColor: c.color }}
                   title={`${c.name} (you)`}
                 >
-                  {getInitials(c.name)}
+                  <AvatarFace name={c.name} avatar={c.avatar} />
                 </span>
               ) : (
                 <button
@@ -285,7 +277,7 @@ export const TopHud = memo(function TopHud({
                   onClick={() => onToggleFollow(c.connectionId)}
                   title={isFollowing ? `Following ${c.name} — click to stop` : `Follow ${c.name}'s viewport`}
                 >
-                  {getInitials(c.name)}
+                  <AvatarFace name={c.name} avatar={c.avatar} />
                 </button>
               )
             );

@@ -6,6 +6,7 @@ import { formatDistance, formatElevation } from '../lib/geo';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { describePlan } from '../lib/planCopy';
+import { AvatarFace } from './AvatarFace';
 
 /** How many routes the sheet lists before "See all". */
 const RECENT_LIMIT = 6;
@@ -23,6 +24,7 @@ interface AppMenuSheetProps {
   unit: DistanceUnit;
   profileName: string;
   profileColor: string;
+  profileAvatar?: string;
   /** Signed-in email, or null when signed out. */
   userEmail: string | null;
   isCloudEnabled: boolean;
@@ -33,14 +35,6 @@ interface AppMenuSheetProps {
   onOpenRoutes: () => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const [first, second] = parts;
-  if (!first) return '?';
-  if (!second) return first.slice(0, 2).toUpperCase();
-  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
 /**
@@ -57,6 +51,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
   unit,
   profileName,
   profileColor,
+  profileAvatar,
   userEmail,
   isCloudEnabled,
   authLoading,
@@ -225,7 +220,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
         <div className="app-menu-account">
           <div className="app-menu-profile">
             <span className="app-menu-avatar" style={{ backgroundColor: profileColor }} aria-hidden="true">
-              {initials(profileName)}
+              <AvatarFace name={profileName} avatar={profileAvatar} />
             </span>
             <span style={{ minWidth: 0 }}>
               <span className="app-menu-profile-name">{profileName}</span>

@@ -2688,6 +2688,7 @@ a,
 }
 
 .app-menu-avatar {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2876,6 +2877,7 @@ a,
 }
 
 .profile-avatar-preview {
+  position: relative;
   width: 36px;
   height: 36px;
   border-radius: 999px;
@@ -2889,6 +2891,41 @@ a,
   letter-spacing: -0.02em;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
   transition: background-color 140ms var(--ease);
+}
+
+/* Photo laid over the initials inside any avatar circle (AvatarFace). */
+.avatar-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  /* No long-press save sheet or drag ghost on what is a button or a label. */
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.profile-photo-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.profile-photo-row .hud-btn {
+  border: 1px solid var(--border-hairline);
+}
+
+.profile-photo-hint,
+.profile-photo-error {
+  margin-top: 8px;
+}
+
+.profile-photo-error {
+  color: var(--danger);
 }
 
 .coachmark-popover {

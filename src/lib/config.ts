@@ -1,4 +1,5 @@
 import type { ApiKeysConfig, DistanceUnit, UserProfile } from '../types/route';
+import { toAvatarRef } from '../../shared/avatar';
 import { getLastOpenedRoomId } from './savedRoutes';
 
 const STORAGE_KEYS_CONFIG = 'wayline:api_keys_v1';
@@ -132,10 +133,12 @@ export function loadUserProfile(): UserProfile {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UserProfile>;
       if (parsed.userId && parsed.name && parsed.color) {
+        const avatar = toAvatarRef(parsed.avatar);
         return {
           userId: parsed.userId,
           name: parsed.name,
           color: parsed.color,
+          ...(avatar ? { avatar } : {}),
         };
       }
     }

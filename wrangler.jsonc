@@ -23,6 +23,9 @@
     "bindings": [{ "name": "ROUTE_ROOMS", "class_name": "RouteRoomDO" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RouteRoomDO"] }],
+  // Profile photos (worker/avatar). The bucket must exist before a deploy that carries this
+  // binding: `npx wrangler r2 bucket create wayline-avatars`. `wrangler dev` uses a local stand-in.
+  "r2_buckets": [{ "binding": "AVATARS", "bucket_name": "wayline-avatars" }],
   // Per-IP limits used by api/_guard.ts, keyed `endpoint:ip`; counters are per Cloudflare location.
   // namespace_id must be unique per account; period may only be 10 or 60.
   "ratelimits": [
@@ -39,6 +42,8 @@
       "durable_objects": {
         "bindings": [{ "name": "ROUTE_ROOMS", "class_name": "RouteRoomDO" }]
       },
+      // `npx wrangler r2 bucket create wayline-avatars-staging` before the first staging deploy.
+      "r2_buckets": [{ "binding": "AVATARS", "bucket_name": "wayline-avatars-staging" }],
       "ratelimits": [
         { "name": "RATE_LIMIT_20", "namespace_id": "5120", "simple": { "limit": 20, "period": 60 } },
         { "name": "RATE_LIMIT_30", "namespace_id": "5130", "simple": { "limit": 30, "period": 60 } },
