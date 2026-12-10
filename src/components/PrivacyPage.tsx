@@ -30,7 +30,7 @@ export function PrivacyPage() {
             <ShieldCheck size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
               <h1>Privacy Policy</h1>
-              <p className="privacy-updated">Last updated: December 9, 2026 · wayline.run</p>
+              <p className="privacy-updated">Last updated: December 10, 2026 · wayline.run</p>
             </div>
           </div>
 
@@ -39,7 +39,12 @@ export function PrivacyPage() {
             <p>
               Wayline is a collaborative running and cycling route planner. We are committed to
               collecting the minimum data necessary to plan routes together and export courses to
-              your GPS watch or bike computer.
+              your GPS watch or bike computer. Wayline has no advertising, no analytics or
+              tracking scripts, and does not sell personal information.
+            </p>
+            <p style={{ marginTop: 8 }}>
+              Wayline is run by an independent developer based in Western Australia. Contact:{' '}
+              <a href="mailto:hello@wayline.run">hello@wayline.run</a>.
             </p>
           </section>
 
@@ -60,7 +65,11 @@ export function PrivacyPage() {
               <li>
                 <strong>Shared route rooms:</strong> Waypoints, route variants, and map comment
                 notes created inside a room URL are synchronized in real time so anyone with that
-                room link can collaborate.
+                room link can collaborate. While you are in a room, the other people there see
+                your display name, cursor colour, avatar and live cursor position. A room also
+                keeps the votes cast in it, and, if a signed-in person creates or locks it, which
+                account owns it. Votes from signed-in people are tied to their account so each
+                person counts once; other people see the totals, not who voted.
               </li>
               <li>
                 <strong>Account and subscription (optional):</strong> If you sign in, we store your
@@ -80,6 +89,22 @@ export function PrivacyPage() {
                 permission, your coordinates are used solely to center the map on your current
                 location. Wayline does not track or store background location history.
               </li>
+              <li>
+                <strong>Map and routing requests:</strong> Drawing a route sends its coordinates
+                through Wayline&apos;s server to our routing provider. If you turn on the water,
+                toilet and cafe overlay (Pro), the area of the map you are viewing is sent through
+                Wayline&apos;s server to an OpenStreetMap data service. These requests carry no
+                account details.
+              </li>
+              <li>
+                <strong>Server logs:</strong> Like most websites, our hosting provider records
+                technical request details (such as IP address, time and the page or API
+                requested). We use them to keep the service running, limit abuse and fix faults.
+                They are kept for a short period and are not used to profile you.
+              </li>
+              <li>
+                <strong>Email:</strong> If you email us, we keep the message so we can answer it.
+              </li>
             </ul>
           </section>
 
@@ -96,12 +121,13 @@ export function PrivacyPage() {
               <li>
                 <strong>Cloudflare</strong> — web application and API hosting (Workers) and
                 real-time route rooms (Durable Objects), including room contents and live cursor
-                positions, and storage of profile photos (R2).
+                positions, storage of profile photos (R2), and forwarding of email sent to
+                hello@wayline.run.
               </li>
               <li>
-                <strong>Liveblocks</strong> — real-time multiplayer state and cursor
-                synchronization for route rooms. Being retired: rooms are moving to Cloudflare,
-                and Liveblocks will be removed from this list once the move is complete.
+                <strong>Liveblocks</strong> — hosted route rooms until 10 December 2026, when
+                rooms moved to Cloudflare. It no longer receives new data. The old copies are
+                being deleted and Liveblocks will then be removed from this list.
               </li>
               <li>
                 <strong>Polar</strong> — payments for Wayline Pro, as merchant of record. Polar
@@ -117,8 +143,12 @@ export function PrivacyPage() {
                 proxied through Wayline&apos;s server functions.
               </li>
               <li>
-                <strong>Vercel</strong> — web application and serverless API hosting (being
-                replaced by Cloudflare).
+                <strong>OpenStreetMap data services (Geofabrik Postpass, Overpass API)</strong> —
+                the water, toilet and cafe overlay. They receive the map area requested, from
+                Wayline&apos;s server, not from your browser.
+              </li>
+              <li>
+                <strong>Garmin</strong> — only if you connect your Garmin account (see section 4).
               </li>
             </ul>
           </section>
@@ -150,8 +180,7 @@ export function PrivacyPage() {
               <li>
                 <strong>Third parties receiving Garmin data:</strong> Garmin OAuth tokens and
                 explicit course push payloads are handled exclusively by Wayline&apos;s server
-                functions hosted on <strong>Cloudflare</strong> (previously{' '}
-                <strong>Vercel</strong>), with encrypted tokens stored in{' '}
+                functions hosted on <strong>Cloudflare</strong>, with encrypted tokens stored in{' '}
                 <strong>Supabase</strong> only for the Pro cross-device option above, in order to
                 communicate directly with{' '}
                 <strong>Garmin International, Inc.</strong>&apos;s official APIs. No other
@@ -246,16 +275,34 @@ export function PrivacyPage() {
               preferences via your browser settings, and withdraw
               Garmin consent at any time as described above. You can cancel a Pro subscription at
               any time from the billing portal (see our <a href="/terms">Terms of Service</a>).
-              For privacy inquiries or full account deletion requests, contact us via the project
-              repository at{' '}
-              <a
-                href="https://github.com/cpdis/wayline"
-                target="_blank"
-                rel="noreferrer"
-              >
-                github.com/cpdis/wayline
-              </a>
-              .
+              For privacy questions, a copy of your data, or full account deletion, email{' '}
+              <a href="mailto:hello@wayline.run">hello@wayline.run</a> from the address on your
+              account. Deleting your account removes your saved route list, subscription record,
+              stored Garmin tokens, heatmap data and profile photo. Shared rooms are not tied to
+              one account and stay available to the people who have the link; tell us which rooms
+              you want removed. Payment and invoice records are held by Polar, which keeps them
+              for as long as tax law requires.
+            </p>
+          </section>
+
+          <section className="privacy-section">
+            <h2>7. Where Data Is Kept, and For How Long</h2>
+            <p>
+              Account data (saved routes, subscription status, heatmaps) is stored by Supabase in
+              Australia. Rooms and profile photos are stored on Cloudflare&apos;s network, which
+              operates worldwide, and our other providers may process data outside Australia.
+              Rooms are kept until they are deleted, and account data until you delete it or your
+              account. We handle personal information in line with the Australian Privacy
+              Principles, and if you are in the EU or UK you can ask to access, correct, export or
+              erase your data at the address above.
+            </p>
+          </section>
+
+          <section className="privacy-section">
+            <h2>8. Changes to This Policy</h2>
+            <p>
+              If we change how Wayline handles personal information, we will update this page and
+              the date at the top.
             </p>
           </section>
         </article>
