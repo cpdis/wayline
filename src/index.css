@@ -5235,7 +5235,7 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   align-items: center;
   justify-content: center;
   background: var(--surface-solid);
-  color: var(--ink-700);
+  color: var(--ink-800);
   border: 1px solid var(--border-hairline);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
 }
@@ -5248,6 +5248,7 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 
 .profile-color-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -5381,4 +5382,9 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   .pace-launch-card-word {
     display: none;
   }
+}
+
+.profile-color-row .color-swatches {
+  flex-wrap: nowrap;
+  flex: none;
 }
