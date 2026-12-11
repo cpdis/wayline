@@ -1972,10 +1972,13 @@ a,
 }
 
 @media (max-width: 900px) {
+  /* Centre with `translate`, not `transform`: popIn animates `transform`, which would drop the
+     centring for the length of the animation, so the popover first drew off the right edge, the
+     page grew wider than the screen and iOS zoomed out for a moment. */
   .spice-popover {
     right: auto;
     left: 50%;
-    transform: translateX(-50%);
+    translate: -50% 0;
     width: min(300px, calc(100vw - 24px));
   }
 }
@@ -1986,7 +1989,7 @@ a,
   .share-popover {
     left: auto;
     right: -46px;
-    transform: none;
+    translate: none;
     margin-right: 0;
   }
 }
@@ -5019,5 +5022,17 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   .title-input {
     field-sizing: fixed;
     width: auto;
+  }
+}
+
+/* iOS Safari zooms the whole page when a text field under 16px gets focus, and the map takes the
+   pinch that would zoom back out. Every text field is at least 16px on touch screens. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
+      [type="file"]
+    ),
+  textarea,
+  select {
+    font-size: 16px !important;
   }
 }
