@@ -396,7 +396,7 @@
   font-weight: 400;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .map-pro-legends {
     left: 12px;
     max-width: calc(100vw - 80px);

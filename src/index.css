@@ -1944,7 +1944,7 @@ a,
   justify-content: center;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .spice-popover {
     right: auto;
     left: 50%;
@@ -1955,7 +1955,7 @@ a,
 
 /* The Share button sits near the right edge on phones: anchor its popover to the HUD's edge
    (past the export button) instead of centring it on the button. */
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .share-popover {
     left: auto;
     right: -46px;
@@ -2101,7 +2101,7 @@ a,
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   :root {
     --safari-top-bleed: 64px;
     --safari-bottom-bleed: 140px;
@@ -2214,20 +2214,23 @@ a,
     font-size: 10.5px;
   }
 
-  /* Compact second toolbar wraps vertically instead of clipping/scrolling horizontally */
+  /* Compact second toolbar stays one row and scrolls sideways when alternatives
+     don't fit, so adding one never pushes a tool onto a second row. */
   .variant-bar-wrap {
     top: calc(max(10px, env(safe-area-inset-top)) + 44px);
     max-width: calc(100vw - 20px);
   }
   .variant-bar {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    justify-content: center;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
     padding: 4px;
-    row-gap: 4px;
-    column-gap: 4px;
+    gap: 4px;
     border-radius: 14px;
-    touch-action: manipulation;
+    touch-action: pan-x;
+  }
+  .variant-bar > * {
+    flex-shrink: 0;
   }
   .variant-bar .hud-divider {
     display: none;
@@ -2293,8 +2296,28 @@ a,
   .drawer-stat-loss {
     display: none;
   }
+  /* Expanded on a phone: all four numbers, with the actions on their own row below. */
+  .elevation-drawer.expanded .elevation-header {
+    flex-wrap: wrap;
+  }
+  .elevation-drawer.expanded .drawer-stats {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+  .elevation-drawer.expanded .drawer-stat-loss {
+    display: block;
+  }
+  .elevation-drawer.expanded .drawer-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+  /* Collapsed on a phone, the unit switch gives its room to the numbers; it shows again
+     when the drawer is expanded. */
+  .elevation-drawer.collapsed .drawer-unit-toggle {
+    display: none;
+  }
   .drawer-stat dt {
-    font-size: 9.5px;
+    font-size: 10.5px;
   }
   .drawer-stat dt svg {
     display: none;
@@ -2832,13 +2855,22 @@ a,
   min-width: 0;
 }
 
+/* Names wrap onto a second line rather than collapsing to "Ki..." on narrow screens. */
 .saved-route-title {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink-950);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.saved-route-title-row .status-pill {
+  flex-shrink: 0;
 }
 
 .saved-route-meta {
@@ -2851,10 +2883,84 @@ a,
 }
 
 .saved-route-actions {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+}
+
+.saved-route-actions .hud-btn.icon-only {
+  width: 32px;
+  height: 32px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink-500);
+}
+
+.saved-route-actions .hud-btn.icon-only:hover,
+.saved-route-actions .route-more-btn.open {
+  color: var(--ink-900);
+  background: var(--ink-50);
+}
+
+/* Pinned is a state, not an action: a quiet orange glyph, no filled square. */
+.saved-route-actions .route-pin-btn.pinned {
+  color: var(--accent);
+}
+
+.route-row-menu {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  min-width: 196px;
+  padding: 5px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  animation: popIn 130ms var(--ease);
+}
+
+.route-row-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-900);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.route-row-menu button:hover:not(:disabled) {
+  background: var(--ink-50);
+}
+
+.route-row-menu button:disabled {
+  color: var(--ink-400);
+  cursor: not-allowed;
+}
+
+.route-row-menu button .pro-badge {
+  margin-left: auto;
+}
+
+.route-row-menu button.danger {
+  color: var(--danger, #dc2626);
+}
+
+.route-row-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-hairline);
 }
 
 .spin-icon {
@@ -3147,12 +3253,13 @@ a,
   height: 34px;
 }
 
-/* Folder chips and sport/distance selects share one row. Chips scroll
-   horizontally when there are many folders; the selects never wrap. */
+/* Folder chips get their own full-width row (scrolling, with edge fades); the sport and
+   distance selects, the result count and Clear sit on the row below. */
 .library-filter-bar {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -3160,11 +3267,13 @@ a,
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 1px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+  padding-inline: 2px 22px;
 }
 
 .library-chips::-webkit-scrollbar {
@@ -3175,13 +3284,13 @@ a,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-hairline);
   background: var(--surface-solid);
-  color: var(--ink-600);
-  font-size: 12px;
+  color: var(--ink-700);
+  font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -3203,18 +3312,15 @@ a,
 .library-filter-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  flex-shrink: 0;
 }
 
-/* Narrow phones: Pinned shows as a pin icon so the chips and both selects fit one row. */
-@media (max-width: 440px) {
-  .library-chip-label-optional {
-    display: none;
-  }
-  .library-chip:has(.library-chip-label-optional) {
-    padding: 0 9px;
-  }
+.library-result-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-600);
+  white-space: nowrap;
 }
 
 .library-select {
@@ -3799,7 +3905,7 @@ a,
   align-self: stretch;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .heatmap-launcher {
     right: 10px;
   }
@@ -4093,7 +4199,7 @@ a,
   z-index: 22;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .loop-panel {
     top: auto;
     left: 8px;
@@ -4108,4 +4214,150 @@ a,
     top: auto;
     bottom: calc(24px + env(safe-area-inset-bottom));
   }
+}
+
+/* ---------- Sign-in (email + code) ---------- */
+
+/* A disabled primary reads as neutral, not as a washed-out orange that still looks tappable. */
+.hud-btn.primary:disabled {
+  opacity: 1;
+  background: var(--ink-100, #e5e7eb);
+  border-color: var(--ink-100, #e5e7eb);
+  color: var(--ink-500);
+  box-shadow: none;
+}
+
+.signin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.signin-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-950);
+}
+
+.signin-head-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.signin-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-800);
+}
+
+.signin-row {
+  display: flex;
+  gap: 8px;
+}
+
+.signin-row .text-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+}
+
+.signin-row .hud-btn {
+  height: 40px;
+  flex-shrink: 0;
+}
+
+.signin-code-input {
+  letter-spacing: 0.18em;
+  font-weight: 600;
+}
+
+.text-input.invalid,
+.text-input[aria-invalid='true'] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.signin-error {
+  font-size: 12.5px;
+  color: var(--danger);
+}
+
+.signin-resend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  font-size: 12.5px;
+  color: var(--ink-600);
+}
+
+.hud-btn.signin-link-btn {
+  height: 28px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent-strong, var(--accent));
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.hud-btn.signin-link-btn:disabled {
+  opacity: 1;
+  color: var(--ink-500);
+  font-weight: 500;
+}
+
+/* Phones: the email gets the full width and the button sits underneath it. */
+@media (max-width: 600px) {
+  .signin-row.stack-narrow {
+    flex-direction: column;
+  }
+  .signin-row.stack-narrow .hud-btn {
+    justify-content: center;
+  }
+}
+
+/* ---------- Export dialog ---------- */
+
+/* Section label with its helper text on its own line, so they never run together. */
+.field-label.export-section-label {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.export-options-note {
+  padding: 2px 0;
+}
+
+.garmin-manage-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+/* ---------- Routing failure banner ---------- */
+
+.routing-failure-wrap {
+  width: min(560px, calc(100vw - 24px));
+  justify-content: center;
+}
+
+.status-banner.routing-failure-banner {
+  border-radius: 14px;
+  padding: 8px 10px 8px 12px;
+  line-height: 1.4;
+  align-items: center;
+}
+
+.status-banner.routing-failure-banner button {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  font-size: 12.5px;
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { entitlementsFromResponse, type BillingState } from './entitlements';
 import { describePlan, FEATURE_PROMPTS, PRO_FEATURES } from './planCopy';
 
-const offer = { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding Runner', interval: 'year' };
+const offer = { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member', interval: 'year' };
 
 const serverBody = (overrides: Record<string, unknown> = {}) => ({
   userId: '7d9f1c0e-3b52-4a6f-9c1d-2e8a4b6f0a11',
@@ -92,7 +92,7 @@ describe('describePlan', () => {
     cancelAtPeriodEnd: false,
     savedRouteLimit: 10,
     billingAvailable: true,
-    activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding Runner', interval: 'year' },
+    activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member', interval: 'year' },
   };
   const pro: BillingState = {
     ...base,
@@ -118,10 +118,10 @@ describe('describePlan', () => {
 
   it('active: renewal date and manage', () => {
     const summary = describePlan(pro);
-    expect(summary).toMatchObject({ tone: 'ok', badge: 'Active', action: 'manage', actionLabel: 'Manage subscription', title: 'Wayline Pro · Founding Runner' });
+    expect(summary).toMatchObject({ tone: 'ok', badge: 'Active', action: 'manage', actionLabel: 'Manage subscription', title: 'Wayline Pro · Founding member' });
     expect(summary.detail).toMatch(/^Renews on .*2027/);
-    expect(summary.detail).toContain('Founding Runner price is kept');
-    expect(summary.short).toMatch(/^Founding Runner · renews .*2027$/);
+    expect(summary.detail).toContain('Founding member price is kept');
+    expect(summary.short).toMatch(/^Founding member · renews .*2027$/);
     expect(describePlan({ ...pro, planCode: 'standard_1499' }).detail).not.toContain('Founding');
   });
 

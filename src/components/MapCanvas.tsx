@@ -839,7 +839,7 @@ export const MapCanvas = memo(
         ? [firstInitialWp.lng, firstInitialWp.lat]
         : savedLoc ?? DEFAULT_CENTER;
 
-      const isMobileViewport = window.innerWidth <= 600;
+      const isMobileViewport = window.innerWidth <= 900;
       const map = new maplibregl.Map({
         container: containerRef.current,
         style: resolveMapStyle(basemap, apiKeys, isDark),

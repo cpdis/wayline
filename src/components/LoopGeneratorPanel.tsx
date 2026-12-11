@@ -225,7 +225,7 @@ export function LoopGeneratorPanel({
     const panel = document.getElementById('loop-generator-panel')?.getBoundingClientRect();
     const visibleTop = Math.max(0, -box.top);
     const visibleBottom = Math.max(0, box.bottom - window.innerHeight);
-    const narrow = window.innerWidth <= 600;
+    const narrow = window.innerWidth <= 900;
     const padding = narrow
       ? {
           top: visibleTop + 110,

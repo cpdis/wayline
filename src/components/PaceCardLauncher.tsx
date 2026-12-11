@@ -42,7 +42,7 @@ export const PaceCardLauncher = memo(function PaceCardLauncher({ segments, sport
         title={billing.isPro ? 'Race-day pace card: splits and stop ETAs' : 'Race-day pace card (Wayline Pro)'}
       >
         <Timer size={13.5} />
-        <span className="hide-sm">Pace</span>
+        <span>Pace</span>
         {!billing.isPro && <span className="pro-badge">Pro</span>}
       </button>
       {open && (

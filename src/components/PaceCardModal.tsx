@@ -117,9 +117,10 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
 
   const coords = useMemo(() => flattenSegmentCoords(segments), [segments]);
   const elevationPending = segments.some((s) => s.elevationPending);
+  const routeMeters = useMemo(() => segments.reduce((acc, s) => acc + s.distanceMeters, 0), [segments]);
   const result = useMemo(
-    () => computePaceCard({ coords, sport, unit, inputs, comments }),
-    [coords, sport, unit, inputs, comments]
+    () => computePaceCard({ coords, sport, unit, inputs, comments, totalMeters: routeMeters }),
+    [coords, sport, unit, inputs, comments, routeMeters]
   );
 
   const set = (patch: Partial<PaceCardInputs>) => setInputs((prev) => ({ ...prev, ...patch }));

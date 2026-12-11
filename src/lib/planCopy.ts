@@ -28,7 +28,7 @@ export interface PlanSummary {
 /** Names of plans a user may already hold. What is for sale comes from `activeOffer` instead. */
 const PLAN_NAMES: Record<BillingState['planCode'], string> = {
   free: 'Free',
-  founding_999: 'Founding Runner',
+  founding_999: 'Founding member',
   standard_1499: 'Pro',
 };
 
@@ -97,7 +97,7 @@ export function describePlan(billing: BillingState): PlanSummary {
       badge: billing.status === 'on_trial' ? 'Trial' : 'Active',
       title: `Wayline Pro · ${planName}`,
       detail: `${renews ? `Renews on ${renews}.` : 'Renews yearly.'}${
-        billing.planCode === 'founding_999' ? ' Your Founding Runner price is kept at every renewal.' : ''
+        billing.planCode === 'founding_999' ? ' Your Founding member price is kept at every renewal.' : ''
       }`,
       short: `${planName}${renewsShort ? ` · renews ${renewsShort}` : ''}`,
       action: 'manage',

@@ -243,7 +243,10 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     hoveredPoint && svgData ? (hoveredPoint.x / svgData.width) * 100 : 0;
 
   return (
-    <section className="elevation-drawer" aria-label="Course stats and elevation profile">
+    <section
+      className={`elevation-drawer ${expanded ? 'expanded' : 'collapsed'}`}
+      aria-label="Course stats and elevation profile"
+    >
       <div className="elevation-header">
         {activeLabel && (
           <div className="drawer-variant-tag" title={activeLabel}>
@@ -385,7 +388,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
               <div className="elevation-axis mono" aria-hidden="true">
                 <span className="axis-max">{formatElevation(svgData.maxEle, unit)}</span>
                 <span className="axis-min">{formatElevation(svgData.minEle, unit)}</span>
-                <span className="axis-end">{formatDistance(svgData.totalDist, unit)}</span>
+                <span className="axis-end">{formatDistance(stats.dist, unit)}</span>
               </div>
 
               {hoveredPoint && !hoveredPoint.sample.pending && (
@@ -395,7 +398,15 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                     left: `${Math.max(12, Math.min(88, hoverPercent))}%`,
                   }}
                 >
-                  <span>{formatDistance(hoveredPoint.sample.distanceMeters, unit)}</span>
+                  <span>
+                    {formatDistance(
+                      // Scaled so the readout agrees with the route distance in the stats row.
+                      svgData.totalDist > 0
+                        ? (hoveredPoint.sample.distanceMeters * stats.dist) / svgData.totalDist
+                        : hoveredPoint.sample.distanceMeters,
+                      unit
+                    )}
+                  </span>
                   <span>·</span>
                   <span>{formatElevation(hoveredPoint.sample.elevationMeters, unit)}</span>
                   <span>·</span>

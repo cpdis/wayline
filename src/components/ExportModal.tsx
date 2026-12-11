@@ -7,7 +7,6 @@ import {
   Loader2,
   Send,
   Share2,
-  Unlink,
   Watch,
   X,
 } from 'lucide-react';
@@ -53,7 +52,9 @@ export function ExportModal({
   unit,
   onExported,
 }: ExportModalProps) {
-  const [format, setFormat] = useState<ExportFormat>('gpx');
+  // GPX only: it works with every watch, bike computer and app, and Send to Garmin covers
+  // Garmin's native turn alerts. (generateTcxString stays in lib/gpx.ts, unused by the UI.)
+  const format: ExportFormat = 'gpx';
   const [includeTurnCues, setIncludeTurnCues] = useState(true);
   const [includeCommentPins, setIncludeCommentPins] = useState(true);
   const [isSharing, setIsSharing] = useState(false);
@@ -72,7 +73,7 @@ export function ExportModal({
   const garminLoading = garminStatus === null;
   const { isPro, billingAvailable } = useBilling();
   const garminActivityType = selectedActivityType ?? defaultGarminActivityType(meta);
-  const canShare = useMemo(() => canNativeShareRouteFile(format), [format]);
+  const canShare = useMemo(() => canNativeShareRouteFile(format), []);
 
   useEffect(() => {
     if (!open) return;
@@ -199,11 +200,11 @@ export function ExportModal({
         className="modal-card"
         role="dialog"
         aria-modal="true"
-        aria-label="Export Course to Watch"
+        aria-label="Export route"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2>Export Course to Watch</h2>
+          <h2>Export route</h2>
           <button
             type="button"
             className="hud-btn icon-only"
@@ -229,8 +230,53 @@ export function ExportModal({
               </div>
             </div>
             <span className="status-pill ok" style={{ alignSelf: 'center' }}>
-              {format === 'tcx' ? 'TCX + CoursePoints' : 'GPX 1.1 + Elevation'}
+              GPX + elevation
             </span>
+          </div>
+
+          {/* Options apply to every destination: Garmin and the downloaded file. */}
+          <div className="field-group">
+            <div className="field-label export-section-label">
+              <span>Options</span>
+              <span className="field-hint">Apply to Garmin and to downloaded files</span>
+            </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <label className="checkbox-row">
+              <div>
+                <div style={{ fontWeight: 500 }}>Embed turn-by-turn cues</div>
+                <div className="field-hint">
+                  Includes {cueCount} navigation prompts as{' '}
+                  GPX waypoints
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={includeTurnCues}
+                onChange={(e) => setIncludeTurnCues(e.target.checked)}
+                style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+              />
+            </label>
+
+            {openComments > 0 ? (
+            <label className="checkbox-row">
+              <div>
+                <div style={{ fontWeight: 500 }}>Include unresolved map comments</div>
+                <div className="field-hint">
+                  Exports {openComments} active comment {openComments === 1 ? 'pin' : 'pins'} as{' '}
+                  typed watch alerts (Water, Food, Caution, Info)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={includeCommentPins}
+                onChange={(e) => setIncludeCommentPins(e.target.checked)}
+                style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+              />
+            </label>
+            ) : (
+              <div className="field-hint export-options-note">No unresolved map comments to include.</div>
+            )}
+          </div>
           </div>
 
           {/* Direct Garmin Connect Courses API integration */}
@@ -265,7 +311,7 @@ export function ExportModal({
                   }}
                 >
                   <Watch size={15} />
-                  <span>Garmin Connect Direct Sync</span>
+                  <span>Send to Garmin Connect</span>
                 </div>
 
                 {garminLoading ? (
@@ -277,17 +323,6 @@ export function ExportModal({
                     >
                       {garminStatus.hasCourseImport ? 'Connected' : 'Permission off'}
                     </span>
-                    <button
-                      type="button"
-                      className="hud-btn"
-                      onClick={handleDisconnectGarmin}
-                      disabled={garminDisconnecting}
-                      style={{ height: 26, padding: '0 8px', fontSize: 11.5 }}
-                      title="Disconnect Garmin Connect and revoke access"
-                    >
-                      <Unlink size={12} />
-                      <span>{garminDisconnecting ? 'Disconnecting…' : 'Disconnect'}</span>
-                    </button>
                   </div>
                 ) : (
                   <span className="status-pill muted">1-Click Watch Sync</span>
@@ -403,6 +438,18 @@ export function ExportModal({
                     </button>
                   </div>
 
+                  <div className="garmin-manage-row">
+                    <button
+                      type="button"
+                      className="hud-btn signin-link-btn"
+                      onClick={handleDisconnectGarmin}
+                      disabled={garminDisconnecting}
+                      title="Disconnect Garmin Connect and revoke access"
+                    >
+                      {garminDisconnecting ? 'Disconnecting…' : 'Disconnect Garmin'}
+                    </button>
+                  </div>
+
                   {garminStatus.syncedToAccount && (
                     <div style={{ fontSize: 11.5, color: 'var(--ink-600)' }}>
                       Synced to your account — works on all your devices
@@ -410,9 +457,8 @@ export function ExportModal({
                   )}
 
                   <div style={{ fontSize: 11.5, color: 'var(--ink-500)' }}>
-                    Pushes directly to Garmin Connect and syncs to your watch automatically.
-                    Garmin calculates turn prompts natively; unresolved map comments are included as
-                    course points when checked below.
+                    Sends the course to Garmin Connect. Your watch or bike computer picks it up on
+                    its next sync.
                   </div>
                 </>
               ) : !garminLoading ? (
@@ -426,13 +472,12 @@ export function ExportModal({
                   }}
                 >
                   <div style={{ flex: '1 1 200px', fontSize: 12.5 }}>
-                    Link Garmin Connect once to push routes straight to your watch with a single
-                    click.
+                    Connect Garmin once, then send routes straight to your watch or bike computer.
                   </div>
                   <button
                     id="garmin-connect-btn"
                     type="button"
-                    className="hud-btn primary"
+                    className="hud-btn"
                     onClick={handleConnectGarmin}
                   >
                     <Watch size={14.5} />
@@ -443,7 +488,7 @@ export function ExportModal({
 
               {!garminLoading && !isPro && billingAvailable && !garminStatus?.syncedToAccount && (
                 <div style={{ fontSize: 11.5, color: 'var(--ink-500)' }}>
-                  Wayline Pro keeps Garmin connected on all your devices.{' '}
+                  Sending to Garmin is free. Wayline Pro keeps the connection on all your devices.{' '}
                   <button
                     type="button"
                     onClick={() => openUpgrade('garmin-sync')}
@@ -519,79 +564,13 @@ export function ExportModal({
             </div>
           )}
 
-          {/* Format selector: GPX vs Garmin TCX */}
           <div className="field-group">
-            <div className="field-label">
-              <span>Or Export File</span>
+            <div className="field-label export-section-label">
+              <span>Download a GPX file</span>
               <span className="field-hint">
-                {format === 'tcx'
-                  ? 'Native Garmin CoursePoint watch alerts'
-                  : 'Universal (Garmin, Wahoo, COROS, Suunto)'}
+                Works with Garmin, Wahoo, COROS, Suunto, Strava and most mapping apps
               </span>
             </div>
-            <div
-              className="segmented"
-              role="radiogroup"
-              aria-label="Export format"
-              style={{ width: '100%' }}
-            >
-              <button
-                id="format-gpx-btn"
-                type="button"
-                role="radio"
-                aria-checked={format === 'gpx'}
-                className={`seg-item ${format === 'gpx' ? 'active' : ''}`}
-                style={{ flex: 1, justifyContent: 'center' }}
-                onClick={() => setFormat('gpx')}
-              >
-                GPX 1.1
-              </button>
-              <button
-                id="format-tcx-btn"
-                type="button"
-                role="radio"
-                aria-checked={format === 'tcx'}
-                className={`seg-item ${format === 'tcx' ? 'active' : ''}`}
-                style={{ flex: 1, justifyContent: 'center' }}
-                onClick={() => setFormat('tcx')}
-              >
-                TCX (Garmin Alerts)
-              </button>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <label className="checkbox-row">
-              <div>
-                <div style={{ fontWeight: 500 }}>Embed turn-by-turn cues (GPX/TCX)</div>
-                <div className="field-hint">
-                  Includes {cueCount} navigation prompts as{' '}
-                  {format === 'tcx' ? 'TCX CoursePoints' : 'GPX waypoints'}
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={includeTurnCues}
-                onChange={(e) => setIncludeTurnCues(e.target.checked)}
-                style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-              />
-            </label>
-
-            <label className="checkbox-row">
-              <div>
-                <div style={{ fontWeight: 500 }}>Include unresolved map comments</div>
-                <div className="field-hint">
-                  Exports {openComments} active comment {openComments === 1 ? 'pin' : 'pins'} as{' '}
-                  typed watch alerts (Water, Food, Caution, Info)
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={includeCommentPins}
-                onChange={(e) => setIncludeCommentPins(e.target.checked)}
-                style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-              />
-            </label>
           </div>
 
           {!showGarminDirect && (
@@ -617,7 +596,10 @@ export function ExportModal({
               ) : (
                 <>
                   Download <code>{filename}</code> and drop it into{' '}
-                  <strong>Garmin Connect Import</strong> — your watch syncs automatically on next
+                  <a href={GARMIN_CONNECT_IMPORT_URL} target="_blank" rel="noreferrer">
+                    <strong>Garmin Connect Import</strong>
+                  </a>{' '}
+                  — your watch syncs automatically on next
                   Bluetooth/Wi-Fi sync.
                 </>
               )}
@@ -641,17 +623,7 @@ export function ExportModal({
               <span>Save {format.toUpperCase()}</span>
             </button>
           ) : (
-            <a
-              href={GARMIN_CONNECT_IMPORT_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="hud-btn"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={14} />
-              <span>Garmin Connect</span>
-            </a>
-          )}
+            <span />          )}
 
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="hud-btn" onClick={onClose}>

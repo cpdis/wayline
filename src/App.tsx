@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, Route, Sparkles, Watch, X } from 'lucide-react';
+import { AlertTriangle, Eye, Route, Sparkles, Watch, X } from 'lucide-react';
 import type {
   ActiveTool,
   ApiKeysConfig,
@@ -32,7 +32,7 @@ import {
   saveOnboardingState,
   saveUserProfile,
 } from './lib/config';
-import { RouteEngine, type VariantInput } from './lib/routeEngine';
+import { RouteEngine, type RoutingFailure, type VariantInput } from './lib/routeEngine';
 import { getBasemapChromeColor } from './lib/mapStyles';
 import { setBrowserChromeColor, useTheme } from './lib/theme';
 import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
@@ -333,6 +333,8 @@ function RouteStudioWorkspace({
     {}
   );
   const routingByVariantRef = useRef<Record<string, boolean>>({});
+  const routingFailureByVariantRef = useRef<Record<string, RoutingFailure>>({});
+  const [routingFailure, setRoutingFailure] = useState<RoutingFailure>(null);
   const [isRouting, setIsRouting] = useState(false);
 
   const showToast = useCallback((message: string) => {
@@ -396,7 +398,7 @@ function RouteStudioWorkspace({
 
     const syncSafariRunway = () => {
       window.dispatchEvent(new Event('resize'));
-      if (!window.matchMedia('(max-width: 600px)').matches) return;
+      if (!window.matchMedia('(max-width: 900px)').matches) return;
       const offset =
         Number.parseFloat(getComputedStyle(html).getPropertyValue('--safari-scroll-offset')) || 0;
       if (offset > 0 && window.scrollY < offset) {
@@ -537,10 +539,19 @@ function RouteStudioWorkspace({
     const routingFlags = routingByVariantRef.current;
     const engine = new RouteEngine({
       keys: apiKeysRef.current,
-      onSegments: (variantId, nextSegments, routing) => {
+      onSegments: (variantId, nextSegments, routing, failure = null) => {
         routingFlags[variantId] = routing;
         const anyRouting = Object.values(routingFlags).some(Boolean);
         setIsRouting((prev) => (prev === anyRouting ? prev : anyRouting));
+        const failures = routingFailureByVariantRef.current;
+        failures[variantId] = failure;
+        const all = Object.values(failures);
+        const worst: RoutingFailure = all.includes('service')
+          ? 'service'
+          : all.includes('unroutable')
+            ? 'unroutable'
+            : null;
+        setRoutingFailure((prev) => (prev === worst ? prev : worst));
         setSegmentsByVariantId((prev) => {
           if (prev[variantId] === nextSegments) return prev;
           return { ...prev, [variantId]: nextSegments };
@@ -549,17 +560,15 @@ function RouteStudioWorkspace({
       onComputed: (computedSegments, activeKeys) => {
         cacheSegmentsRef.current(computedSegments, activeKeys);
       },
-      onTransientFailure: (msg) => {
-        showToast(msg);
-      },
     });
     engineRef.current = engine;
     return () => {
       engine.dispose();
       engineRef.current = null;
       routingByVariantRef.current = {};
+      routingFailureByVariantRef.current = {};
     };
-  }, [showToast]);
+  }, []);
 
   useEffect(() => {
     engineRef.current?.setApiKeys(apiKeys);
@@ -1002,6 +1011,29 @@ function RouteStudioWorkspace({
             <span>Dashed line: original “{importGhost.label}”</span>
             <button type="button" onClick={() => setImportGhost(null)} aria-label="Hide original track">
               <X size={11} style={{ verticalAlign: '-1px' }} /> Hide
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Routing gave up on some legs: say so, and offer a retry, instead of quietly
+          drawing straight lines. */}
+      {routingFailure && !followedPeer && (
+        <div className="status-banner-wrap routing-failure-wrap">
+          <div className="status-banner routing-failure-banner" role="alert">
+            <AlertTriangle size={14} style={{ color: '#fbbf24', flexShrink: 0 }} />
+            <span>
+              {routingFailure === 'unroutable'
+                ? "No path found between some points, so they're joined with straight lines."
+                : "Couldn't reach the routing service, so part of the route is straight lines."}{' '}
+              Distance and climb are estimates.
+            </span>
+            <button
+              type="button"
+              id="routing-retry-btn"
+              onClick={() => engineRef.current?.retryFailed()}
+            >
+              Retry
             </button>
           </div>
         </div>

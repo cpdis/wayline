@@ -145,7 +145,7 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
                 : 'Billed once a year. Cancel any time and keep Pro until the end of the year you paid for.'}{' '}
               Planning together, GPX export and Send to Garmin stay free for everyone.
               {offer?.planCode === 'founding_999' &&
-                ' The Founding Runner price is kept at every renewal for as long as you stay subscribed.'}
+                ' The Founding member price is kept at every renewal for as long as you stay subscribed.'}
             </div>
           )}
 

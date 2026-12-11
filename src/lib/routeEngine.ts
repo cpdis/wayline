@@ -16,6 +16,7 @@ import {
   getMaxChunkSize,
   isAbortError,
   isTransientRoutingError,
+  isUnroutableError,
   routeContiguousRun,
 } from './routing';
 
@@ -59,9 +60,21 @@ export interface VariantInput {
   prefs: RoutingPreferences;
 }
 
+/**
+ * Why some legs are still drawn as straight placeholder lines after routing gave up:
+ * `service` (the routing service kept failing) or `unroutable` (no path between the points).
+ * Null while everything routed or work is still in progress.
+ */
+export type RoutingFailure = 'service' | 'unroutable' | null;
+
 export interface RouteEngineOptions {
   keys: ApiKeysConfig;
-  onSegments: (variantId: string, segments: RouteSegment[], routing: boolean) => void;
+  onSegments: (
+    variantId: string,
+    segments: RouteSegment[],
+    routing: boolean,
+    failure?: RoutingFailure
+  ) => void;
   onComputed: (segments: RouteSegment[], activeKeys: string[]) => void;
   onTransientFailure?: (message: string) => void;
   debounceMs?: number;
@@ -92,6 +105,7 @@ interface VariantState {
   /** Last emitted segment array (for strict element-identity deduplication) */
   lastEmitted: RouteSegment[] | null;
   lastEmittedRouting: boolean;
+  lastEmittedFailure: RoutingFailure;
   /** Stable placeholders keyed by endpointKey so untouched missing legs keep object identity */
   placeholders: Map<string, RouteSegment>;
   /** Transient geometry-only segments (elevationPending: true) keyed by endpointKey */
@@ -103,6 +117,8 @@ interface VariantState {
   retryTimer: ReturnType<typeof setTimeout> | null;
   retryAttempt: number;
   retryExhausted: boolean;
+  /** Set with retryExhausted: the kind of failure that halted automatic routing. */
+  failureKind: 'service' | 'unroutable';
   transientToastShown: boolean;
 }
 
@@ -196,6 +212,7 @@ export class RouteEngine {
           prefsKey: nextPrefsKey,
           lastEmitted: null,
           lastEmittedRouting: false,
+          lastEmittedFailure: null,
           placeholders: new Map(),
           pendingGeometry: new Map(),
           stitchedManual: new Map(),
@@ -204,6 +221,7 @@ export class RouteEngine {
           retryTimer: null,
           retryAttempt: 0,
           retryExhausted: false,
+          failureKind: 'service',
           transientToastShown: false,
         };
         this.variants.set(input.id, st);
@@ -411,7 +429,9 @@ export class RouteEngine {
     const stitched = this.stitchManualTransitions(st, display);
     const canScheduleMore = hasUncoveredDirty && !st.retryExhausted;
     const isRouting = st.inFlight.size > 0 || (canScheduleMore && st.retryTimer === null);
-    this.emitIfChanged(st, stitched, isRouting);
+    const failure: RoutingFailure =
+      st.retryExhausted && hasUncoveredDirty && st.inFlight.size === 0 ? st.failureKind : null;
+    this.emitIfChanged(st, stitched, isRouting, failure);
     return { needsNetwork: canScheduleMore };
   }
 
@@ -497,11 +517,17 @@ export class RouteEngine {
     return out ?? display;
   }
 
-  private emitIfChanged(st: VariantState, next: RouteSegment[], routing: boolean): void {
+  private emitIfChanged(
+    st: VariantState,
+    next: RouteSegment[],
+    routing: boolean,
+    failure: RoutingFailure = null
+  ): void {
     const prev = st.lastEmitted;
     if (
       prev !== null &&
       st.lastEmittedRouting === routing &&
+      st.lastEmittedFailure === failure &&
       prev.length === next.length &&
       prev.every((seg, idx) => seg === next[idx])
     ) {
@@ -509,7 +535,8 @@ export class RouteEngine {
     }
     st.lastEmitted = next;
     st.lastEmittedRouting = routing;
-    this.onSegments(st.id, next, routing);
+    st.lastEmittedFailure = failure;
+    this.onSegments(st.id, next, routing, failure);
   }
 
   private getInFlightEndpointSet(st: VariantState): Set<string> {
@@ -717,8 +744,9 @@ export class RouteEngine {
             }, delay);
             this.reconcileAndEmit(st);
           } else {
-            // Exhausted retries: halt automatic retries until user edits, clear timers & spinner, notify once per edit
+            // Exhausted retries: halt automatic retries until user edits or retries, clear timers & spinner
             st.retryExhausted = true;
+            st.failureKind = 'service';
             if (st.debounceTimer) {
               clearTimeout(st.debounceTimer);
               st.debounceTimer = null;
@@ -736,9 +764,34 @@ export class RouteEngine {
             }
           }
         } else {
+          // Not worth retrying automatically (no path, or a hard error): stop here so the
+          // spinner clears, and report it until the user edits the route or presses Retry.
+          st.retryExhausted = true;
+          st.failureKind = isUnroutableError(err) ? 'unroutable' : 'service';
+          if (st.debounceTimer) {
+            clearTimeout(st.debounceTimer);
+            st.debounceTimer = null;
+          }
           this.reconcileAndEmit(st);
         }
       });
+  }
+
+  /** Clears a halted failure on every variant and routes the missing legs again. */
+  retryFailed(): void {
+    if (this.disposed) return;
+    for (const st of this.variants.values()) {
+      if (!st.retryExhausted) continue;
+      st.retryAttempt = 0;
+      st.retryExhausted = false;
+      st.transientToastShown = false;
+      if (st.retryTimer) {
+        clearTimeout(st.retryTimer);
+        st.retryTimer = null;
+      }
+      this.reconcileAndEmit(st);
+    }
+    this.pumpAll();
   }
 }
 
