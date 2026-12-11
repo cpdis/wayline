@@ -18,6 +18,7 @@ import {
   useUpdateMyPresence,
 } from '@liveblocks/react/suspense';
 import '../liveblocks.config';
+import { RouteLockProvider } from './RouteLockProvider';
 import type {
   Collaborator,
   MapComment,
@@ -216,10 +217,11 @@ function LiveblocksBridge({
   const chaosMode = useStorage((root) => Boolean(root.chaosMode));
   const preferLaneways = useStorage((root) => Boolean(root.preferLaneways));
   const preferRoads = useStorage((root) => Boolean(root.preferRoads));
+  const routeLocked = useStorage((root) => Boolean(root.routeLocked));
 
   const meta: RouteMeta = useMemo(
-    () => ({ title, sport, defaultMode, chaosMode, preferLaneways, preferRoads }),
-    [title, sport, defaultMode, chaosMode, preferLaneways, preferRoads]
+    () => ({ title, sport, defaultMode, chaosMode, preferLaneways, preferRoads, routeLocked }),
+    [title, sport, defaultMode, chaosMode, preferLaneways, preferRoads, routeLocked]
   );
 
   // Return immutable storage objects with `shallow` equality so unrelated writes (like segmentCache)
@@ -342,6 +344,10 @@ function LiveblocksBridge({
   const setPreferRoads = useMutation(({ storage }, enabled: boolean) => {
     storage.set('preferRoads', enabled);
     if (enabled) storage.set('preferLaneways', false);
+  }, []);
+
+  const setRouteLocked = useMutation(({ storage }, locked: boolean) => {
+    storage.set('routeLocked', locked);
   }, []);
 
   const setChaosModeMut = useMutation(({ storage }, enabled: boolean) => {
@@ -955,6 +961,7 @@ function LiveblocksBridge({
       setDefaultMode,
       setPreferLaneways,
       setPreferRoads,
+      setRouteLocked,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -982,6 +989,7 @@ function LiveblocksBridge({
       ...INERT_ROOM_VOTING_ACTIONS,
     }),
     [
+      setRouteLocked,
       updatePresence,
       setTitle,
       setSport,
@@ -1014,10 +1022,13 @@ function LiveblocksBridge({
     ]
   );
 
+
   return (
     <RoomPresenceStoreContext.Provider value={presenceStore}>
       <RoomActionsContext.Provider value={actionsValue}>
-        <RoomDocumentContext.Provider value={docValue}>{children}</RoomDocumentContext.Provider>
+        <RoomDocumentContext.Provider value={docValue}>
+          <RouteLockProvider locked={routeLocked}>{children}</RouteLockProvider>
+        </RoomDocumentContext.Provider>
       </RoomActionsContext.Provider>
     </RoomPresenceStoreContext.Provider>
   );
@@ -1082,6 +1093,7 @@ export function LiveblocksRoomShell({
         chaosMode: false,
         preferLaneways: false,
         preferRoads: false,
+        routeLocked: false,
         waypointOrder: new LiveList<Lson>([]),
         waypointsById: new LiveMap<string, Waypoint>(),
         variants: new LiveMap<string, RouteVariant>(),

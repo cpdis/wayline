@@ -92,7 +92,7 @@ describe('guardMutations', () => {
     // Fails when a new action is added to the context without deciding whether viewers may call it.
     const contextActions: Record<keyof RoomActionsContextValue, true> = {
       updatePresence: true, setTitle: true, setSport: true, setDefaultMode: true, setChaosMode: true,
-      setPreferLaneways: true, setPreferRoads: true, setActiveVariantId: true, createVariant: true,
+      setPreferLaneways: true, setPreferRoads: true, setRouteLocked: true, setActiveVariantId: true, createVariant: true,
       renameVariant: true, deleteVariant: true, adoptVariantAsMain: true, addWaypoint: true,
       appendWaypoints: true, insertWaypointAt: true, moveWaypoint: true, removeWaypoint: true, setWaypointMode: true,
       reverseRoute: true, makeOutAndBack: true, closeLoop: true, clearRoute: true, cacheSegments: true,

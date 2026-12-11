@@ -106,6 +106,8 @@ export type RouteMeta = {
   chaosMode: boolean;
   preferLaneways: boolean;
   preferRoads: boolean;
+  /** Route lock: the route's shape is frozen for everyone until someone unlocks it. */
+  routeLocked: boolean;
 };
 
 export interface UserPresence {

@@ -157,7 +157,21 @@ describe('meta actions', () => {
       chaosMode: true,
       preferLaneways: false,
       preferRoads: false,
+      routeLocked: false,
     });
+  });
+
+  it('route lock syncs in meta and is not undoable', () => {
+    const { c, snap } = setup();
+    c.addWaypoint(MAIN, 115.8, -31.9);
+    c.setRouteLocked(true);
+    expect(snap().meta.routeLocked).toBe(true);
+    c.undo();
+    // Undo took back the waypoint, not the lock.
+    expect(snap().meta.routeLocked).toBe(true);
+    expect(snap().mainWaypoints).toHaveLength(0);
+    c.setRouteLocked(false);
+    expect(snap().meta.routeLocked).toBe(false);
   });
 
   it('laneways and roads are mutually exclusive when enabled', () => {

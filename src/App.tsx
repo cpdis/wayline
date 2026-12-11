@@ -62,6 +62,7 @@ import {
   useRoomActions,
   useRoomDocument,
 } from './sync/RoomContext';
+import { ROUTE_LOCKED_EVENT } from './sync/routeLock';
 import { LocalRoomShell } from './sync/LocalAdapter';
 import { TopHud } from './components/TopHud';
 import { AppMenuSheet } from './components/AppMenuSheet';
@@ -487,6 +488,19 @@ function RouteStudioWorkspace({
       root.style.removeProperty('--liveblocks-badge-offset');
     };
   }, []);
+
+  // Route lock: explain refused edits, and announce a lock or unlock (yours or someone else's).
+  useEffect(() => {
+    const onBlocked = () => showToast('Locked. Tap the lock to edit.');
+    window.addEventListener(ROUTE_LOCKED_EVENT, onBlocked);
+    return () => window.removeEventListener(ROUTE_LOCKED_EVENT, onBlocked);
+  }, [showToast]);
+  const prevRouteLockedRef = useRef(meta.routeLocked);
+  useEffect(() => {
+    if (prevRouteLockedRef.current === meta.routeLocked) return;
+    prevRouteLockedRef.current = meta.routeLocked;
+    showToast(meta.routeLocked ? 'Route locked for everyone' : 'Route unlocked');
+  }, [meta.routeLocked, showToast]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1097,7 +1111,7 @@ function RouteStudioWorkspace({
       )}
 
       {/* Helpful floating empty hint before first points are placed */}
-      {waypoints.length === 0 && role === 'edit' && !loopOpen && (
+      {waypoints.length === 0 && role === 'edit' && !meta.routeLocked && !loopOpen && (
         <div className={`empty-hint ${drawerOpen ? '' : 'drawer-collapsed'}`}>
           <Sparkles size={14} style={{ color: activeColor }} />
           <span>

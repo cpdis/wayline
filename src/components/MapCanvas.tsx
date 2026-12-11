@@ -33,6 +33,7 @@ import {
   useRoomActions,
   useRoomDocument,
 } from '../sync/RoomContext';
+import { ROUTE_LOCKED_EVENT } from '../sync/routeLock';
 import { CommentPopover } from './CommentPopover';
 import { MapOverlay, type OverlayLine } from './MapOverlay';
 import {
@@ -443,7 +444,13 @@ export const MapCanvas = memo(
     // View-only: the map behaves as in Pan/Inspect mode whatever tool is selected, waypoints
     // cannot be dragged or opened for editing, and comment threads are read-only.
     const canEdit = role === 'edit';
-    const activeTool: ActiveTool = canEdit ? requestedTool : 'select';
+    // Route lock: the route can't be drawn on, dragged or edited, but comments still work.
+    const canEditRoute = canEdit && !meta.routeLocked;
+    const activeTool: ActiveTool = canEditRoute
+      ? requestedTool
+      : canEdit && requestedTool === 'comment'
+        ? 'comment'
+        : 'select';
     const {
       setActiveVariantId,
       updatePresence,
@@ -499,7 +506,8 @@ export const MapCanvas = memo(
 
     // Refs for latest state & callbacks inside MapLibre DOM listeners without re-binding
     const activeToolRef = useRef(activeTool);
-    const canEditRef = useRef(canEdit);
+    const canEditRef = useRef(canEditRoute);
+    const routeLockBlocksDrawRef = useRef(false);
     const isDarkMap = isDark && basemap === 'outdoors';
     const isDarkMapRef = useRef(isDarkMap);
     const waypointsRef = useRef(waypoints);
@@ -529,7 +537,8 @@ export const MapCanvas = memo(
 
     useEffect(() => {
       activeToolRef.current = activeTool;
-      canEditRef.current = canEdit;
+      canEditRef.current = canEditRoute;
+      routeLockBlocksDrawRef.current = canEdit && meta.routeLocked && requestedTool === 'draw';
       isDarkMapRef.current = isDarkMap;
       waypointsRef.current = waypoints;
       segmentsRef.current = segments;
@@ -1160,7 +1169,11 @@ export const MapCanvas = memo(
           }
         }
 
-        if (activeToolRef.current !== 'draw') return;
+        if (activeToolRef.current !== 'draw') {
+          // A tap that would have added a point on a locked route: say why nothing happened.
+          if (routeLockBlocksDrawRef.current) window.dispatchEvent(new Event(ROUTE_LOCKED_EVENT));
+          return;
+        }
 
         addWaypointRef.current(e.lngLat.lng, e.lngLat.lat);
       });
@@ -1691,7 +1704,7 @@ export const MapCanvas = memo(
           applyMarkerStyle(dotEl);
           rootEl.appendChild(dotEl);
 
-          marker = new maplibregl.Marker({ element: rootEl, draggable: canEdit && !peerLock })
+          marker = new maplibregl.Marker({ element: rootEl, draggable: canEditRoute && !peerLock })
             .setLngLat([displayLng, displayLat])
             .addTo(map);
 
@@ -1811,7 +1824,7 @@ export const MapCanvas = memo(
             return;
           }
 
-          marker.setDraggable(canEdit && !peerLock);
+          marker.setDraggable(canEditRoute && !peerLock);
           const curPos = marker.getLngLat();
           if (
             Math.abs(curPos.lng - displayLng) > 1e-6 ||
@@ -1821,7 +1834,7 @@ export const MapCanvas = memo(
           }
         }
       });
-    }, [waypoints, segments, activeColor, peerLocksByWpId, setDragPreviewLine, presenceStore, canEdit]);
+    }, [waypoints, segments, activeColor, peerLocksByWpId, setDragPreviewLine, presenceStore, canEditRoute]);
 
     // Reconcile Comment Pin markers
     useEffect(() => {
@@ -1985,7 +1998,7 @@ export const MapCanvas = memo(
         )}
 
         {/* Waypoint Mode / Delete Menu (tap or right-click) */}
-        {canEdit && selectedWpMenu && wpMenuScreen && (
+        {canEditRoute && selectedWpMenu && wpMenuScreen && (
           <div
             className="wp-menu"
             style={{ left: wpMenuScreen.left, top: wpMenuScreen.top }}

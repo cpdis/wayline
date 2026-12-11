@@ -14,6 +14,7 @@ import type {
 } from '../types/route';
 import { toAvatarRef } from '../../shared/avatar';
 import { createId } from '../lib/config';
+import { RouteLockProvider } from './RouteLockProvider';
 import {
   createPresenceStore,
   MAIN_VARIANT_ID,
@@ -54,6 +55,7 @@ const DEFAULT_DOC: LocalDocState = {
     chaosMode: false,
     preferLaneways: false,
     preferRoads: false,
+    routeLocked: false,
   },
   waypoints: [],
   variants: [],
@@ -74,6 +76,7 @@ function loadRoomDoc(roomId: string): LocalDocState {
           chaosMode: Boolean(parsed.meta?.chaosMode),
           preferLaneways: Boolean(parsed.meta?.preferLaneways),
           preferRoads: Boolean(parsed.meta?.preferRoads),
+          routeLocked: Boolean(parsed.meta?.routeLocked),
         },
         waypoints: Array.isArray(parsed.waypoints) ? parsed.waypoints : [],
         variants: Array.isArray(parsed.variants) ? parsed.variants : [],
@@ -169,6 +172,8 @@ export function LocalRoomShell({
     if (doc.meta.chaosMode || selectedVariantId === MAIN_VARIANT_ID) return null;
     return doc.variants.find((v) => v.id === selectedVariantId) ?? null;
   }, [doc.meta.chaosMode, doc.variants, selectedVariantId]);
+
+  const routeLocked = doc.meta.routeLocked;
 
   const activeVariantId = activeVariant ? activeVariant.id : MAIN_VARIANT_ID;
   const activeVariantIdRef = useRef(activeVariantId);
@@ -460,6 +465,14 @@ export function LocalRoomShell({
         },
         updatedAt: Date.now(),
       }));
+    },
+    [commitDoc]
+  );
+
+  /** Not undoable: undo must never re-lock (or unlock) the route. */
+  const setRouteLocked = useCallback(
+    (locked: boolean) => {
+      commitDoc((d) => ({ ...d, meta: { ...d.meta, routeLocked: locked }, updatedAt: Date.now() }), false);
     },
     [commitDoc]
   );
@@ -861,6 +874,7 @@ export function LocalRoomShell({
   const actionsValue: RoomActionsContextValue = useMemo(
     () => ({
       updatePresence,
+      setRouteLocked,
       setTitle,
       setSport,
       setDefaultMode,
@@ -893,6 +907,7 @@ export function LocalRoomShell({
       ...INERT_ROOM_VOTING_ACTIONS,
     }),
     [
+      setRouteLocked,
       updatePresence,
       setTitle,
       setSport,
@@ -925,10 +940,13 @@ export function LocalRoomShell({
     ]
   );
 
+
   return (
     <RoomPresenceStoreContext.Provider value={presenceStore}>
       <RoomActionsContext.Provider value={actionsValue}>
-        <RoomDocumentContext.Provider value={docValue}>{children}</RoomDocumentContext.Provider>
+        <RoomDocumentContext.Provider value={docValue}>
+          <RouteLockProvider locked={routeLocked}>{children}</RouteLockProvider>
+        </RoomDocumentContext.Provider>
       </RoomActionsContext.Provider>
     </RoomPresenceStoreContext.Provider>
   );
