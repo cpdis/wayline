@@ -588,7 +588,15 @@ export function LoopGeneratorPanel({
                     data-testid="loop-add-btn"
                   >
                     {isAdded ? <Check size={13.5} /> : <Plus size={13.5} />}
-                    <span>{isAdded ? 'Added' : 'Add as alternative'}</span>
+                    <span>
+                      {isAdded ? (
+                        'Added'
+                      ) : (
+                        <>
+                          Add<span className="hide-narrow"> as alternative</span>
+                        </>
+                      )}
+                    </span>
                   </button>
                 </div>
               );

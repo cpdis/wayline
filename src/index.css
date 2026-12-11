@@ -466,7 +466,6 @@ a,
 .title-input {
   width: 168px;
   /* Grow with the title where supported, up to a limit, and show an ellipsis when cut. */
-  field-sizing: content;
   min-width: 120px;
   max-width: 240px;
   text-overflow: ellipsis;
@@ -4502,7 +4501,7 @@ a,
 }
 
 /* Phone "More" menu: small group labels and a red destructive row. */
-.mobile-more-menu .mobile-more-label {
+.mobile-tool-popover .mobile-more-label {
   width: 100%;
   padding: 6px 8px 2px;
   font-size: 10.5px;
@@ -4511,7 +4510,7 @@ a,
   text-transform: uppercase;
   color: var(--ink-500);
 }
-.mobile-more-menu .mobile-more-label:first-child {
+.mobile-tool-popover .mobile-more-label:first-child {
   padding-top: 2px;
 }
 .hud-btn.menu-danger,
@@ -4561,6 +4560,7 @@ a,
 
 /* An open map menu sits above the heatmap button, and the desktop overlays popover
    would otherwise hide the zoom buttons under it. */
+body:has(.mobile-tool-popover) .heatmap-launcher,
 body:has(.mobile-tool-popover) #heatmap-open-btn {
   visibility: hidden;
 }
@@ -4977,4 +4977,17 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   height: 0;
   border-top: 2px dashed currentColor;
   flex-shrink: 0;
+}
+
+@supports (field-sizing: content) {
+  .title-input {
+    field-sizing: content;
+    width: auto;
+  }
+}
+@media (max-width: 900px) {
+  .title-input {
+    field-sizing: fixed;
+    width: auto;
+  }
 }
