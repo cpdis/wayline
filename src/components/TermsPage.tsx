@@ -47,6 +47,27 @@ export function TermsPage() {
               Wayline is run by an independent developer based in Western Australia. In these
               terms, &quot;we&quot; and &quot;us&quot; mean the operator of wayline.run.
             </p>
+            <aside className="legal-summary" aria-label="Billing at a glance">
+              <div className="legal-summary-title">Billing at a glance</div>
+              <ul>
+                <li>
+                  Pro is billed once a year and renews automatically. Turn renewal off any
+                  time. <a href="#wayline-pro-annual-plan-and-renewal">Section 3</a>
+                </li>
+                <li>
+                  Cancel and you keep Pro until the paid year ends, then drop to the free plan
+                  with nothing deleted. <a href="#wayline-pro-annual-plan-and-renewal">Section 3</a>
+                </li>
+                <li>
+                  Full refund if you ask within 14 days of any charge.{' '}
+                  <a href="#14-day-refunds">Section 4</a>
+                </li>
+                <li>
+                  Polar is the seller on your receipt and handles tax. We never see your card.{' '}
+                  <a href="#who-charges-you">Section 5</a>
+                </li>
+              </ul>
+            </aside>
           </section>
 
           <section className="privacy-section">
@@ -78,7 +99,7 @@ export function TermsPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>3. Wayline Pro: annual plan and renewal</h2>
+            <h2 id="wayline-pro-annual-plan-and-renewal">3. Wayline Pro: annual plan and renewal</h2>
             <ul>
               <li>
                 <strong>Billed yearly.</strong> Pro is sold as an annual plan. The price is shown
@@ -102,7 +123,7 @@ export function TermsPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>4. 14-day refunds</h2>
+            <h2 id="14-day-refunds">4. 14-day refunds</h2>
             <p>
               If you ask within 14 days of a charge (your first payment or a renewal), we will
               refund that charge in full, without asking why. Email{' '}
@@ -113,7 +134,7 @@ export function TermsPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>5. Who charges you</h2>
+            <h2 id="who-charges-you">5. Who charges you</h2>
             <p>
               Payments are handled by <strong>Polar</strong> (polar.sh), which acts as the
               merchant of record. That means Polar is the seller on your receipt, the charge on
