@@ -9,6 +9,9 @@
 export const POSTPASS_ENDPOINT = 'https://postpass.geofabrik.de/api/0.2/interpreter';
 export const OVERPASS_FALLBACK_ENDPOINT = 'https://overpass-api.de/api/interpreter';
 
+/** Identifies Wayline to the OSM services, with a contact address as their usage policies ask. */
+export const OSM_USER_AGENT = 'WaylineRouteStudio/1.0 (+https://wayline.run; hello@wayline.run)';
+
 export const POSTPASS_TIMEOUT_MS = 7500;
 export const OVERPASS_TIMEOUT_MS = 6500;
 
@@ -81,7 +84,7 @@ export async function queryPostpassFeatures(
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
         Referer: 'https://wayline.run',
-        'User-Agent': 'WaylineRouteStudio/1.0 (+https://wayline.run)',
+        'User-Agent': OSM_USER_AGENT,
       },
       body: new URLSearchParams({ data: sql }).toString(),
       signal,
@@ -110,7 +113,7 @@ export async function queryOverpassElements(
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
-        'User-Agent': 'WaylineRouteStudio/1.0 (+https://wayline.run)',
+        'User-Agent': OSM_USER_AGENT,
       },
       body: `data=${encodeURIComponent(query)}`,
       signal,
