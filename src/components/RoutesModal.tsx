@@ -2,13 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { pointVerb } from '../lib/pointer';
 import type { User } from '@supabase/supabase-js';
 import {
-  Bike,
   Check,
   CloudOff,
   Copy,
   FileUp,
   Folder,
-  Footprints,
   Link2,
   LogOut,
   MoreHorizontal,
@@ -39,6 +37,7 @@ import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
 import { SignInForm } from './SignInForm';
+import { RouteThumb } from './RouteThumb';
 
 /** Per the plan's tier table, Duplicate is part of the Pro route library. Flip to make it free. */
 const DUPLICATE_IS_PRO = true;
@@ -455,9 +454,7 @@ export function RoutesModal({
                             }
                           }}
                         >
-                          <div className="saved-route-icon">
-                            {r.sport === 'bike' ? <Bike size={15} /> : <Footprints size={15} />}
-                          </div>
+                          <RouteThumb shape={r.shape} sport={r.sport} />
 
                           <div className="saved-route-info">
                             <div className="saved-route-title-row">

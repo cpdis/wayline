@@ -5639,3 +5639,38 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 .export-garmin-row .export-text-btn {
   align-self: center;
 }
+
+/* My routes: the route's own shape as its thumbnail. */
+.route-thumb {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: light-dark(#e3eedb, #1f2e25);
+  border: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+.route-thumb svg {
+  display: block;
+}
+.route-thumb-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.route-thumb-sport {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-solid);
+  color: var(--ink-600);
+}

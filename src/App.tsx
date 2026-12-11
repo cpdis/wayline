@@ -67,6 +67,7 @@ import { TopHud } from './components/TopHud';
 import { AppMenuSheet } from './components/AppMenuSheet';
 import { VariantBar } from './components/VariantBar';
 import { FloatingTools } from './components/FloatingTools';
+import { routeShapeFromSegments } from './lib/routeShape';
 import { ElevationDrawer, type ComparisonVariantSeries } from './components/ElevationDrawer';
 import { BillingHost } from './components/BillingHost';
 import { HeatmapHost } from './components/HeatmapHost';
@@ -347,6 +348,7 @@ function RouteStudioWorkspace({
     () => mainSegments.reduce((acc, s) => acc + (s.elevationPending ? 0 : s.ascentMeters), 0),
     [mainSegments]
   );
+  const mainShape = useMemo(() => routeShapeFromSegments(mainSegments), [mainSegments]);
   const upsertSavedRoute = savedRoutes.upsertRoute;
 
   useEffect(() => {
@@ -363,6 +365,8 @@ function RouteStudioWorkspace({
         distanceMeters: mainDistanceMeters,
         ascentMeters: mainAscentMeters,
         waypointCount: mainWaypoints.length,
+        // Keep the stored line while segments are still loading; clear it once the route is emptied.
+        shape: mainWaypoints.length < 2 ? null : (mainShape ?? undefined),
       });
     }, 650);
 
@@ -374,6 +378,7 @@ function RouteStudioWorkspace({
     mainDistanceMeters,
     mainAscentMeters,
     mainWaypoints.length,
+    mainShape,
     upsertSavedRoute,
   ]);
 
