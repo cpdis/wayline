@@ -8,6 +8,8 @@ import {
   discoverCacheKey,
   handleDiscover,
   resetDiscoverCooldowns,
+  scoreSql,
+  scoreTags,
   snapDiscoverBbox,
 } from './discover';
 import { OSM_USER_AGENT } from './_overpass';
@@ -219,5 +221,57 @@ describe('slow upstreams', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('score order', () => {
+  // scoreTags as it was before the rule table, kept verbatim to prove the refactor changed nothing.
+  function oldScoreTags(
+    kind: 'laneways' | 'trails',
+    hw: string,
+    service: string,
+    surface: string,
+    name?: string | null
+  ): { score: number; label: string } {
+    const isUnpaved =
+      /^(unpaved|dirt|gravel|fine_gravel|compacted|earth|ground|sand|grass|woodchips)$/.test(surface);
+
+    if (kind === 'laneways') {
+      if (service === 'alley') return { score: 10, label: 'laneway' };
+      if (hw === 'steps') return { score: 9, label: 'steps' };
+      if (hw === 'pedestrian') return { score: 8, label: 'cut-through' };
+      if (hw === 'footway') return { score: name ? 9 : 7.5, label: 'cut-through' };
+      return { score: 6, label: 'passage' };
+    }
+
+    // Trails scoring: singletrack & unpaved trails get top priority
+    if (hw === 'path' && isUnpaved) return { score: 10, label: 'dirt trail' };
+    if (hw === 'track') return { score: isUnpaved ? 9.5 : 8.5, label: 'fire trail' };
+    if (hw === 'bridleway') return { score: 9, label: 'trail' };
+    if (hw === 'path') return { score: name ? 9 : 8, label: 'trail' };
+    if (isUnpaved) return { score: 8.5, label: 'unpaved path' };
+    return { score: 6, label: 'path' };
+  }
+
+  it('rule-table scoring equals the previous scoreTags on every tag combination', () => {
+    for (const kind of ['laneways', 'trails'] as const)
+      for (const hw of ['service', 'footway', 'steps', 'pedestrian', 'path', 'track', 'bridleway', ''])
+        for (const svc of ['alley', ''])
+          for (const surface of ['dirt', 'asphalt', 'woodchips', ''])
+            for (const name of ['Wolf Lane', '', undefined])
+              expect(scoreTags(kind, hw, svc, surface, name)).toEqual(oldScoreTags(kind, hw, svc, surface, name));
+  });
+
+  it('asks Postpass for the best-scoring rows first, then the longest', async () => {
+    const fetchMock = vi.fn(async () => postpassOk());
+    vi.stubGlobal('fetch', fetchMock);
+    for (const kind of ['laneways', 'trails'] as const) {
+      await POST(req({ kind, bbox: BBOX }));
+      const [, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+      const sql = new URLSearchParams(String(init.body)).get('data') ?? '';
+      expect(sql).toContain(`ORDER BY ${scoreSql(kind)} DESC, ST_Length(geom) DESC\nLIMIT`);
+    }
+    expect(scoreSql('laneways')).toContain("= 'alley' THEN 10");
+    expect(scoreSql('trails')).toMatch(/ELSE 6 END \+ CASE WHEN .* THEN 0\.8 ELSE 0 END\)$/);
   });
 });

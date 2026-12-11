@@ -47,6 +47,7 @@ WHERE geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)
   )
   AND COALESCE(tags->>'access', '') NOT IN ('private', 'no', 'customers')
   AND COALESCE(tags->>'foot', '') NOT IN ('private', 'no')
+ORDER BY ${scoreSql(kind)} DESC, ST_Length(geom) DESC
 LIMIT ${limit}`;
   }
 
@@ -64,6 +65,7 @@ WHERE geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)
   )
   AND COALESCE(tags->>'access', '') NOT IN ('private', 'no', 'customers')
   AND COALESCE(tags->>'foot', '') NOT IN ('private', 'no')
+ORDER BY ${scoreSql(kind)} DESC, ST_Length(geom) DESC
 LIMIT ${limit}`;
 }
 
@@ -89,31 +91,86 @@ out center ${limit};`;
 out center ${limit};`;
 }
 
-function scoreTags(
+const UNPAVED_SURFACES = ['unpaved', 'dirt', 'gravel', 'fine_gravel', 'compacted', 'earth', 'ground', 'sand', 'grass', 'woodchips'];
+
+/** One scoring rule; every listed condition must hold. Rules are tried in order, first match wins. */
+interface ScoreRule {
+  highway?: string;
+  service?: string;
+  unpaved?: boolean;
+  named?: boolean;
+  score: number;
+  label: string;
+}
+
+/**
+ * Spice scoring, used twice so they cannot drift: in JS for each candidate (scoreTags) and in SQL
+ * (scoreSql) so Postpass returns the best-scoring candidates under its LIMIT instead of whatever
+ * index order yields. The last rule of each list has no conditions (the default).
+ */
+export const SCORE_RULES: Record<DiscoverKind, ScoreRule[]> = {
+  laneways: [
+    { service: 'alley', score: 10, label: 'laneway' },
+    { highway: 'steps', score: 9, label: 'steps' },
+    { highway: 'pedestrian', score: 8, label: 'cut-through' },
+    { highway: 'footway', named: true, score: 9, label: 'cut-through' },
+    { highway: 'footway', score: 7.5, label: 'cut-through' },
+    { score: 6, label: 'passage' },
+  ],
+  // Trails: singletrack & unpaved trails get top priority
+  trails: [
+    { highway: 'path', unpaved: true, score: 10, label: 'dirt trail' },
+    { highway: 'track', unpaved: true, score: 9.5, label: 'fire trail' },
+    { highway: 'track', score: 8.5, label: 'fire trail' },
+    { highway: 'bridleway', score: 9, label: 'trail' },
+    { highway: 'path', named: true, score: 9, label: 'trail' },
+    { highway: 'path', score: 8, label: 'trail' },
+    { unpaved: true, score: 8.5, label: 'unpaved path' },
+    { score: 6, label: 'path' },
+  ],
+};
+
+/** Client-side bonus for a named candidate (src/lib/routeEnhancer.ts), mirrored in the SQL order. */
+export const NAME_BONUS = 0.8;
+
+export function scoreTags(
   kind: DiscoverKind,
   hw: string,
   service: string,
   surface: string,
   name?: string | null
 ): { score: number; label: string } {
-  const isUnpaved =
-    /^(unpaved|dirt|gravel|fine_gravel|compacted|earth|ground|sand|grass|woodchips)$/.test(surface);
-
-  if (kind === 'laneways') {
-    if (service === 'alley') return { score: 10, label: 'laneway' };
-    if (hw === 'steps') return { score: 9, label: 'steps' };
-    if (hw === 'pedestrian') return { score: 8, label: 'cut-through' };
-    if (hw === 'footway') return { score: name ? 9 : 7.5, label: 'cut-through' };
-    return { score: 6, label: 'passage' };
+  const unpaved = UNPAVED_SURFACES.includes(surface);
+  const named = Boolean(name);
+  for (const r of SCORE_RULES[kind]) {
+    if (r.highway !== undefined && r.highway !== hw) continue;
+    if (r.service !== undefined && r.service !== service) continue;
+    if (r.unpaved !== undefined && r.unpaved !== unpaved) continue;
+    if (r.named !== undefined && r.named !== named) continue;
+    return { score: r.score, label: r.label };
   }
-
-  // Trails scoring: singletrack & unpaved trails get top priority
-  if (hw === 'path' && isUnpaved) return { score: 10, label: 'dirt trail' };
-  if (hw === 'track') return { score: isUnpaved ? 9.5 : 8.5, label: 'fire trail' };
-  if (hw === 'bridleway') return { score: 9, label: 'trail' };
-  if (hw === 'path') return { score: name ? 9 : 8, label: 'trail' };
-  if (isUnpaved) return { score: 8.5, label: 'unpaved path' };
   return { score: 6, label: 'path' };
+}
+
+/** The same ranking as scoreTags + NAME_BONUS, as a SQL expression over postpass_line.tags. */
+export function scoreSql(kind: DiscoverKind): string {
+  const named = "COALESCE(tags->>'name', '') <> ''";
+  const unpaved = `COALESCE(tags->>'surface', '') IN (${UNPAVED_SURFACES.map((v) => `'${v}'`).join(', ')})`;
+  const whens: string[] = [];
+  let fallback = 6;
+  for (const r of SCORE_RULES[kind]) {
+    const conds: string[] = [];
+    if (r.highway !== undefined) conds.push(`COALESCE(tags->>'highway', '') = '${r.highway}'`);
+    if (r.service !== undefined) conds.push(`COALESCE(tags->>'service', '') = '${r.service}'`);
+    if (r.unpaved !== undefined) conds.push(r.unpaved ? unpaved : `NOT (${unpaved})`);
+    if (r.named !== undefined) conds.push(r.named ? named : `NOT (${named})`);
+    if (conds.length === 0) {
+      fallback = r.score;
+      break;
+    }
+    whens.push(`WHEN ${conds.join(' AND ')} THEN ${r.score}`);
+  }
+  return `(CASE ${whens.join(' ')} ELSE ${fallback} END + CASE WHEN ${named} THEN ${NAME_BONUS} ELSE 0 END)`;
 }
 
 /** Turns Postpass GeoJSON features into scored candidates. */
@@ -173,7 +230,8 @@ export const MAX_LIMIT = 360;
 export const DISCOVER_FRESH_SECONDS = 7 * 24 * 3600;
 /** Kept for 30 days so a stale answer can be served while both upstreams fail. */
 export const DISCOVER_STALE_KEEP_SECONDS = 30 * 24 * 3600;
-export const DISCOVER_CACHE_VERSION = 'v1';
+/** v2: Postpass answers are ordered by score (older cached answers used index order). */
+export const DISCOVER_CACHE_VERSION = 'v2';
 /** After a 429, 5xx, timeout or overload page, skip that upstream in this isolate for this long. */
 export const UPSTREAM_COOLDOWN_MS = 60_000;
 
