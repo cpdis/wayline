@@ -48,7 +48,7 @@ const KEEPS_EVERYTHING =
 
 export function describePlan(billing: BillingState): PlanSummary {
   const offer = billing.activeOffer;
-  const offerLabel = offer ? `Upgrade · ${formatOfferPrice(offer.priceUsd)}/yr` : 'Upgrade';
+  const offerLabel = offer ? `Upgrade · ${formatOfferPrice(offer.priceUsd)} USD/year` : 'Upgrade';
 
   if (!billing.signedIn) {
     return {
@@ -58,7 +58,7 @@ export function describePlan(billing: BillingState): PlanSummary {
       detail: 'Sign in to upgrade. No password: we email you an 8-digit code.',
       short: 'Unlimited routes, view-only links and more',
       action: 'sign-in',
-      actionLabel: 'Sign in to upgrade',
+      actionLabel: 'Sign in to continue',
     };
   }
 
@@ -131,7 +131,7 @@ export function describePlan(billing: BillingState): PlanSummary {
       detail: `${ended ? `It ended on ${ended}. ` : ''}${KEEPS_EVERYTHING} New routes sync up to the free limit until you renew.`,
       short: 'Plan ended · your routes are kept',
       action: 'upgrade',
-      actionLabel: offer ? `Renew · ${formatOfferPrice(offer.priceUsd)}/yr` : 'Renew',
+      actionLabel: offer ? `Renew · ${formatOfferPrice(offer.priceUsd)} USD/year` : 'Renew',
     };
   }
 
@@ -142,7 +142,7 @@ export function describePlan(billing: BillingState): PlanSummary {
     detail: `Planning together, GPX export and Send to Garmin are free. ${
       billing.savedRouteLimit === null ? '' : `Up to ${billing.savedRouteLimit} routes sync to your account.`
     }`.trim(),
-    short: billing.savedRouteLimit === null ? 'Free plan' : `Free plan · ${billing.savedRouteLimit} synced routes`,
+    short: billing.savedRouteLimit === null ? 'Free plan' : `Free plan · sync up to ${billing.savedRouteLimit} routes`,
     action: 'upgrade',
     actionLabel: offerLabel,
   };
@@ -166,7 +166,19 @@ export interface ProFeatureLine {
   text: string;
   /** Not built yet: listed separately so nobody pays for something they cannot use today. */
   comingSoon: boolean;
+  /** Heading the line sits under in the Pro dialog. */
+  group: ProFeatureGroup;
+  /** The gated control(s) this line covers: highlighted when one of them opened the dialog. */
+  features: readonly ProFeature[];
 }
+
+export type ProFeatureGroup = 'Plan routes' | 'Plan together' | 'Your routes, everywhere' | 'On the map';
+export const PRO_FEATURE_GROUPS: readonly ProFeatureGroup[] = [
+  'Plan routes',
+  'Plan together',
+  'Your routes, everywhere',
+  'On the map',
+];
 
 /**
  * The Pro column of the plan's tier table (docs/plans/cloudflare-and-pro-plan.md, Part B 3.1,
@@ -174,17 +186,39 @@ export interface ProFeatureLine {
  * on the way. Distance markers are free for everyone, so they are not listed here.
  */
 export const PRO_FEATURES: readonly ProFeatureLine[] = [
-  { text: 'Garmin connected once, on all your devices (Send to Garmin stays free)', comingSoon: false },
-  { text: 'View-only share links, room locking and co-edit invites', comingSoon: false },
-  { text: 'Unlimited saved routes with folders, tags, search and duplicate', comingSoon: false },
+  {
+    text: 'Smart loop generator: three routed loops from any start',
+    comingSoon: false,
+    group: 'Plan routes',
+    features: ['loop-generator'],
+  },
   {
     text: 'GPX, FIT and TCX import: remix it, keep the exact trace, or add it to the end of your route',
     comingSoon: false,
+    group: 'Plan routes',
+    features: ['route-import'],
   },
-  { text: 'Water fountain, toilet and cafe map overlay', comingSoon: false },
-  { text: 'Gradient route colouring', comingSoon: false },
-  { text: 'Race-day pace and aid-station ETA cards', comingSoon: false },
-  { text: 'Variant voting for your group', comingSoon: false },
-  { text: 'Personal and crew heatmaps', comingSoon: false },
-  { text: 'Smart loop generator: three routed loops from any start', comingSoon: false },
+  { text: 'Race-day pace and aid-station ETA cards', comingSoon: false, group: 'Plan routes', features: ['pace-card'] },
+  { text: 'Personal and crew heatmaps', comingSoon: false, group: 'Plan routes', features: ['heatmaps'] },
+  {
+    text: 'View-only share links, room locking and co-edit invites',
+    comingSoon: false,
+    group: 'Plan together',
+    features: ['view-only-links'],
+  },
+  { text: 'Variant voting for your group', comingSoon: false, group: 'Plan together', features: ['voting'] },
+  {
+    text: 'Unlimited saved routes with folders, tags, search and duplicate',
+    comingSoon: false,
+    group: 'Your routes, everywhere',
+    features: ['route-library'],
+  },
+  {
+    text: 'Garmin connected once, on all your devices (Send to Garmin stays free)',
+    comingSoon: false,
+    group: 'Your routes, everywhere',
+    features: ['garmin-sync'],
+  },
+  { text: 'Water fountain, toilet and cafe map overlay', comingSoon: false, group: 'On the map', features: ['poi-overlay'] },
+  { text: 'Gradient route colouring', comingSoon: false, group: 'On the map', features: ['route-coloring'] },
 ];

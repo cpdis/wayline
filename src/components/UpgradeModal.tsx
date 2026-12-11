@@ -6,7 +6,7 @@ import {
   type BillingState,
   type ProFeature,
 } from '../lib/entitlements';
-import { describePlan, FEATURE_PROMPTS, formatOfferPrice, PRO_FEATURES } from '../lib/planCopy';
+import { describePlan, FEATURE_PROMPTS, formatOfferPrice, PRO_FEATURE_GROUPS, PRO_FEATURES } from '../lib/planCopy';
 
 interface UpgradeModalProps {
   billing: BillingState;
@@ -107,24 +107,35 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
               >
                 {formatOfferPrice(offer.priceUsd)}
               </span>
-              <span style={{ fontSize: 12.5, color: 'var(--ink-500)' }}>USD per year</span>
+              <span style={{ fontSize: 12.5, color: 'var(--ink-500)' }}>USD/year</span>
               <span className="status-pill" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
                 {offer.label}
               </span>
             </div>
           )}
 
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 7 }}>
-            {included.map((f) => (
-              <li
-                key={f.text}
-                style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, color: 'var(--ink-800)', lineHeight: 1.4 }}
-              >
-                <Check size={14} style={{ color: 'var(--success)', flexShrink: 0, marginTop: 2 }} />
-                <span>{f.text}</span>
-              </li>
-            ))}
-          </ul>
+          <div className="pro-feature-groups">
+            {PRO_FEATURE_GROUPS.map((group) => {
+              const lines = included.filter((f) => f.group === group);
+              if (lines.length === 0) return null;
+              return (
+                <div key={group} className="pro-feature-group">
+                  <div className="pro-feature-group-head">{group}</div>
+                  <ul>
+                    {lines.map((f) => {
+                      const highlighted = Boolean(feature && f.features.includes(feature));
+                      return (
+                        <li key={f.text} className={highlighted ? 'highlighted' : undefined}>
+                          <Check size={14} aria-hidden="true" />
+                          <span>{f.text}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
 
           {comingSoon.length > 0 && (
             <div className="info-box" style={{ padding: '10px 12px' }}>
@@ -140,9 +151,6 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
 
           {canBuy && (
             <div className="field-hint">
-              {plan.action === 'sign-in'
-                ? plan.detail
-                : 'Billed once a year. Cancel any time and keep Pro until the end of the year you paid for.'}{' '}
               Planning together, GPX export and Send to Garmin stay free for everyone.
               {offer?.planCode === 'founding_999' &&
                 ' The Founding member price is kept at every renewal for as long as you stay subscribed.'}
@@ -156,6 +164,13 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
           )}
         </div>
 
+        {canBuy && (
+          <div className="upgrade-terms-note">
+            {plan.action === 'sign-in'
+              ? 'No password: we email you an 8-digit code. Renews yearly, cancel any time.'
+              : 'Renews automatically each year. Cancel any time and keep Pro until the end of the year you paid for.'}
+          </div>
+        )}
         <div className="modal-footer">
           <button type="button" className="hud-btn" style={{ height: 34 }} onClick={onClose}>
             {canBuy ? 'Not now' : 'Close'}

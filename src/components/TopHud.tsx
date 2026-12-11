@@ -128,6 +128,7 @@ export const TopHud = memo(function TopHud({
           id="course-title-input"
           className="title-input"
           value={draftTitle}
+          title={draftTitle}
           onChange={(e) => setDraftTitle(e.target.value)}
           onBlur={commitTitle}
           readOnly={!canEdit}

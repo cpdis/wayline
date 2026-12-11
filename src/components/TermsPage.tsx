@@ -1,4 +1,5 @@
-import { ArrowLeft, FileText, Route } from 'lucide-react';
+import { ArrowLeft, FileText } from 'lucide-react';
+import { LegalToc } from './LegalToc';
 
 export function TermsPage() {
   return (
@@ -11,7 +12,7 @@ export function TermsPage() {
           </a>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <div className="brand-mark" aria-hidden="true">
-              <Route size={16} strokeWidth={2.4} />
+              <img src="/favicon.svg" alt="" width={30} height={30} className="brand-mark-img" />
             </div>
             <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.02em' }}>
               Wayline
@@ -19,7 +20,7 @@ export function TermsPage() {
           </div>
         </header>
 
-        <article className="privacy-card">
+        <article className="privacy-card" id="terms-article">
           <div className="privacy-title-row">
             <FileText size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
@@ -27,6 +28,11 @@ export function TermsPage() {
               <p className="privacy-updated">Last updated: December 10, 2026 · wayline.run</p>
             </div>
           </div>
+
+          <LegalToc articleId="terms-article" />
+          <p className="legal-crosslink">
+            See also the <a href="/privacy">Privacy Policy</a>.
+          </p>
 
           <section className="privacy-section">
             <h2>1. The short version</h2>

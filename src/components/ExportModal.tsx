@@ -586,7 +586,7 @@ export function ExportModal({
                 }}
               >
                 <Watch size={14.5} />
-                <span>Manual Garmin Import</span>
+                <span>Import into Garmin by hand</span>
               </div>
               {canShare ? (
                 <>

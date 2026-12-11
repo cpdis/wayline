@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { pointVerb } from '../lib/pointer';
 import type { User } from '@supabase/supabase-js';
 import {
   Bike,
@@ -7,6 +8,7 @@ import {
   CloudOff,
   Copy,
   FileUp,
+  Folder,
   Footprints,
   Link2,
   LogOut,
@@ -282,13 +284,13 @@ export function RoutesModal({
         style={{ maxWidth: 520 }}
         role="dialog"
         aria-modal="true"
-        aria-label="My Saved Routes"
+        aria-label="My routes"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Route size={17} style={{ color: 'var(--accent)' }} />
-            <h2>My Routes</h2>
+            <h2>My routes</h2>
             {routes.length > 0 && (
               <span className="status-pill muted mono">{routes.length}</span>
             )}
@@ -320,6 +322,7 @@ export function RoutesModal({
                 >
                   <FileUp size={14} />
                   <span className="routes-import-label">Import</span>
+                  {!isPro && <span className="pro-badge">Pro</span>}
                 </button>
               </>
             )}
@@ -334,7 +337,9 @@ export function RoutesModal({
               }}
             >
               <Plus size={14} />
-              <span>New Route</span>
+              <span>
+                New<span className="hide-narrow"> route</span>
+              </span>
             </button>
             <button
               type="button"
@@ -383,7 +388,11 @@ export function RoutesModal({
                         {user.email}
                       </div>
                       <div className="field-hint">
-                        {syncing ? 'Syncing routes…' : 'Routes synced across your devices'}
+                        {syncing
+                          ? 'Syncing routes…'
+                          : !isPro && billingAvailable && savedRouteLimit !== null
+                            ? `${Math.min(routes.length - unsyncedCount, savedRouteLimit)} of ${savedRouteLimit} routes synced`
+                            : 'Routes synced across your devices'}
                       </div>
                     </div>
                   </div>
@@ -566,7 +575,7 @@ export function RoutesModal({
                 No saved routes yet
               </div>
               <div className="field-hint">
-                Tap two points on the map to start planning — Wayline automatically saves your
+                {pointVerb()} two points on the map to start planning — Wayline automatically saves your
                 routes here so you can work on them over time.
               </div>
             </div>
@@ -712,8 +721,6 @@ export function RoutesModal({
                               <span>{formatDistance(r.distanceMeters, unit)}</span>
                               <span>·</span>
                               <span>↗ {formatElevation(r.ascentMeters, unit)}</span>
-                              <span>·</span>
-                              <span>{r.waypointCount} pts</span>
                               {r.updatedAt && (
                                 <>
                                   <span>·</span>
@@ -728,7 +735,12 @@ export function RoutesModal({
                                     Not synced
                                   </span>
                                 )}
-                                {r.folder && <span className="route-tag folder">{r.folder}</span>}
+                                {r.folder && (
+                                  <span className="route-tag folder" title="Folder">
+                                    <Folder size={11} aria-hidden="true" />
+                                    {r.folder}
+                                  </span>
+                                )}
                                 {r.tags.map((t) => (
                                   <span key={t} className="route-tag">
                                     #{t}
@@ -841,7 +853,7 @@ export function RoutesModal({
                                   }}
                                 >
                                   <Trash2 size={14} />
-                                  <span>{confirmRemoveId === r.roomId ? 'Tap again to remove' : 'Remove from list'}</span>
+                                  <span>{confirmRemoveId === r.roomId ? `${pointVerb()} again to remove` : 'Remove from list'}</span>
                                 </button>
                               </div>
                             )}

@@ -78,12 +78,12 @@ export function SetupModal({
 
   const statusText =
     statusTone === 'green'
-      ? 'Live sync connected'
+      ? 'Connected'
       : statusTone === 'red'
         ? 'Offline'
         : transportMode !== 'local'
           ? 'Reconnecting…'
-          : 'Local multi-tab mode';
+          : 'This browser only';
 
   const statusDotColor =
     statusTone === 'green'
@@ -161,8 +161,8 @@ export function SetupModal({
         <div className="modal-body">
           {welcomeMode && (
             <p className="welcome-subtitle">
-              Pick a display name and color so friends can recognize your cursor and comments on the
-              map.
+              Plan running and riding routes on one map, together, in real time. Pick a name and color
+              so the people you plan with can tell your cursor and comments apart.
             </p>
           )}
 
@@ -170,7 +170,7 @@ export function SetupModal({
           <div className="field-group">
             <div className="field-label">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <User size={14} /> Display Name &amp; Color
+                <User size={14} /> Name and color
               </span>
             </div>
             <div className="profile-name-row">
@@ -200,7 +200,10 @@ export function SetupModal({
                   style={{ backgroundColor: swatch }}
                   onClick={() => setColor(swatch)}
                   aria-label={`Select cursor color ${swatch}`}
-                />
+                  aria-pressed={color === swatch}
+                >
+                  {color === swatch && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+                </button>
               ))}
             </div>
 
@@ -309,7 +312,7 @@ export function SetupModal({
                   padding: '10px 12px',
                 }}
               >
-                <span style={{ fontWeight: 500, color: 'var(--ink-800)' }}>Sync Status</span>
+                <span style={{ fontWeight: 500, color: 'var(--ink-800)' }}>Live collaboration</span>
                 <span
                   style={{
                     display: 'inline-flex',
@@ -357,12 +360,14 @@ export function SetupModal({
             </div>
           )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button type="button" className="hud-btn" onClick={onClose}>
-              {welcomeMode ? 'Skip' : 'Cancel'}
-            </button>
+            {!welcomeMode && (
+              <button type="button" className="hud-btn" onClick={onClose}>
+                Cancel
+              </button>
+            )}
             <button id="save-setup-btn" type="submit" className="hud-btn primary">
               <Check size={14.5} />
-              <span>{welcomeMode ? 'Start Mapping' : 'Save'}</span>
+              <span>{welcomeMode ? 'Start planning' : 'Save'}</span>
             </button>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { LegalToc } from './LegalToc';
 
 export function PrivacyPage() {
   return (
@@ -25,7 +26,7 @@ export function PrivacyPage() {
           </div>
         </header>
 
-        <article className="privacy-card">
+        <article className="privacy-card" id="privacy-article">
           <div className="privacy-title-row">
             <ShieldCheck size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
@@ -33,6 +34,11 @@ export function PrivacyPage() {
               <p className="privacy-updated">Last updated: December 10, 2026 · wayline.run</p>
             </div>
           </div>
+
+          <LegalToc articleId="privacy-article" />
+          <p className="legal-crosslink">
+            See also the <a href="/terms">Terms of Service</a>.
+          </p>
 
           <section className="privacy-section">
             <h2>1. Overview</h2>
@@ -53,8 +59,8 @@ export function PrivacyPage() {
             <ul>
               <li>
                 <strong>Local profile preferences:</strong> Your chosen display name, cursor color,
-                distance unit (km/mi), appearance theme, and last map center are stored locally in
-                your browser (<code>localStorage</code>).
+                distance unit (km/mi), appearance theme, and last map center are saved in your
+                browser on this device, not on our servers.
               </li>
               <li>
                 <strong>Profile photo (optional):</strong> If you are signed in and add a photo, it
@@ -270,7 +276,7 @@ export function PrivacyPage() {
             <h2>6. Access, Correction, Export &amp; Deletion</h2>
             <p>
               You can access, edit, or delete your saved routes at any time from the{' '}
-              <em>My Routes</em> menu, export any route in standard GPX or TCX formats directly from
+              <em>My routes</em> menu, export any route in standard GPX or TCX formats directly from
               the workspace, delete your heatmap data from the heatmap panel, clear local browser
               preferences via your browser settings, and withdraw
               Garmin consent at any time as described above. You can cancel a Pro subscription at

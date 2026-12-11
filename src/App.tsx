@@ -120,15 +120,39 @@ const LiveblocksRoomShell =
 
 const EMPTY_SEGMENTS: RouteSegment[] = [];
 
-function RoomShellFallback({ roomId, title }: { roomId: string; title: string }) {
+function RoomShellFallback({ title }: { roomId: string; title: string }) {
+  // After a few seconds, say so and offer a way out instead of an endless spinner.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSlow(true), 8000);
+    return () => window.clearTimeout(t);
+  }, []);
   return (
     <div className="loading-screen">
-      <div className="loading-card">
-        <div className="spinner" />
-        <div>
-          <div className="loading-title">{title}</div>
-          <div className="loading-sub">Room {roomId}</div>
+      {/* Faint outline of the planner, so the wait reads as "the map is coming". */}
+      <div className="loading-skeleton" aria-hidden="true">
+        <div className="sk sk-top-left" />
+        <div className="sk sk-top-right" />
+        <div className="sk sk-bottom" />
+      </div>
+      <div className="loading-card" style={slow ? { flexDirection: 'column', alignItems: 'flex-start', maxWidth: 360 } : undefined}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div className="spinner" />
+          <div>
+            <div className="loading-title">{title}</div>
+            <div className="loading-sub">{slow ? 'This is taking longer than usual.' : 'Loading your route…'}</div>
+          </div>
         </div>
+        {slow && (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="hud-btn primary" onClick={() => window.location.reload()}>
+              Try again
+            </button>
+            <a href="/" className="hud-btn" style={{ textDecoration: 'none' }}>
+              Start a new route
+            </a>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -174,7 +198,7 @@ class SyncErrorBoundary extends Component<
                 this.props.onResetToLocal();
               }}
             >
-              {chunkErr ? 'Reload Page' : 'Continue in Local Mode'}
+              {chunkErr ? 'Reload page' : 'Continue in Local Mode'}
             </button>
           </div>
         </div>
@@ -599,6 +623,23 @@ function RouteStudioWorkspace({
   }, [meta.sport, variantInputs, sharedSegments]);
 
   const activeSegments = segmentsByVariantId[activeVariantId] ?? EMPTY_SEGMENTS;
+  const drawerOpen = drawerExpanded && waypoints.length >= 2;
+  const coarsePointer =
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const tapVerb = coarsePointer ? 'Tap' : 'Click';
+  // Legs the router could not snap (no path found) come back as straight lines. Spot them by
+  // comparing each leg with the mode its end waypoint asked for, so the user is told.
+  const hasStraightFallback = useMemo(() => {
+    const byId = new Map(waypoints.map((w) => [w.id, w]));
+    return activeSegments.some(
+      (s) =>
+        s.provider === 'manual' &&
+        !s.elevationPending &&
+        !s.key.startsWith('pending:') &&
+        (byId.get(s.toId)?.modeFromPrev ?? 'manual') !== 'manual'
+    );
+  }, [activeSegments, waypoints]);
+  const shownRoutingFailure: RoutingFailure = routingFailure ?? (hasStraightFallback ? 'unroutable' : null);
   const activeColor = activeVariant ? activeVariant.color : MAIN_ROUTE_COLOR;
 
   // Build background route overlays for inactive variants (hidden when Chaos Mode focuses Main)
@@ -975,6 +1016,7 @@ function RouteStudioWorkspace({
         onToolUsed={handleToolUsed}
         importGhost={importGhost?.coords ?? null}
         distanceMarkerUnit={distanceMarkers ? unit : null}
+        unit={unit}
       />
 
       <RoomSeedApplier onNotify={showToast} />
@@ -1018,23 +1060,25 @@ function RouteStudioWorkspace({
 
       {/* Routing gave up on some legs: say so, and offer a retry, instead of quietly
           drawing straight lines. */}
-      {routingFailure && !followedPeer && (
+      {shownRoutingFailure && !followedPeer && (
         <div className="status-banner-wrap routing-failure-wrap">
           <div className="status-banner routing-failure-banner" role="alert">
             <AlertTriangle size={14} style={{ color: '#fbbf24', flexShrink: 0 }} />
             <span>
-              {routingFailure === 'unroutable'
-                ? "No path found between some points, so they're joined with straight lines."
+              {shownRoutingFailure === 'unroutable'
+                ? "No path found between some points, so they're joined with straight lines. Move those points onto a road or trail to fix it."
                 : "Couldn't reach the routing service, so part of the route is straight lines."}{' '}
               Distance and climb are estimates.
             </span>
-            <button
-              type="button"
-              id="routing-retry-btn"
-              onClick={() => engineRef.current?.retryFailed()}
-            >
-              Retry
-            </button>
+            {routingFailure && (
+              <button
+                type="button"
+                id="routing-retry-btn"
+                onClick={() => engineRef.current?.retryFailed()}
+              >
+                Retry
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1053,15 +1097,15 @@ function RouteStudioWorkspace({
       )}
 
       {/* Helpful floating empty hint before first points are placed */}
-      {waypoints.length === 0 && role === 'edit' && (
-        <div className={`empty-hint ${drawerExpanded ? '' : 'drawer-collapsed'}`}>
+      {waypoints.length === 0 && role === 'edit' && !loopOpen && (
+        <div className={`empty-hint ${drawerOpen ? '' : 'drawer-collapsed'}`}>
           <Sparkles size={14} style={{ color: activeColor }} />
           <span>
             {activeVariant
-              ? `Sketching "${activeVariant.name}" — tap map to plot waypoints`
-              : canImport
-                ? 'Tap the map to start a route, or drop a GPX/TCX/FIT file'
-                : 'Tap anywhere on the map to start a route'}
+              ? `Sketching "${activeVariant.name}": ${tapVerb.toLowerCase()} the map to add points`
+              : canImport && !coarsePointer
+                ? `${tapVerb} the map to start a route, or drop a GPX, TCX or FIT file`
+                : `${tapVerb} the map to start a route`}
           </span>
         </div>
       )}
@@ -1071,7 +1115,7 @@ function RouteStudioWorkspace({
         onChangeBasemap={setBasemap}
         apiKeys={apiKeys}
         isDark={theme.isDark}
-        drawerExpanded={drawerExpanded}
+        drawerExpanded={drawerOpen}
         isLocating={isLocating}
         onZoomIn={handleZoomIn}
         onZoomOut={handleZoomOut}
@@ -1115,7 +1159,7 @@ function RouteStudioWorkspace({
         sport={meta.sport}
         unit={unit}
         onToggleUnit={handleToggleUnit}
-        expanded={drawerExpanded}
+        expanded={drawerOpen}
         onToggleExpanded={handleToggleDrawer}
         onHoverPoint={handleHoverPoint}
       />
@@ -1145,7 +1189,7 @@ function RouteStudioWorkspace({
           icon={<Watch size={15} strokeWidth={2.2} />}
           title="Send straight to Garmin"
           description="Download a GPX file or connect Garmin Connect here to send your course directly to your watch."
-          actionLabel={waypoints.length >= 2 ? 'Open Export' : undefined}
+          actionLabel={waypoints.length >= 2 ? 'Open export' : undefined}
           onAction={waypoints.length >= 2 ? handleOpenExport : undefined}
           onDismiss={handleDismissHint}
         />
@@ -1353,7 +1397,7 @@ export default function App() {
   if (CloudflareRoomShell && !liveblocksDisabled) {
     return (
       <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
-        <Suspense fallback={<RoomShellFallback roomId={roomId} title="Connecting to live room…" />}>
+        <Suspense fallback={<RoomShellFallback roomId={roomId} title="Opening the room…" />}>
           <CloudflareRoomShell key={roomId} roomId={roomId} profile={profile}>
             {workspace}
           </CloudflareRoomShell>
@@ -1373,7 +1417,7 @@ export default function App() {
     return (
       <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
         <Suspense
-          fallback={<RoomShellFallback roomId={roomId} title="Connecting to Liveblocks Room…" />}
+          fallback={<RoomShellFallback roomId={roomId} title="Opening the room…" />}
         >
           <LiveblocksRoomShell
             key={`${roomId}:${useServerLiveblocksAuth ? 'auth' : apiKeys.liveblocksPublicKey}`}

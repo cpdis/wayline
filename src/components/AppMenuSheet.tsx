@@ -159,7 +159,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
           </button>
         </div>
 
-        {routes.length > 0 && (
+        {routes.length > RECENT_LIMIT && (
           <div className="library-search">
             <Search size={14} />
             <input
@@ -200,7 +200,10 @@ export const AppMenuSheet = memo(function AppMenuSheet({
                     {r.sport === 'bike' ? <Bike size={15} /> : <Footprints size={15} />}
                   </span>
                   <span className="app-menu-route-text">
-                    <span className="app-menu-route-title">{r.title}</span>
+                    <span className="app-menu-route-title">
+                      <span className="app-menu-route-title-text">{r.title}</span>
+                      {isCurrent && <span className="app-menu-current-badge">Current</span>}
+                    </span>
                     <span className="app-menu-route-meta mono">
                       {formatDistance(r.distanceMeters, unit)} · ↗ {formatElevation(r.ascentMeters, unit)}
                       {r.updatedAt ? ` · ${formatRelativeTime(r.updatedAt)}` : ''}
@@ -213,7 +216,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
         </div>
 
         <button id="menu-all-routes-btn" type="button" className="app-menu-link" onClick={then(onOpenRoutes)}>
-          <span>{routes.length > RECENT_LIMIT ? `See all ${routes.length} routes` : 'Open route library'}</span>
+          <span>{routes.length > RECENT_LIMIT ? `See all ${routes.length} routes` : 'Open My routes'}</span>
           <ChevronRight size={15} />
         </button>
 
@@ -225,7 +228,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
             <span style={{ minWidth: 0 }}>
               <span className="app-menu-profile-name">{profileName}</span>
               <span className="field-hint app-menu-profile-sub">
-                {userEmail ?? (isCloudEnabled ? 'Not signed in' : 'Saved on this device')}
+                {userEmail ?? 'Routes are saved in this browser'}
                 {planLine && userEmail ? ` · ${planLine}` : ''}
               </span>
             </span>
@@ -234,7 +237,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
           {isCloudEnabled && !userEmail && !authLoading && (
             <button type="button" className="app-menu-item" onClick={then(onOpenRoutes)}>
               <Cloud size={15} />
-              <span>Sign in to sync routes</span>
+              <span>Sign in to sync across devices</span>
             </button>
           )}
           <button id="menu-settings-btn" type="button" className="app-menu-item" onClick={then(onOpenSettings)}>

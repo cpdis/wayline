@@ -262,7 +262,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
             )}
             <label className="field-group">
               <span className="field-label">
-                Start time <span className="field-hint">optional</span>
+                Start time <span className="field-hint">optional, adds clock times</span>
               </span>
               <input
                 id="pace-start-input"
@@ -300,12 +300,14 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                   </div>
                 )}
               </div>
-              <div className="pace-model-note">
-                {paceModelLabel(result.plan)}
-                {inputs.mode === 'finish' &&
-                  ` Flat-equivalent pace: ${formatPace(result.plan.flatPaceSecondsPerKm, unit)}.`}
-                {elevationPending && ' Elevation is still loading, so climbs are not counted yet.'}
-              </div>
+              <details className="pace-model-note">
+                <summary>
+                  {elevationPending ? 'Elevation still loading: climbs not counted yet' : 'Adjusted for hills'}
+                  {inputs.mode === 'finish' &&
+                    ` · flat-equivalent pace ${formatPace(result.plan.flatPaceSecondsPerKm, unit)}`}
+                </summary>
+                <div>{paceModelLabel(result.plan)}</div>
+              </details>
 
               <div className="field-group">
                 <div className="pace-section-title">

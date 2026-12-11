@@ -13,13 +13,10 @@ export function AccountPlanSection() {
 
   const plan = describePlan(billing);
   const buttonLabel =
-    plan.action === 'manage' ? 'Manage subscription' : plan.action === 'sign-in' ? 'See Pro' : 'Upgrade';
+    plan.action === 'manage' ? 'Manage subscription' : plan.action === 'sign-in' ? 'About Pro' : 'Upgrade';
 
   return (
-    <div
-      className="info-box"
-      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 12px' }}
-    >
+    <div className="info-box account-plan-card">
       <div style={{ minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 500, color: 'var(--ink-800)' }}>
           <Sparkles size={13.5} style={{ color: 'var(--accent)', flexShrink: 0 }} />
@@ -33,8 +30,8 @@ export function AccountPlanSection() {
       <button
         id="account-plan-btn"
         type="button"
-        className={`hud-btn ${plan.action === 'manage' ? '' : 'primary'}`}
-        style={{ height: 30, padding: '0 10px', fontSize: 12.5, flexShrink: 0, whiteSpace: 'nowrap' }}
+        // Secondary on purpose: Save is the one primary action in Settings.
+        className="hud-btn account-plan-btn"
         onClick={() => openUpgrade()}
       >
         {buttonLabel}

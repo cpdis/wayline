@@ -104,16 +104,16 @@ describe('describePlan', () => {
   };
 
   it('signed out: asks to sign in', () => {
-    expect(describePlan({ ...base, signedIn: false })).toMatchObject({ action: 'sign-in', actionLabel: 'Sign in to upgrade' });
+    expect(describePlan({ ...base, signedIn: false })).toMatchObject({ action: 'sign-in', actionLabel: 'Sign in to continue' });
   });
 
   it('free: offers the upgrade at the server-provided price', () => {
     const summary = describePlan(base);
-    expect(summary).toMatchObject({ action: 'upgrade', actionLabel: 'Upgrade · $9.99/yr', badge: 'Free' });
+    expect(summary).toMatchObject({ action: 'upgrade', actionLabel: 'Upgrade · $9.99 USD/year', badge: 'Free' });
     expect(summary.detail).toContain('Up to 10 routes');
-    expect(summary.short).toBe('Free plan · 10 synced routes');
+    expect(summary.short).toBe('Free plan · sync up to 10 routes');
     const standard = describePlan({ ...base, activeOffer: { planCode: 'standard_1499', priceUsd: 14.99, label: 'Wayline Pro', interval: 'year' } });
-    expect(standard.actionLabel).toBe('Upgrade · $14.99/yr');
+    expect(standard.actionLabel).toBe('Upgrade · $14.99 USD/year');
   });
 
   it('active: renewal date and manage', () => {
@@ -151,7 +151,7 @@ describe('describePlan', () => {
 
   it('lapsed: never destructive, offers to renew', () => {
     const summary = describePlan({ ...base, planCode: 'standard_1499', status: 'expired', endsAt: '2027-12-08T03:00:00Z' });
-    expect(summary).toMatchObject({ badge: 'Ended', action: 'upgrade', actionLabel: 'Renew · $9.99/yr' });
+    expect(summary).toMatchObject({ badge: 'Ended', action: 'upgrade', actionLabel: 'Renew · $9.99 USD/year' });
     expect(summary.detail).toMatch(/It ended on .*2027/);
     expect(summary.detail).toContain('Nothing is deleted');
   });
