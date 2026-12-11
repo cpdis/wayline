@@ -385,6 +385,9 @@ export const FloatingTools = memo(function FloatingTools({
           >
             <Layers size={15} />
           </button>
+          {/* Phone: the map's (i) credits button is moved in here by MapCanvas, so it does not
+              need a row of its own under the summary. */}
+          <span id="map-attrib-slot" className="map-attrib-slot show-mobile-stack" />
         </div>
 
         {/* Mobile basemap popover */}

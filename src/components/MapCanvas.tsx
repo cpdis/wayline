@@ -901,6 +901,12 @@ export const MapCanvas = memo(
         new maplibregl.AttributionControl({ compact: true }),
         isMobileViewport ? 'bottom-right' : 'bottom-left'
       );
+      if (isMobileViewport) {
+        // Phone: put the (i) inside the locate/layers pill instead of on its own row.
+        const attrib = containerRef.current.querySelector('.maplibregl-ctrl-attrib');
+        const slot = document.getElementById('map-attrib-slot');
+        if (attrib && slot) slot.appendChild(attrib);
+      }
 
       mapRef.current = map;
       setProLayersMap(map);
@@ -928,7 +934,7 @@ export const MapCanvas = memo(
         syncDistanceMarkersToMap();
 
         // Keep compact attribution collapsed to the clean (i) button by default on all viewports
-        const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
+        const attribEl = document.querySelector('.maplibregl-ctrl-attrib');
         attribEl?.classList.remove('maplibregl-compact-show');
         attribEl?.removeAttribute('open');
 
@@ -988,7 +994,7 @@ export const MapCanvas = memo(
       // MapLibre's AttributionControl adds `maplibregl-compact-show` when the first source metadata
       // arrives (`sourcedata`); collapse it once automatically so it starts minimized to (i).
       const onInitialAttribution = () => {
-        const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
+        const attribEl = document.querySelector('.maplibregl-ctrl-attrib');
         if (!attribEl || !attribEl.classList.contains('maplibregl-compact-show')) return;
         attribEl.classList.remove('maplibregl-compact-show');
         attribEl.removeAttribute('open');

@@ -2278,22 +2278,22 @@ a,
   .left-tools {
     left: 10px;
     top: auto;
-    bottom: calc(210px + env(safe-area-inset-bottom));
+    bottom: calc(158px + env(safe-area-inset-bottom));
     transform: none;
     transition: bottom 200ms var(--ease);
   }
   .left-tools.drawer-collapsed {
-    bottom: calc(126px + env(safe-area-inset-bottom));
+    bottom: calc(74px + env(safe-area-inset-bottom));
   }
   .right-map-controls {
     right: 10px;
     top: auto;
-    bottom: calc(210px + env(safe-area-inset-bottom));
+    bottom: calc(158px + env(safe-area-inset-bottom));
     transform: none;
     transition: bottom 200ms var(--ease);
   }
   .right-map-controls.drawer-collapsed {
-    bottom: calc(126px + env(safe-area-inset-bottom));
+    bottom: calc(74px + env(safe-area-inset-bottom));
   }
   .left-tools .hud-stack,
   .right-map-controls .hud-stack {
@@ -2310,7 +2310,7 @@ a,
 
   /* Single-row summary drawer floating cleanly above the aligned Liveblocks + OSM attribution row */
   .elevation-drawer {
-    bottom: calc(64px + env(safe-area-inset-bottom));
+    bottom: calc(12px + env(safe-area-inset-bottom));
     width: calc(100vw - 20px);
     border-radius: 14px;
   }
@@ -2375,7 +2375,7 @@ a,
   .empty-hint,
   .empty-hint.drawer-collapsed {
     /* Above the undo / layers row, which sits just above the stats bar. */
-    bottom: calc(150px + env(safe-area-inset-bottom));
+    bottom: calc(118px + env(safe-area-inset-bottom));
     white-space: normal;
     text-align: center;
     max-width: calc(100vw - 48px);
@@ -2403,7 +2403,7 @@ a,
 
   .toast {
     top: auto;
-    bottom: calc(164px + env(safe-area-inset-bottom));
+    bottom: calc(112px + env(safe-area-inset-bottom));
     right: 50%;
     transform: translateX(50%);
     max-width: calc(100vw - 28px);
@@ -5035,4 +5035,43 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   select {
     font-size: 16px !important;
   }
+}
+
+/* Phone: map credits (i) sit inside the locate/layers pill (moved there by MapCanvas). */
+.map-attrib-slot {
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+}
+.map-attrib-slot:empty {
+  display: none !important;
+}
+.map-attrib-slot .maplibregl-ctrl-attrib {
+  position: static;
+  margin: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.map-attrib-slot .maplibregl-ctrl-attrib.maplibregl-compact-show {
+  position: absolute;
+  right: -4px;
+  bottom: calc(100% + 10px);
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  padding: 6px 28px 6px 10px;
+  background: var(--surface-glass-strong) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--shadow-float);
+}
+.map-attrib-slot:not(:has(.maplibregl-ctrl-attrib:not(.maplibregl-attrib-empty))) {
+  display: none !important;
+}
+.map-attrib-slot .maplibregl-ctrl-attrib-button {
+  opacity: 0.55;
 }
