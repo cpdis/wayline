@@ -6,12 +6,13 @@ export const INLINE_THEME_SCRIPT_HASH = 'sha256-ptBZwjB8QWaSJUDuy2z1Loj27IhxKOhl
 
 /**
  * Scripts are locked to this origin (plus the one inline script by hash): that is the part that
- * stops injected markup from running code. Map tiles, Overpass, Supabase and the user's chosen
+ * stops injected markup from running code. Cloudflare Web Analytics injects its beacon from
+ * static.cloudflareinsights.com, so that host is allowed too. Map tiles, Overpass, Supabase and the user's chosen
  * basemaps are many and configurable, so images and fetches stay open to any https origin.
  */
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
-  `script-src 'self' '${INLINE_THEME_SCRIPT_HASH}'`,
+  `script-src 'self' '${INLINE_THEME_SCRIPT_HASH}' https://static.cloudflareinsights.com`,
   "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",

@@ -2,7 +2,7 @@
 # Mirrors the global headers in vercel.json; Worker-generated responses get the same set from
 # worker/lib/headers.ts (this file does not apply to them).
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-ptBZwjB8QWaSJUDuy2z1Loj27IhxKOhlFYgGftP1l8Q='; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-ptBZwjB8QWaSJUDuy2z1Loj27IhxKOhlFYgGftP1l8Q=' https://static.cloudflareinsights.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
