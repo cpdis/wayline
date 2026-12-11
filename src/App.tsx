@@ -383,21 +383,54 @@ function RouteStudioWorkspace({
     const html = document.documentElement;
     html.classList.add('map-mode');
 
+    // On phones the page is scrolled down by --safari-scroll-offset so the map runs under the
+    // status bar. Anything that scrolls the page back (iOS scrolling a focused field into view,
+    // a zoom reset, back/forward cache) left the top bar 64px low and a plain strip under the
+    // status bar, so the offset is put back whenever it drifts.
+    const isTextField = (el: Element | null) =>
+      !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
     const syncSafariRunway = () => {
-      window.dispatchEvent(new Event('resize'));
       if (!window.matchMedia('(max-width: 900px)').matches) return;
+      if (isTextField(document.activeElement)) return;
       const offset =
         Number.parseFloat(getComputedStyle(html).getPropertyValue('--safari-scroll-offset')) || 0;
-      if (offset > 0 && window.scrollY < offset) {
+      if (offset > 0 && Math.abs(window.scrollY - offset) > 1) {
         window.scrollTo({ top: offset, left: 0, behavior: 'instant' });
       }
     };
+    let pending = 0;
+    const scheduleSync = () => {
+      if (pending) return;
+      pending = window.requestAnimationFrame(() => {
+        pending = 0;
+        syncSafariRunway();
+      });
+    };
+    let blurTimer = 0;
+    const onFocusOut = () => {
+      window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(scheduleSync, 350);
+    };
 
-    const rafId = window.requestAnimationFrame(syncSafariRunway);
-    window.addEventListener('orientationchange', syncSafariRunway);
+    const rafId = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+      syncSafariRunway();
+    });
+    const vv = window.visualViewport;
+    window.addEventListener('orientationchange', scheduleSync);
+    window.addEventListener('scroll', scheduleSync, { passive: true });
+    window.addEventListener('pageshow', scheduleSync);
+    document.addEventListener('focusout', onFocusOut);
+    vv?.addEventListener('resize', scheduleSync);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('orientationchange', syncSafariRunway);
+      window.cancelAnimationFrame(pending);
+      window.clearTimeout(blurTimer);
+      window.removeEventListener('orientationchange', scheduleSync);
+      window.removeEventListener('scroll', scheduleSync);
+      window.removeEventListener('pageshow', scheduleSync);
+      document.removeEventListener('focusout', onFocusOut);
+      vv?.removeEventListener('resize', scheduleSync);
       html.classList.remove('map-mode');
     };
   }, []);
