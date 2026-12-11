@@ -263,79 +263,14 @@ export function RoutesModal({
 
         <div className="modal-body" style={{ gap: 14 }}>
           {/* Optional Passwordless Cloud Sync Card */}
-          {isCloudEnabled && (
+          {isCloudEnabled && !user && (
             <div className="sync-card">
               {authLoading ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
                   <div className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
                   <span style={{ color: 'var(--ink-500)' }}>Checking cloud sync…</span>
                 </div>
-              ) : user ? (
-                <div className="sync-signed-in-row">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <span
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 999,
-                        backgroundColor: 'var(--success)',
-                        boxShadow: '0 0 0 3px var(--success-soft)',
-                        flexShrink: 0,
-                      }}
-                    />
-                    <div style={{ minWidth: 0 }}>
-                      <div className="sync-email-row">
-                      <div
-                        style={{
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          color: 'var(--ink-950)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {user.email}
-                      </div>
-                      {billingAvailable && (
-                        <span className={`plan-chip ${isPro ? 'pro' : ''}`}>{isPro ? 'Pro' : 'Free'}</span>
-                      )}
-                      </div>
-                      <div className="field-hint">
-                        {syncing
-                          ? 'Syncing routes…'
-                          : !isPro && billingAvailable && savedRouteLimit !== null
-                            ? `${Math.min(routes.length - unsyncedCount, savedRouteLimit)} of ${savedRouteLimit} routes synced`
-                            : 'Routes synced across your devices'}
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="hud-btn icon-only"
-                      style={{ width: 28, height: 28 }}
-                      onClick={() => void onRefreshCloud()}
-                      title="Refresh synced routes"
-                    >
-                      <RefreshCw size={13.5} className={syncing ? 'spin-icon' : ''} />
-                    </button>
-                    <button
-                      id="sign-out-btn"
-                      type="button"
-                      className="hud-btn"
-                      style={{ height: 28, padding: '0 8px', fontSize: 12 }}
-                      onClick={() => {
-                        void onSignOut();
-                        onNotify('Signed out — routes remain saved on this device');
-                      }}
-                    >
-                      <LogOut size={13} />
-                      <span>Sign out</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
+              ) : user ? null : (
                 <SignInForm
                   onSendMagicLink={onSendMagicLink}
                   onVerifyEmailCode={onVerifyEmailCode}
@@ -736,9 +671,84 @@ export function RoutesModal({
                   })}
                 </div>
               )}
+              {routes.length <= 3 && !filtersActive && (
+                <div className="field-hint routes-few-hint">
+                  Every route you plan is saved here automatically.
+                  {onImportFile ? ' Drop a GPX file on the map to import one.' : ''}
+                </div>
+              )}
             </>
           )}
         </div>
+        {/* Signed in: who and how synced, one quiet line under the list. */}
+        {isCloudEnabled && user && !authLoading && (
+          <div className="modal-footer routes-account-footer">
+                <div className="sync-signed-in-row">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <span
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: 999,
+                        backgroundColor: 'var(--success)',
+                        boxShadow: '0 0 0 3px var(--success-soft)',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="sync-email-row">
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          color: 'var(--ink-950)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {user.email}
+                      </div>
+                      {billingAvailable && (
+                        <span className={`plan-chip ${isPro ? 'pro' : ''}`}>{isPro ? 'Pro' : 'Free'}</span>
+                      )}
+                      </div>
+                      <div className="field-hint">
+                        {syncing
+                          ? 'Syncing routes…'
+                          : !isPro && billingAvailable && savedRouteLimit !== null
+                            ? `${Math.min(routes.length - unsyncedCount, savedRouteLimit)} of ${savedRouteLimit} routes synced`
+                            : 'Routes synced across your devices'}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="hud-btn icon-only"
+                      style={{ width: 28, height: 28 }}
+                      onClick={() => void onRefreshCloud()}
+                      title="Refresh synced routes"
+                    >
+                      <RefreshCw size={13.5} className={syncing ? 'spin-icon' : ''} />
+                    </button>
+                    <button
+                      id="sign-out-btn"
+                      type="button"
+                      className="hud-btn"
+                      style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+                      onClick={() => {
+                        void onSignOut();
+                        onNotify('Signed out — routes remain saved on this device');
+                      }}
+                    >
+                      <LogOut size={13} />
+                      <span>Sign out</span>
+                    </button>
+                  </div>
+                </div>
+          </div>
+        )}
       </div>
     </div>
   );

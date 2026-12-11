@@ -5388,3 +5388,254 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   flex-wrap: nowrap;
   flex: none;
 }
+
+/* My routes: the account sits in the footer, under the list. */
+.routes-account-footer {
+  justify-content: stretch;
+  padding-block: 10px;
+}
+.routes-account-footer .sync-signed-in-row {
+  width: 100%;
+}
+.routes-few-hint {
+  text-align: center;
+  padding: 10px 12px 2px;
+}
+
+/* ---------- Export (option B: Send to Garmin, then the file, then options) ---------- */
+.export-card {
+  max-width: 420px;
+}
+.export-body {
+  gap: 14px;
+}
+.export-route-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-950);
+}
+.export-route-meta {
+  font-size: 12px;
+  color: var(--ink-500);
+}
+.export-garmin,
+.export-download {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hud-btn.export-big-btn {
+  width: 100%;
+  height: 42px;
+  justify-content: center;
+  font-size: 14px;
+  border: 1px solid var(--border-strong);
+}
+.hud-btn.export-big-btn.primary {
+  border-color: var(--accent);
+}
+.export-note {
+  font-size: 12.5px;
+  color: var(--ink-500);
+  line-height: 1.45;
+}
+.export-note a {
+  color: inherit;
+  text-decoration: underline;
+}
+.export-note.warn {
+  color: var(--warning);
+}
+.export-text-btn {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+.export-text-btn:disabled {
+  color: var(--ink-500);
+  cursor: default;
+}
+.export-garmin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.export-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-600);
+}
+.export-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.export-select-wrap select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 30px;
+  padding: 0 28px 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-solid);
+  color: var(--ink-950);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.export-select-wrap svg {
+  position: absolute;
+  right: 8px;
+  pointer-events: none;
+  color: var(--ink-500);
+}
+.export-sent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.export-sent span {
+  flex: 1;
+}
+.export-sent a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: inherit;
+}
+.export-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.export-options .spice-toggle-row {
+  padding-inline: 0;
+}
+
+/* ---------- Wayline Pro dialog (focused paywall) ---------- */
+.upgrade-card {
+  max-width: 400px;
+}
+.upgrade-body {
+  gap: 12px;
+}
+.upgrade-headline {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--ink-950);
+}
+.upgrade-highlights {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.upgrade-highlights li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--ink-800);
+}
+.upgrade-highlights svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--success);
+}
+.upgrade-all summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  list-style: none;
+}
+.upgrade-all summary::-webkit-details-marker {
+  display: none;
+}
+.upgrade-all summary::after {
+  content: ' ›';
+}
+.upgrade-all[open] summary::after {
+  content: ' ⌄';
+}
+.upgrade-all[open] .pro-feature-groups {
+  margin-top: 10px;
+}
+.upgrade-price {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding-top: 4px;
+}
+.upgrade-price-num {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--ink-950);
+}
+.upgrade-price-per {
+  font-size: 13px;
+  color: var(--ink-500);
+}
+.status-pill.upgrade-offer-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.hud-btn.upgrade-cta {
+  width: 100%;
+  height: 44px;
+  justify-content: center;
+  font-size: 14.5px;
+}
+.upgrade-reassure {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-500);
+  text-align: center;
+}
+.upgrade-not-now {
+  align-self: center;
+  padding: 2px 6px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink-500);
+  cursor: pointer;
+}
+.upgrade-not-now:hover {
+  color: var(--ink-950);
+}
+.export-options .spice-toggle-row,
+.export-options .spice-toggle-row.on {
+  background: transparent;
+  border-color: transparent;
+}
+.export-garmin-row .export-text-btn {
+  align-self: center;
+}
