@@ -6,6 +6,7 @@ import {
   concatBytes,
   DEFAULT_LIMITS,
   PersistedRoomDoc,
+  REPAIR_ORIGIN,
   RoomPersistence,
 } from './persistence';
 import { MemoryRoomStorage } from './testStorage';
@@ -198,6 +199,59 @@ describe('PersistedRoomDoc.applyUpdate', () => {
     const tooBig = updateFrom((d) => d.getMap('segmentCache').set('huge', { encodedPath: randomText(15_000) }));
     expect(room.applyUpdate(tooBig, null)).toBe('too-large');
     expect(getRoomRoots(room.doc).segmentCache.has('huge')).toBe(false);
+  });
+
+  it('refuses an update whose dependencies the room never saw, and keeps nothing of it', () => {
+    const storage = new MemoryRoomStorage();
+    const room = new PersistedRoomDoc(new RoomPersistence(storage));
+    let notified = 0;
+    room.onUpdate(() => notified++);
+
+    // A second update from a throwaway doc, sent without the first: Yjs would park it as pending.
+    const attacker = new Y.Doc();
+    const text = attacker.getText('junk');
+    text.insert(0, 'a');
+    const before = Y.encodeStateVector(attacker);
+    text.insert(1, randomText(50_000));
+    const orphan = Y.encodeStateAsUpdate(attacker, before);
+
+    expect(room.applyUpdate(orphan, null)).toBe('invalid');
+    expect(room.doc.store.pendingStructs).toBeNull();
+    expect(room.doc.store.pendingDs).toBeNull();
+    expect(notified).toBe(0);
+    expect(storage.count('doc_updates')).toBe(0);
+    expect(Y.encodeStateAsUpdate(room.doc).byteLength).toBeLessThan(100);
+
+    // The room still takes ordinary edits afterwards.
+    expect(room.applyUpdate(updateFrom((d) => d.getMap('meta').set('title', 'ok')), null)).toBe('applied');
+  });
+
+  it('deletes records written in a shape the app cannot read, and tells everyone', () => {
+    const storage = new MemoryRoomStorage();
+    const room = new PersistedRoomDoc(new RoomPersistence(storage));
+    const origins: unknown[] = [];
+    room.onUpdate((_u, origin) => origins.push(origin));
+
+    const good = { id: 'c1', lng: 115.8, lat: -31.9, resolved: false, createdAt: 1, messages: [] };
+    const socket = { id: 'ws' };
+    const update = updateFrom((d) => {
+      const comments = d.getMap('comments');
+      comments.set('c1', good);
+      comments.set('c2', { id: 'c2', lng: 115.8, lat: -31.9, resolved: false, createdAt: 1 }); // no messages
+      d.getMap('waypointsById').set('w1', { id: 'w1', lng: 'x', lat: 1, modeFromPrev: 'trail' });
+    });
+    expect(room.applyUpdate(update, socket)).toBe('applied');
+
+    const roots = getRoomRoots(room.doc);
+    expect(roots.comments.get('c1')).toEqual(good);
+    expect(roots.comments.has('c2')).toBe(false);
+    expect(roots.waypointsById.has('w1')).toBe(false);
+    // The client's update, then the room's repair, which goes to every socket including the sender.
+    expect(origins).toEqual([socket, REPAIR_ORIGIN]);
+
+    // Reloading from storage gives the repaired document.
+    const reloaded = new PersistedRoomDoc(new RoomPersistence(storage));
+    expect(getRoomRoots(reloaded.doc).comments.has('c2')).toBe(false);
   });
 
   it('imports a document as a snapshot', () => {

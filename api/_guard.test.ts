@@ -4,6 +4,7 @@ import {
   configureGuardPlatform,
   getClientIp,
   guardApiRequest,
+  rateLimitSubject,
   isAllowedOrigin,
   type RateLimiterBinding,
 } from './_guard.js';
@@ -17,7 +18,11 @@ afterEach(() => configureGuardPlatform({}));
 describe('isAllowedOrigin', () => {
   it('keeps the production, Vercel preview and localhost rules', () => {
     expect(isAllowedOrigin(req('https://wayline.run/api/route', { origin: 'https://wayline.run' }))).toBe(true);
-    expect(isAllowedOrigin(req('https://x/api/route', { origin: 'https://wayline-git-x.vercel.app' }))).toBe(true);
+    // A Vercel deployment may call itself, but a look-alike vercel.app name proves nothing.
+    expect(
+      isAllowedOrigin(req('https://wayline-git-x.vercel.app/api/route', { origin: 'https://wayline-git-x.vercel.app' }))
+    ).toBe(true);
+    expect(isAllowedOrigin(req('https://wayline.run/api/route', { origin: 'https://wayline-evil.vercel.app' }))).toBe(false);
     expect(isAllowedOrigin(req('http://localhost:5173/api/route', { origin: 'http://localhost:5173' }))).toBe(true);
     expect(isAllowedOrigin(req('https://wayline.run/api/route', { origin: 'https://evil.example' }))).toBe(false);
     expect(isAllowedOrigin(req('https://wayline.run/api/route', { referer: 'https://evil.example/x' }))).toBe(false);
@@ -105,5 +110,16 @@ describe('client IP and rate limiting', () => {
     const denied = await checkRateLimit(r, 'discover-fallback', 30);
     expect(denied.allowed).toBe(false);
     expect(denied.retryAfterSec).toBeGreaterThan(0);
+  });
+});
+
+describe('rateLimitSubject', () => {
+  it('keys IPv4 by address and IPv6 by its /64', () => {
+    expect(rateLimitSubject('203.0.113.9')).toBe('203.0.113.9');
+    expect(rateLimitSubject('2001:db8:aa:bb:1:2:3:4')).toBe('2001:db8:aa:bb::/64');
+    expect(rateLimitSubject('2001:0db8:00aa:00bb:ffff::1')).toBe('2001:db8:aa:bb::/64');
+    expect(rateLimitSubject('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(rateLimitSubject('2001:db8::1')).toBe(rateLimitSubject('2001:db8::2'));
+    expect(rateLimitSubject('unknown')).toBe('unknown');
   });
 });

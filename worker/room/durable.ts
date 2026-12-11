@@ -2,11 +2,13 @@ import { DurableObject } from 'cloudflare:workers';
 import * as Y from 'yjs';
 import {
   CLOSE_FRAME_TOO_LARGE,
+  CLOSE_POLICY_VIOLATION,
   encodeControlFrame,
   encodePresenceRelayFrame,
   encodeSyncFrame,
   encodeVotesFrame,
   ERROR_BAD_FRAME,
+  ERROR_RATE_LIMITED,
   ERROR_DOC_TOO_LARGE,
   ERROR_FRAME_TOO_LARGE,
   ERROR_READ_ONLY,
@@ -24,6 +26,15 @@ import {
 } from '../../shared/protocol';
 import { roomDocToJson } from '../../shared/roomDoc';
 import { isValidRoomId, USER_ID_PATTERN } from '../../shared/roomId';
+import {
+  freshBudget,
+  MAX_ROOM_SOCKETS,
+  PRESENCE_LIMITS,
+  SYNC_REQUEST_LIMITS,
+  take,
+  takeUpdate,
+  type SocketBudget,
+} from './budget';
 import type { RoomEnv } from './access';
 import {
   decideSocketRole,
@@ -93,6 +104,8 @@ const OWNER_DENIALS: Record<OwnerDenial, string> = {
   pro_required: 'Wayline Pro required',
   creator_secret_required: 'Only the person who created this room can claim it.',
   lock_to_claim: 'Lock the room to become its owner.',
+  not_sole_editor:
+    'This room has no recorded creator. It can be claimed only by the one signed-in person who has edited it here.',
 };
 
 const VOTING_DENIALS: Record<VotingDenial, string> = {
@@ -255,6 +268,12 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     const { role, isOwner } = decideSocketRole(state, facts);
 
     const peers = this.ctx.getWebSockets();
+    if (peers.length >= MAX_ROOM_SOCKETS) {
+      return Response.json(
+        { error: 'This room is full right now. Please try again shortly.', retryable: true },
+        { status: 503, headers: { ...NO_STORE, 'Retry-After': '30' } }
+      );
+    }
     const peerIds = peers.map((ws) => this.attachmentOf(ws)?.connId).filter((id) => id !== undefined);
 
     const attachment: SocketAttachment = { connId: allocateConnId(peerIds), role, ...facts };
@@ -292,7 +311,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
    * The token is hashed first; the read that follows is synchronous.
    */
   private async handleAccessProbe(request: Request): Promise<Response> {
-    let body: { editToken?: unknown };
+    let body: { editToken?: unknown; presentUserId?: unknown };
     try {
       body = (await request.json()) as typeof body;
     } catch {
@@ -306,6 +325,14 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
       state: lockStateOf(state),
       tokenGen: digestsEqual(state.editTokenHash, tokenHash) ? state.editTokenGen : null,
     };
+    if (typeof body.presentUserId === 'string') {
+      const userId = body.presentUserId;
+      // Only a verified socket counts: an anonymous one may declare any id.
+      probe.present = this.ctx.getWebSockets().some((ws) => {
+        const attachment = this.attachmentOf(ws);
+        return attachment?.verified === true && attachment.userId === userId;
+      });
+    }
     return Response.json(probe, { headers: NO_STORE });
   }
 
@@ -587,6 +614,8 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         this.handleVote(ws, attachment, action.variantId, action.on);
         return;
       case 'sync-step1': {
+        // Each answer encodes the whole document: a client needs one per connection.
+        if (!take(this.budgetOf(ws).syncRequest, SYNC_REQUEST_LIMITS, 1, Date.now())) return;
         let reply: Uint8Array;
         try {
           reply = Y.encodeStateAsUpdate(this.getRoom().doc, action.stateVector);
@@ -598,7 +627,15 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         return;
       }
       case 'apply-update': {
+        // Dropping an update would leave this client out of step, so a flood ends the connection
+        // instead: the client reconnects with backoff and resyncs.
+        if (!takeUpdate(this.budgetOf(ws), action.update.byteLength, Date.now())) {
+          this.sendError(ws, ERROR_RATE_LIMITED, 'Too many changes too quickly. Reconnecting.', true);
+          ws.close(CLOSE_POLICY_VIOLATION, 'Too many updates');
+          return;
+        }
         const result = this.getRoom().applyUpdate(action.update, ws);
+        if (result === 'applied' && attachment.verified === true) this.noteVerifiedEditor(attachment.userId);
         if (result === 'too-large') {
           this.sendError(ws, ERROR_DOC_TOO_LARGE, 'This room has reached its size limit.', false);
         } else if (result === 'invalid') {
@@ -607,6 +644,8 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         return;
       }
       case 'presence':
+        // Every presence frame is sent to every peer: excess ones are dropped (it is ephemeral).
+        if (!take(this.budgetOf(ws).presence, PRESENCE_LIMITS, 1, Date.now())) return;
         // The connection id comes from the socket, never from the payload, so it cannot be spoofed.
         this.broadcast(encodePresenceRelayFrame(attachment.connId, action.payload), ws);
         return;
@@ -636,6 +675,24 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     const attachment = this.attachmentOf(ws);
     if (!attachment) return;
     this.broadcast(encodeControlFrame({ kind: 'peer-leave', connId: attachment.connId }), ws);
+  }
+
+  private readonly budgets = new WeakMap<WebSocket, SocketBudget>();
+  private budgetOf(ws: WebSocket): SocketBudget {
+    let budget = this.budgets.get(ws);
+    if (!budget) {
+      budget = freshBudget(Date.now());
+      this.budgets.set(ws, budget);
+    }
+    return budget;
+  }
+
+  /** Who has edited, for claiming rooms without a creator secret (accessPolicy.decideOwnerAction). */
+  private readonly knownEditors = new Set<string>();
+  private noteVerifiedEditor(userId: string): void {
+    if (this.knownEditors.has(userId)) return;
+    this.knownEditors.add(userId);
+    this.getAccess().recordVerifiedEditor(userId);
   }
 
   private attachmentOf(ws: WebSocket): SocketAttachment | null {

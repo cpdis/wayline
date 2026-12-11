@@ -33,6 +33,10 @@ export interface CrewPayload {
 export interface CrewDeps {
   /** True when this user has a `room_heatmap_shares` row for the room. Rejects when unreachable. */
   isSharer(roomId: string, userId: string): Promise<boolean>;
+  /** True when this user has at least one heatmap track of their own. Rejects when unreachable. */
+  hasOwnTracks(userId: string): Promise<boolean>;
+  /** True when this user has a signed-in connection open in the room now. Rejects when unreachable. */
+  isInRoom(roomId: string, userId: string): Promise<boolean>;
   /** `select public.room_heatmap_tracks(roomId)`. Rejects when unreachable. */
   aggregate(roomId: string): Promise<unknown>;
   now(): number;
@@ -94,18 +98,29 @@ export async function crewHeatmap(roomId: string, userId: string, deps: CrewDeps
 
   // Membership is checked on every request and never cached: turning sharing off must lock the
   // caller out at once.
+  // A share row alone is self-service (any Pro account can insert one for any room id), so the
+  // caller must also have tracks of their own on the table and be in the room right now.
   let sharer: boolean;
+  let ownTracks: boolean;
+  let inRoom: boolean;
   try {
-    sharer = await deps.isSharer(roomId, userId);
+    [sharer, ownTracks, inRoom] = await Promise.all([
+      deps.isSharer(roomId, userId),
+      deps.hasOwnTracks(userId),
+      deps.isInRoom(roomId, userId),
+    ]);
   } catch {
     return { status: 503, error: 'Crew heatmap is unavailable right now.', code: 'unavailable' };
   }
-  if (!sharer) {
+  if (!sharer || !ownTracks) {
     return {
       status: 403,
       error: 'Share your own heatmap in this room to see the crew heatmap.',
       code: 'not_sharing',
     };
+  }
+  if (!inRoom) {
+    return { status: 403, error: 'Open this room while signed in to see the crew heatmap.', code: 'not_in_room' };
   }
 
   const now = deps.now();

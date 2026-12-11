@@ -10,6 +10,7 @@
  *   segmentCache  Y.Map    SyncedRouteSegment by segment key
  */
 import * as Y from 'yjs';
+import { isValidWaypoint } from './roomRecords';
 import type {
   MapComment,
   RouteMeta,
@@ -98,7 +99,7 @@ export function readMainWaypoints(roots: Pick<RoomRoots, 'waypointOrder' | 'wayp
   for (const id of roots.waypointOrder.toArray()) {
     if (typeof id !== 'string' || seen.has(id)) continue;
     const wp = roots.waypointsById.get(id);
-    if (!wp) continue;
+    if (!isValidWaypoint(wp)) continue;
     seen.add(id);
     out.push(wp);
   }

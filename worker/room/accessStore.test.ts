@@ -8,8 +8,11 @@ import { randomToken } from './ticket';
 const OWNER = '3f0c9a52-7d1e-4b7a-9d55-0c1f6f1f2a10';
 const OTHER = '9b2d6c1e-0a4f-4e0b-8a3c-5d7e9f1a2b3c';
 
-function open(storage = new MemoryRoomStorage()) {
-  return { storage, store: new RoomAccessStore(storage, new RoomPersistence(storage)) };
+/** By default OWNER has already edited the room while signed in, so OWNER may claim it. */
+function open(storage = new MemoryRoomStorage(), editors: string[] = [OWNER]) {
+  const store = new RoomAccessStore(storage, new RoomPersistence(storage));
+  for (const id of editors) store.recordVerifiedEditor(id);
+  return { storage, store };
 }
 const pro = (userId: string, creatorSecretHash: string | null = null) => ({ userId, isPro: true, creatorSecretHash });
 const free = (userId: string, creatorSecretHash: string | null = null) => ({ userId, isPro: false, creatorSecretHash });
@@ -98,10 +101,24 @@ describe('claim rules, end to end on the store', () => {
     expect(store.read()).toMatchObject({ ownerUserId: OWNER, locked: false, editTokenHash: null });
   });
 
-  it('migrated room (no creator secret): the first Pro locker owns it, the second is refused', () => {
-    const { store } = open();
+  it('migrated room edited by two signed-in people: neither can claim it', () => {
+    const { store } = open(undefined, []);
+    store.recordVerifiedEditor(OWNER);
+    store.recordVerifiedEditor(OTHER);
+    expect(store.recordVerifiedEditor(OWNER)).toBe(false);
+    expect(store.verifiedEditors()).toEqual([OWNER, OTHER]);
+    expect(applyOwnerAction(store, pro(OWNER), 'lock', null)).toMatchObject({ ok: false, code: 'not_sole_editor' });
+    expect(applyOwnerAction(store, pro(OTHER), 'lock', null)).toMatchObject({ ok: false, code: 'not_sole_editor' });
+  });
+
+  it('migrated room (no creator secret): only the sole signed-in editor can claim it by locking', () => {
+    const { store } = open(undefined, []);
     expect(applyOwnerAction(store, free(OTHER), 'lock', null)).toMatchObject({ ok: false, status: 402 });
     expect(applyOwnerAction(store, pro(OWNER), 'claim', null)).toMatchObject({ ok: false, code: 'lock_to_claim' });
+    // Nobody has edited it here yet: a stranger with the link cannot take it.
+    expect(applyOwnerAction(store, pro(OWNER), 'lock', null)).toMatchObject({ ok: false, code: 'not_sole_editor' });
+    store.recordVerifiedEditor(OWNER);
+    expect(applyOwnerAction(store, pro(OTHER), 'lock', null)).toMatchObject({ ok: false, code: 'not_sole_editor' });
     expect(applyOwnerAction(store, pro(OWNER), 'lock', null)).toMatchObject({ ok: true, claimed: true });
     expect(applyOwnerAction(store, pro(OTHER), 'lock', null)).toMatchObject({ ok: false, code: 'not_owner' });
     expect(applyOwnerAction(store, pro(OTHER), 'unlock', null)).toMatchObject({ ok: false, code: 'not_owner' });
@@ -124,13 +141,16 @@ describe('claim rules, end to end on the store', () => {
     expect(store.read().locked).toBe(false);
   });
 
-  it('release returns the room to open and lets the creator (or the next locker) claim again', async () => {
+  it('release returns the room to open and lets the creator claim again', async () => {
     const { store } = open();
-    applyOwnerAction(store, pro(OWNER), 'lock', null);
-    applyOwnerAction(store, pro(OWNER), 'invite', await sha256Hex('t1'));
+    const creator = await sha256Hex('creator-secret');
+    store.recordCreatorSecret(creator);
+    applyOwnerAction(store, pro(OWNER, creator), 'lock', null);
+    applyOwnerAction(store, pro(OWNER, creator), 'invite', await sha256Hex('t1'));
     expect(applyOwnerAction(store, pro(OWNER), 'release', null)).toMatchObject({ ok: true });
     expect(store.read()).toMatchObject({ ownerUserId: null, locked: false, editTokenHash: null, editTokenGen: 2 });
-    expect(applyOwnerAction(store, pro(OTHER), 'lock', null)).toMatchObject({ ok: true, claimed: true });
+    expect(applyOwnerAction(store, pro(OTHER), 'lock', null)).toMatchObject({ ok: false, code: 'creator_secret_required' });
+    expect(applyOwnerAction(store, pro(OTHER, creator), 'lock', null)).toMatchObject({ ok: true, claimed: true });
     expect(store.read().ownerUserId).toBe(OTHER);
   });
 });
@@ -169,11 +189,13 @@ describe('edit-token rotation', () => {
 
   it('an invite from a previous ownership never works again, even when generations would collide', async () => {
     const { store } = open();
-    applyOwnerAction(store, pro(OWNER), 'lock', null);
+    const creator = await sha256Hex('creator-secret');
+    store.recordCreatorSecret(creator);
+    applyOwnerAction(store, pro(OWNER, creator), 'lock', null);
     applyOwnerAction(store, pro(OWNER), 'invite', await sha256Hex('t1'));
     const oldHolder = anon({ tokenGen: 1 });
     applyOwnerAction(store, pro(OWNER), 'release', null);
-    applyOwnerAction(store, pro(OTHER), 'lock', null);
+    expect(applyOwnerAction(store, pro(OTHER, creator), 'lock', null)).toMatchObject({ ok: true, claimed: true });
     expect(decideSocketRole(lockStateOf(store.read()), oldHolder).role).toBe('view');
     applyOwnerAction(store, pro(OTHER), 'invite', await sha256Hex('t2'));
     expect(store.read().editTokenGen).toBe(3);

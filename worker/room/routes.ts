@@ -6,6 +6,7 @@
  * told a user id that came from a verified JWT and a Pro flag that came from the entitlement
  * lookup; it never sees request headers, and nothing in a request body is treated as identity.
  */
+import { readTextCapped } from '../../api/_body';
 import { ROOM_TICKET_TTL_MS } from '../../shared/protocol';
 import { checkRateLimit, isAllowedOrigin } from '../lib/guard';
 import { anonymousUserId, ticketSecret, type RoomEnv } from './access';
@@ -32,6 +33,8 @@ export interface RoomAccessProbe {
   state: RoomLockState;
   /** Generation of the presented edit token when it is the current one, else null. */
   tokenGen: number | null;
+  /** Asked with `presentUserId`: that verified user has a socket open in the room right now. */
+  present?: boolean;
 }
 
 /** What the room answers to POST /owner on success. */
@@ -83,13 +86,8 @@ async function guard(request: Request, key: string, perMinute: number): Promise<
 
 /** Reads a small JSON object body. An empty body is an empty object; anything else malformed is null. */
 async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await request.text();
-  } catch {
-    return null;
-  }
-  if (raw.length > MAX_BODY_CHARS) return null;
+  const raw = await readTextCapped(request, MAX_BODY_CHARS);
+  if (raw === null) return null;
   if (raw.trim() === '') return {};
   try {
     const parsed: unknown = JSON.parse(raw);

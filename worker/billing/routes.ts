@@ -1,3 +1,4 @@
+import { readBytesCapped, readTextCapped } from '../../api/_body';
 import { isValidRoomId } from '../../shared/roomId';
 import type { Env } from '../env';
 import {
@@ -56,8 +57,8 @@ function returnUrlFor(request: Request, returnPath: unknown): string {
 
 async function readReturnPath(request: Request): Promise<unknown> {
   try {
-    const text = await request.text();
-    if (!text || text.length > 2_000) return undefined;
+    const text = await readTextCapped(request, 2_000);
+    if (!text) return undefined;
     const body = JSON.parse(text) as { returnPath?: unknown } | null;
     return body?.returnPath;
   } catch {
@@ -186,8 +187,8 @@ async function handleWebhook(request: Request, env: Env, provider: BillingProvid
   if (Number(request.headers.get('content-length') ?? '0') > MAX_WEBHOOK_BYTES) {
     return json({ error: 'Payload too large' }, 413);
   }
-  const rawBody = new Uint8Array(await request.arrayBuffer());
-  if (rawBody.length > MAX_WEBHOOK_BYTES) return json({ error: 'Payload too large' }, 413);
+  const rawBody = await readBytesCapped(request, MAX_WEBHOOK_BYTES);
+  if (rawBody === null) return json({ error: 'Payload too large' }, 413);
 
   const verification = await provider.verifyWebhook(request.headers, rawBody, Date.now());
   if (!verification.ok) {

@@ -18,6 +18,9 @@ export const META_LOCKED = 'locked';
 export const META_CREATOR_HASH = 'creator_secret_hash';
 export const META_EDIT_TOKEN_HASH = 'edit_token_hash';
 export const META_EDIT_TOKEN_GEN = 'edit_token_gen';
+/** JSON array of verified user ids that have edited the room on this server (capped). */
+export const META_VERIFIED_EDITORS = 'verified_editors';
+const MAX_VERIFIED_EDITORS = 20;
 
 const HEX_SHA256 = /^[0-9a-f]{64}$/;
 
@@ -67,6 +70,27 @@ export class RoomAccessStore {
     return true;
   }
 
+  /** Verified (signed-in) user ids that have edited this room, oldest first. */
+  verifiedEditors(): string[] {
+    try {
+      const parsed: unknown = JSON.parse(this.meta.getMeta(META_VERIFIED_EDITORS) ?? '[]');
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Remembers that a verified user edited the room. Returns false when already known. Past the
+   * cap the list stops growing; it only has to tell "one editor" from "several".
+   */
+  recordVerifiedEditor(userId: string): boolean {
+    const editors = this.verifiedEditors();
+    if (editors.includes(userId) || editors.length >= MAX_VERIFIED_EDITORS) return false;
+    this.meta.setMeta(META_VERIFIED_EDITORS, JSON.stringify([...editors, userId]));
+    return true;
+  }
+
   /** Writes the changed fields atomically. The creator digest is deliberately not writable here. */
   update(patch: Partial<Omit<RoomAccessState, 'creatorSecretHash'>>): void {
     this.storage.transactionSync(() => {
@@ -97,6 +121,10 @@ export class RoomAccessStore {
   }
 }
 
+function isSoleEditor(editors: string[], userId: string): boolean {
+  return editors.length > 0 && editors.every((id) => id === userId);
+}
+
 export type OwnerActionResult =
   | { ok: true; state: RoomAccessState; claimed: boolean }
   | { ok: false; status: 402 | 403; code: OwnerDenial };
@@ -119,6 +147,7 @@ export function applyOwnerAction(
       userId: caller.userId,
       isPro: caller.isPro,
       creatorSecretMatches: digestsEqual(state.creatorSecretHash, caller.creatorSecretHash),
+      soleVerifiedEditor: isSoleEditor(store.verifiedEditors(), caller.userId),
     },
     action
   );

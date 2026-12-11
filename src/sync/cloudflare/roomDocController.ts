@@ -16,6 +16,7 @@ import type {
   UserProfile,
   Waypoint,
 } from '../../types/route';
+import { isValidComment, isValidSegment, isValidVariant } from '../../../shared/roomRecords';
 import { createId } from '../../lib/config';
 import { deserializeSegment } from '../../lib/routing';
 import { MAIN_VARIANT_ID } from '../RoomContext';
@@ -76,10 +77,14 @@ function metaEqual(a: RouteMeta, b: RouteMeta): boolean {
   );
 }
 
-function sortedByCreation<T extends { id: string; createdAt: number }>(map: Y.Map<T>): T[] {
+function sortedByCreation<T extends { id: string; createdAt: number }>(
+  map: Y.Map<T>,
+  isValid: (value: unknown) => value is T
+): T[] {
   const arr: T[] = [];
   for (const value of map.values()) {
-    if (value) arr.push(value);
+    // Any editor can write any JSON here; a record in the wrong shape is skipped, not rendered.
+    if (isValid(value)) arr.push(value);
   }
   // Map iteration order differs between clients, so ties need a deterministic order.
   arr.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -119,8 +124,8 @@ export class RoomDocController {
     this.snapshot = {
       meta: readRoomMeta(this.roots.meta),
       mainWaypoints: readMainWaypoints(this.roots),
-      variants: sortedByCreation(this.roots.variants),
-      comments: sortedByCreation(this.roots.comments),
+      variants: sortedByCreation(this.roots.variants, isValidVariant),
+      comments: sortedByCreation(this.roots.comments, isValidComment),
       sharedSegments: this.readSharedSegments(),
     };
 
@@ -180,7 +185,7 @@ export class RoomDocController {
   private readSharedSegments(): Record<string, RouteSegment> {
     const out: Record<string, RouteSegment> = {};
     for (const [key, raw] of this.roots.segmentCache.entries()) {
-      if (!raw || typeof raw.encodedPath !== 'string') continue;
+      if (!isValidSegment(raw)) continue;
       out[key] = getOrDecodeSegment(key, raw);
     }
     return out;
@@ -206,11 +211,11 @@ export class RoomDocController {
       if (!shallowArrayEqual(prev.mainWaypoints, next)) mainWaypoints = next;
     }
     if (touched(roots.variants)) {
-      const next = sortedByCreation(roots.variants);
+      const next = sortedByCreation(roots.variants, isValidVariant);
       if (!shallowArrayEqual(prev.variants, next)) variants = next;
     }
     if (touched(roots.comments)) {
-      const next = sortedByCreation(roots.comments);
+      const next = sortedByCreation(roots.comments, isValidComment);
       if (!shallowArrayEqual(prev.comments, next)) comments = next;
     }
     if (touched(roots.segmentCache)) {
