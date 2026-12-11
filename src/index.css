@@ -2371,7 +2371,8 @@ a,
   /* Phone: the hint is the only first-run guidance, so keep it, sitting just above the stats bar. */
   .empty-hint,
   .empty-hint.drawer-collapsed {
-    bottom: calc(92px + env(safe-area-inset-bottom));
+    /* Above the undo / layers row, which sits just above the stats bar. */
+    bottom: calc(150px + env(safe-area-inset-bottom));
     white-space: normal;
     text-align: center;
     max-width: calc(100vw - 48px);
