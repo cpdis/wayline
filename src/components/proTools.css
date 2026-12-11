@@ -396,7 +396,7 @@
   font-weight: 400;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .map-pro-legends {
     left: 12px;
     max-width: calc(100vw - 80px);
@@ -423,4 +423,35 @@
   .app-shell:has(.left-tools.drawer-collapsed) .map-pro-legends {
     bottom: calc(164px + env(safe-area-inset-bottom) + var(--safari-bottom-bleed));
   }
+}
+
+/* Pace card: one page scroll (no box scrolling inside the dialog), three tiles across on phones,
+   and the model's small print folded under "Adjusted for hills". */
+.pace-table-wrap,
+.pace-modal .pace-table-wrap {
+  max-height: none;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+@media (max-width: 600px) {
+  .pace-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pace-stat {
+    padding: 8px 9px;
+  }
+  .pace-stat-val {
+    font-size: 14.5px;
+  }
+  .pace-modal .pace-table-wrap {
+    max-height: none;
+  }
+}
+details.pace-model-note summary {
+  cursor: pointer;
+  color: var(--ink-600);
+  font-weight: 500;
+}
+details.pace-model-note > div {
+  margin-top: 4px;
 }

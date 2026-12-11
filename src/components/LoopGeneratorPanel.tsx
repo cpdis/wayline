@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { pointVerb } from '../lib/pointer';
 import type * as maplibregl from 'maplibre-gl';
 import {
   AlertTriangle,
@@ -70,9 +71,12 @@ function roundForInput(meters: number, unit: DistanceUnit): string {
   return String(Math.round(v * 10) / 10);
 }
 
-function percentOff(distance: number, target: number): string {
-  const pct = Math.round(((distance - target) / target) * 100);
-  return pct === 0 ? 'on target' : `${pct > 0 ? '+' : ''}${pct}%`;
+/** "+0.4 km vs 10 km": the actual difference, which reads better than a tolerance band. */
+function distanceDelta(distance: number, target: number, unit: DistanceUnit): string {
+  const diff = distance - target;
+  const shown = Math.abs(diff) / METERS_PER[unit];
+  if (shown < 0.05) return 'On target';
+  return `${diff > 0 ? '+' : '−'}${shown.toFixed(1)} ${unit} vs ${roundForInput(target, unit)} ${unit}`;
 }
 
 export function LoopGeneratorPanel({
@@ -225,7 +229,7 @@ export function LoopGeneratorPanel({
     const panel = document.getElementById('loop-generator-panel')?.getBoundingClientRect();
     const visibleTop = Math.max(0, -box.top);
     const visibleBottom = Math.max(0, box.bottom - window.innerHeight);
-    const narrow = window.innerWidth <= 600;
+    const narrow = window.innerWidth <= 900;
     const padding = narrow
       ? {
           top: visibleTop + 110,
@@ -345,7 +349,7 @@ export function LoopGeneratorPanel({
       <div className="status-banner-wrap loop-pick-banner">
         <div className="status-banner" role="status">
           <Crosshair size={14} />
-          <span>Tap the map to set the loop start</span>
+          <span>{pointVerb()} the map to set the loop start</span>
           <button type="button" id="loop-pick-cancel-btn" onClick={() => setPicking(false)}>
             Cancel
           </button>
@@ -383,27 +387,45 @@ export function LoopGeneratorPanel({
           <>
             <div className="loop-field">
               <div className="field-label">Start</div>
-              <div className="loop-start-row">
-                <span className="loop-start-label" data-testid="loop-start-label">
-                  <MapPin size={13} />
-                  {startLabel}
-                </span>
-                <button type="button" id="loop-pick-start-btn" className="hud-btn" onClick={() => setPicking(true)}>
-                  <Crosshair size={13.5} />
-                  <span>Tap map</span>
-                </button>
-                {waypoints[0] && start?.source !== 'route' && (
+              <div className="segmented loop-start-seg" role="radiogroup" aria-label="Loop start">
+                {waypoints[0] && (
                   <button
                     type="button"
-                    className="hud-btn"
+                    role="radio"
+                    aria-checked={start?.source === 'route'}
+                    className={`seg-item ${start?.source === 'route' ? 'active' : ''}`}
                     onClick={() => {
                       const first = waypoints[0];
                       if (first) setStart({ lng: first.lng, lat: first.lat, source: 'route' });
                     }}
                   >
-                    Route start
+                    <MapPin size={13} />
+                    <span>Route start</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={start?.source === 'centre'}
+                  className={`seg-item ${start?.source === 'centre' ? 'active' : ''}`}
+                  onClick={() => {
+                    const c = getMap()?.getCenter();
+                    if (c) setStart({ lng: c.lng, lat: c.lat, source: 'centre' });
+                  }}
+                >
+                  <span>Map centre</span>
+                </button>
+                <button
+                  type="button"
+                  id="loop-pick-start-btn"
+                  role="radio"
+                  aria-checked={start?.source === 'picked'}
+                  className={`seg-item ${start?.source === 'picked' ? 'active' : ''}`}
+                  onClick={() => setPicking(true)}
+                >
+                  <Crosshair size={13} />
+                  <span>{start?.source === 'picked' ? 'Picked' : `${pointVerb()} map`}</span>
+                </button>
               </div>
             </div>
 
@@ -434,22 +456,51 @@ export function LoopGeneratorPanel({
               </span>
               {distanceError && <span className="field-hint loop-error-text">{distanceError}</span>}
             </label>
+            <div className="loop-presets" role="group" aria-label="Common distances">
+              {(unit === 'mi' ? ['3', '5', '6.2', '10', '13.1'] : ['5', '10', '15', '21.1', '30']).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={`loop-chip small ${distanceText === v ? 'selected' : ''}`}
+                  onClick={() => {
+                    typedRef.current = true;
+                    setDistanceText(v);
+                  }}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
 
             <div className="loop-field">
               <div className="field-label">Prefer</div>
-              <div className="loop-chips" role="radiogroup" aria-label="Loop preference">
-                {LOOP_PREFERENCES.map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    role="radio"
-                    aria-checked={preference === p}
-                    id={`loop-pref-${p}`}
-                    className={`loop-chip ${preference === p ? 'selected' : ''}`}
-                    onClick={() => setPreference(p)}
-                  >
-                    {LOOP_PREFERENCE_PLANS[p].label}
-                  </button>
+              <div className="loop-pref-groups" role="radiogroup" aria-label="Loop preference">
+                {(
+                  [
+                    ['Surface', ['trails', 'roads', 'laneways']],
+                    ['Terrain', ['hilly', 'flat']],
+                  ] as const
+                ).map(([label, prefs]) => (
+                  <div key={label} className="loop-pref-group">
+                    <span className="loop-pref-group-label">{label}</span>
+                    <div className="loop-chips">
+                      {prefs
+                        .filter((p) => (LOOP_PREFERENCES as readonly string[]).includes(p))
+                        .map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            role="radio"
+                            aria-checked={preference === p}
+                            id={`loop-pref-${p}`}
+                            className={`loop-chip ${preference === p ? 'selected' : ''}`}
+                            onClick={() => setPreference(p)}
+                          >
+                            {LOOP_PREFERENCE_PLANS[p].label}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
                 ))}
               </div>
               <span className="field-hint">{plan.note}</span>
@@ -524,9 +575,7 @@ export function LoopGeneratorPanel({
                           data-testid="loop-tolerance"
                           title={`Target ${formatDistance(loop.targetDistanceMeters, unit)}`}
                         >
-                          {loop.withinTolerance
-                            ? 'Within 8%'
-                            : `${percentOff(loop.distanceMeters, loop.targetDistanceMeters)} vs target`}
+                          {distanceDelta(loop.distanceMeters, loop.targetDistanceMeters, unit)}
                         </span>
                       </span>
                     </span>
@@ -539,7 +588,15 @@ export function LoopGeneratorPanel({
                     data-testid="loop-add-btn"
                   >
                     {isAdded ? <Check size={13.5} /> : <Plus size={13.5} />}
-                    <span>{isAdded ? 'Added' : 'Add'}</span>
+                    <span>
+                      {isAdded ? (
+                        'Added'
+                      ) : (
+                        <>
+                          Add<span className="hide-narrow"> as alternative</span>
+                        </>
+                      )}
+                    </span>
                   </button>
                 </div>
               );
@@ -558,13 +615,13 @@ export function LoopGeneratorPanel({
         {result && remaining.length > 1 && (
           <button type="button" id="loop-add-all-btn" className="hud-btn" onClick={() => addLoops(remaining)}>
             <Plus size={13.5} />
-            <span>Add all</span>
+            <span>Add all as alternatives</span>
           </button>
         )}
         <button
           type="button"
           id="loop-generate-btn"
-          className="hud-btn primary"
+          className={`hud-btn ${result ? '' : 'primary'}`}
           disabled={!canGenerate}
           onClick={() => void handleGenerate()}
         >

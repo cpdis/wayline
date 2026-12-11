@@ -1,3 +1,4 @@
+import { RoomLoadingScreen } from '../components/RoomLoadingScreen';
 import React, {
   useCallback,
   useEffect,
@@ -68,20 +69,6 @@ interface CloudflareRoomShellProps {
   roomId: string;
   profile: UserProfile;
   children: React.ReactNode;
-}
-
-function RoomLoadingScreen({ roomId }: { roomId: string }) {
-  return (
-    <div className="loading-screen">
-      <div className="loading-card">
-        <div className="spinner" />
-        <div>
-          <div className="loading-title">Connecting to live room…</div>
-          <div className="loading-sub">Room {roomId}</div>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -555,7 +542,7 @@ function SessionGate({
     // Handled by the app's SyncErrorBoundary, like a Liveblocks connection failure.
     throw new Error(status.fatalError);
   }
-  if (!status.synced) return <RoomLoadingScreen roomId={roomId} />;
+  if (!status.synced) return <RoomLoadingScreen />;
   return (
     <CloudflareBridge
       roomId={roomId}
@@ -660,7 +647,7 @@ export function CloudflareRoomShell({ roomId, profile, children }: CloudflareRoo
     };
   }, [roomId]);
 
-  if (!session) return <RoomLoadingScreen roomId={roomId} />;
+  if (!session) return <RoomLoadingScreen />;
   return (
     <SessionGate
       roomId={roomId}

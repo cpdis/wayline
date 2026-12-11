@@ -169,6 +169,8 @@ export interface PaceCardPlanInput {
   inputs: PaceCardInputs;
   comments: readonly MapComment[];
   now?: Date;
+  /** Route distance from the routed legs, so the card matches the route stats. */
+  totalMeters?: number;
 }
 
 export type PaceCardComputation =
@@ -185,6 +187,7 @@ export function computePaceCard(input: PaceCardPlanInput): PaceCardComputation {
     sport: input.sport,
     unit: input.unit,
     startTime,
+    totalMeters: input.totalMeters,
   });
   if (!(plan.totalDistanceMeters > 0)) return { ok: false, field: 'route', message: 'Plot a route first' };
   return { ok: true, plan, stops: selectEtaStops(plan, input.comments) };

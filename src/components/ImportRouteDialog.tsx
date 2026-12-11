@@ -326,7 +326,8 @@ export function ImportRouteDialog({
                 </label>
               )}
 
-              <div className="import-modes" role="radiogroup" aria-label="Import mode">
+              <div className="import-group-head">How to bring it in</div>
+              <div className="import-modes" role="radiogroup" aria-label="How to bring it in">
                 <button
                   type="button"
                   role="radio"
@@ -336,10 +337,11 @@ export function ImportRouteDialog({
                 >
                   <Shuffle size={16} />
                   <span className="import-mode-text">
-                    <strong>Editable Remix</strong>
+                    <strong>Make it editable</strong>
                     <span className="field-hint">
-                      {remix.waypoints.length} keypoints routed on trails and roads. Easy to edit;
-                      may differ slightly from the file. The original stays as a dashed line.
+                      Redrawn through {remix.waypoints.length} points on real paths, so you can drag
+                      and change it. It may differ a little from the file, which stays on the map as
+                      a dashed line.
                     </span>
                   </span>
                 </button>
@@ -352,17 +354,19 @@ export function ImportRouteDialog({
                 >
                   <Crosshair size={16} />
                   <span className="import-mode-text">
-                    <strong>Exact Trace</strong>
+                    <strong>Keep the exact line</strong>
                     <span className="field-hint">
-                      Keeps the recorded line exactly ({trace.anchors.length} anchors, no
-                      re-routing). Best for race courses and known routes.
+                      Uses the recorded line as it is, with no redrawing. Best for race courses and
+                      routes you have to follow exactly.
                     </span>
                   </span>
                 </button>
               </div>
 
               {canAppend ? (
-                <div className="import-modes" role="radiogroup" aria-label="Where to add it">
+                <>
+                <div className="import-group-head">Where to put it</div>
+                <div className="import-modes" role="radiogroup" aria-label="Where to put it">
                   <button
                     id="import-dest-variant-btn"
                     type="button"
@@ -373,8 +377,8 @@ export function ImportRouteDialog({
                   >
                     <GitBranch size={16} />
                     <span className="import-mode-text">
-                      <strong>New variant</strong>
-                      <span className="field-hint">Added alongside; your current route is unchanged.</span>
+                      <strong>As an alternative</strong>
+                      <span className="field-hint">Shown next to your route, which stays as it is.</span>
                     </span>
                   </button>
                   <button
@@ -394,11 +398,12 @@ export function ImportRouteDialog({
                     </span>
                   </button>
                 </div>
+                </>
               ) : (
                 <div className="field-hint">
                   {roomEmpty
                     ? `“${name}” becomes this room's main route.`
-                    : `“${name}” is added as a new variant; your current route is unchanged.`}
+                    : `“${name}” is added as an alternative; your current route stays as it is.`}
                 </div>
               )}
 

@@ -62,7 +62,7 @@ export interface ActiveOffer {
 }
 
 const OFFERS: Record<ProPlanCode, ActiveOffer> = {
-  founding_999: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding Runner', interval: 'year' },
+  founding_999: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member', interval: 'year' },
   standard_1499: { planCode: 'standard_1499', priceUsd: 14.99, label: 'Wayline Pro', interval: 'year' },
 };
 

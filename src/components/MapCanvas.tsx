@@ -22,7 +22,8 @@ import type {
   Waypoint,
 } from '../types/route';
 import { resolveMapStyle } from '../lib/mapStyles';
-import { buildDistanceMarkers, findClosestSegmentIndex, haversineMeters } from '../lib/geo';
+import { buildDistanceMarkers, findClosestSegmentIndex, formatDistance, haversineMeters } from '../lib/geo';
+import { buildRoutePath, projectOntoPath } from '../lib/routeProfile';
 import {
   MAIN_ROUTE_COLOR,
   selectSlowOthers,
@@ -78,6 +79,49 @@ interface MapCanvasProps {
   importGhost?: [number, number][] | null;
   /** Numbered 1 km / 1 mi markers along the active route in this unit; null hides them. */
   distanceMarkerUnit?: DistanceUnit | null;
+  /** Display unit, for labels such as a comment's place along the route. */
+  unit?: DistanceUnit;
+}
+
+/**
+ * Map padding that keeps a fitted route inside the part of the map nothing covers: below the top
+ * bar and option chips, above the stats bar, clear of the side controls. Measured from the live
+ * layout, so phones (where the bottom bar and buttons take a big share) fit as well as desktops.
+ */
+function unobscuredPadding(): { top: number; bottom: number; left: number; right: number } {
+  const fallback = { top: 110, bottom: 160, left: 72, right: 72 };
+  if (typeof document === 'undefined') return fallback;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const rect = (sel: string) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? r : null;
+  };
+  const phone = vw <= 900;
+  let top = 24;
+  for (const sel of ['.top-hud', '.variant-bar-wrap', '.status-banner-wrap']) {
+    const r = rect(sel);
+    if (r && r.top < vh / 2) top = Math.max(top, r.bottom + 16);
+  }
+  let bottomEdge = vh - 24;
+  for (const sel of ['.elevation-drawer', ...(phone ? ['.left-tools', '.right-map-controls'] : [])]) {
+    const r = rect(sel);
+    if (r && r.top > vh / 2) bottomEdge = Math.min(bottomEdge, r.top - 16);
+  }
+  let left = phone ? 28 : 72;
+  let right = phone ? 28 : 72;
+  if (!phone) {
+    const l = rect('.left-tools');
+    if (l) left = Math.max(left, l.right + 24);
+    const rc = rect('.right-map-controls');
+    if (rc && rc.top < vh / 2) right = Math.max(right, vw - rc.left + 24);
+  }
+  const bottom = vh - bottomEdge;
+  // Never ask for more padding than the map has: fall back when the screen is too small.
+  if (top + bottom > vh - 80 || left + right > vw - 80) return fallback;
+  return { top, bottom, left, right };
 }
 
 const DEFAULT_CENTER: [number, number] = [115.842, -31.956]; // Perth, Australia (Kings Park / Swan River)
@@ -391,6 +435,7 @@ export const MapCanvas = memo(
       onToolUsed,
       importGhost = null,
       distanceMarkerUnit = null,
+      unit = 'km',
     },
     ref
   ) {
@@ -793,7 +838,7 @@ export const MapCanvas = memo(
           const bounds = new maplibregl.LngLatBounds(first, first);
           for (const p of coords) bounds.extend(p);
           map.fitBounds(bounds, {
-            padding: { top: 110, bottom: 160, left: 72, right: 72 },
+            padding: unobscuredPadding(),
             duration: 500,
             maxZoom: 16,
           });
@@ -816,7 +861,7 @@ export const MapCanvas = memo(
           const bounds = new maplibregl.LngLatBounds(pts[0], pts[0]);
           for (const p of pts) bounds.extend(p);
           map.fitBounds(bounds, {
-            padding: { top: 110, bottom: 160, left: 72, right: 72 },
+            padding: unobscuredPadding(),
             duration: 500,
             maxZoom: 16,
           });
@@ -839,7 +884,7 @@ export const MapCanvas = memo(
         ? [firstInitialWp.lng, firstInitialWp.lat]
         : savedLoc ?? DEFAULT_CENTER;
 
-      const isMobileViewport = window.innerWidth <= 600;
+      const isMobileViewport = window.innerWidth <= 900;
       const map = new maplibregl.Map({
         container: containerRef.current,
         style: resolveMapStyle(basemap, apiKeys, isDark),
@@ -898,7 +943,7 @@ export const MapCanvas = memo(
             );
             for (const w of wps) bounds.extend([w.lng, w.lat]);
             map.fitBounds(bounds, {
-              padding: { top: 110, bottom: 160, left: 72, right: 72 },
+              padding: unobscuredPadding(),
               duration: 0,
               maxZoom: 15.5,
             });
@@ -1604,9 +1649,14 @@ export const MapCanvas = memo(
           ? `${peerLock.name} is moving ${roleLabel}`
           : `${roleLabel} · Drag to move or tap for leg mode / delete`;
 
+        // A loop finishes where it starts: nudge the finish flag aside so both stay visible.
+        const first = waypoints[0];
+        const endOnStart =
+          isEnd && first !== undefined && haversineMeters(wp.lng, wp.lat, first.lng, first.lat) < 30;
         const className = [
           'waypoint-marker',
           isStart ? 'start' : isEnd ? 'end' : '',
+          endOnStart ? 'end-on-start' : '',
           idx > 0 && wp.modeFromPrev === 'manual' ? 'manual-leg' : '',
           peerLock ? 'locked-by-peer' : '',
         ]
@@ -1828,6 +1878,21 @@ export const MapCanvas = memo(
       [comments, selectedCommentId]
     );
 
+    // Where a comment sits, in runner terms: "2.4 km along the route", not raw coordinates.
+    const selectedCommentPlace = useMemo(() => {
+      if (!selectedComment) return null;
+      const coords = segments.flatMap((s) => s.coords);
+      if (coords.length < 2) return null;
+      const path = buildRoutePath(coords);
+      const proj = projectOntoPath(path, selectedComment.lng, selectedComment.lat);
+      if (!proj) return null;
+      if (proj.offRouteMeters > 150) return `${formatDistance(proj.offRouteMeters, unit)} off the route`;
+      // Scale to the summed leg distances so this matches the stats bar and the km markers.
+      const legTotal = segments.reduce((acc, s) => acc + s.distanceMeters, 0);
+      const along = path.totalMeters > 0 && legTotal > 0 ? (proj.alongMeters * legTotal) / path.totalMeters : proj.alongMeters;
+      return `${formatDistance(along, unit)} along the route`;
+    }, [selectedComment, segments, unit]);
+
     // Derive waypoint popover live from current waypoints (automatically closes on variant switch or delete)
     const selectedWpMenu = useMemo(() => {
       if (!selectedWpId) return null;
@@ -1893,6 +1958,7 @@ export const MapCanvas = memo(
         {(selectedComment || draftCommentCoord) && (
           <CommentPopover
             comment={selectedComment}
+            placeLabel={selectedCommentPlace}
             draftCoord={draftCommentCoord}
             screenPos={commentAnchorScreen}
             onClose={() => {

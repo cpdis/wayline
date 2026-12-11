@@ -8,7 +8,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, Route, Sparkles, Watch, X } from 'lucide-react';
+import { AlertTriangle, Eye, Route, Sparkles, Watch, X } from 'lucide-react';
+import { RoomLoadingScreen } from './components/RoomLoadingScreen';
 import type {
   ActiveTool,
   ApiKeysConfig,
@@ -32,7 +33,7 @@ import {
   saveOnboardingState,
   saveUserProfile,
 } from './lib/config';
-import { RouteEngine, type VariantInput } from './lib/routeEngine';
+import { RouteEngine, type RoutingFailure, type VariantInput } from './lib/routeEngine';
 import { getBasemapChromeColor } from './lib/mapStyles';
 import { setBrowserChromeColor, useTheme } from './lib/theme';
 import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
@@ -120,20 +121,6 @@ const LiveblocksRoomShell =
 
 const EMPTY_SEGMENTS: RouteSegment[] = [];
 
-function RoomShellFallback({ roomId, title }: { roomId: string; title: string }) {
-  return (
-    <div className="loading-screen">
-      <div className="loading-card">
-        <div className="spinner" />
-        <div>
-          <div className="loading-title">{title}</div>
-          <div className="loading-sub">Room {roomId}</div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 interface ErrorBoundaryState {
   error: Error | null;
 }
@@ -174,7 +161,7 @@ class SyncErrorBoundary extends Component<
                 this.props.onResetToLocal();
               }}
             >
-              {chunkErr ? 'Reload Page' : 'Continue in Local Mode'}
+              {chunkErr ? 'Reload page' : 'Continue in Local Mode'}
             </button>
           </div>
         </div>
@@ -333,6 +320,8 @@ function RouteStudioWorkspace({
     {}
   );
   const routingByVariantRef = useRef<Record<string, boolean>>({});
+  const routingFailureByVariantRef = useRef<Record<string, RoutingFailure>>({});
+  const [routingFailure, setRoutingFailure] = useState<RoutingFailure>(null);
   const [isRouting, setIsRouting] = useState(false);
 
   const showToast = useCallback((message: string) => {
@@ -396,7 +385,7 @@ function RouteStudioWorkspace({
 
     const syncSafariRunway = () => {
       window.dispatchEvent(new Event('resize'));
-      if (!window.matchMedia('(max-width: 600px)').matches) return;
+      if (!window.matchMedia('(max-width: 900px)').matches) return;
       const offset =
         Number.parseFloat(getComputedStyle(html).getPropertyValue('--safari-scroll-offset')) || 0;
       if (offset > 0 && window.scrollY < offset) {
@@ -537,10 +526,19 @@ function RouteStudioWorkspace({
     const routingFlags = routingByVariantRef.current;
     const engine = new RouteEngine({
       keys: apiKeysRef.current,
-      onSegments: (variantId, nextSegments, routing) => {
+      onSegments: (variantId, nextSegments, routing, failure = null) => {
         routingFlags[variantId] = routing;
         const anyRouting = Object.values(routingFlags).some(Boolean);
         setIsRouting((prev) => (prev === anyRouting ? prev : anyRouting));
+        const failures = routingFailureByVariantRef.current;
+        failures[variantId] = failure;
+        const all = Object.values(failures);
+        const worst: RoutingFailure = all.includes('service')
+          ? 'service'
+          : all.includes('unroutable')
+            ? 'unroutable'
+            : null;
+        setRoutingFailure((prev) => (prev === worst ? prev : worst));
         setSegmentsByVariantId((prev) => {
           if (prev[variantId] === nextSegments) return prev;
           return { ...prev, [variantId]: nextSegments };
@@ -549,17 +547,15 @@ function RouteStudioWorkspace({
       onComputed: (computedSegments, activeKeys) => {
         cacheSegmentsRef.current(computedSegments, activeKeys);
       },
-      onTransientFailure: (msg) => {
-        showToast(msg);
-      },
     });
     engineRef.current = engine;
     return () => {
       engine.dispose();
       engineRef.current = null;
       routingByVariantRef.current = {};
+      routingFailureByVariantRef.current = {};
     };
-  }, [showToast]);
+  }, []);
 
   useEffect(() => {
     engineRef.current?.setApiKeys(apiKeys);
@@ -590,6 +586,23 @@ function RouteStudioWorkspace({
   }, [meta.sport, variantInputs, sharedSegments]);
 
   const activeSegments = segmentsByVariantId[activeVariantId] ?? EMPTY_SEGMENTS;
+  const drawerOpen = drawerExpanded && waypoints.length >= 2;
+  const coarsePointer =
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const tapVerb = coarsePointer ? 'Tap' : 'Click';
+  // Legs the router could not snap (no path found) come back as straight lines. Spot them by
+  // comparing each leg with the mode its end waypoint asked for, so the user is told.
+  const hasStraightFallback = useMemo(() => {
+    const byId = new Map(waypoints.map((w) => [w.id, w]));
+    return activeSegments.some(
+      (s) =>
+        s.provider === 'manual' &&
+        !s.elevationPending &&
+        !s.key.startsWith('pending:') &&
+        (byId.get(s.toId)?.modeFromPrev ?? 'manual') !== 'manual'
+    );
+  }, [activeSegments, waypoints]);
+  const shownRoutingFailure: RoutingFailure = routingFailure ?? (hasStraightFallback ? 'unroutable' : null);
   const activeColor = activeVariant ? activeVariant.color : MAIN_ROUTE_COLOR;
 
   // Build background route overlays for inactive variants (hidden when Chaos Mode focuses Main)
@@ -966,6 +979,7 @@ function RouteStudioWorkspace({
         onToolUsed={handleToolUsed}
         importGhost={importGhost?.coords ?? null}
         distanceMarkerUnit={distanceMarkers ? unit : null}
+        unit={unit}
       />
 
       <RoomSeedApplier onNotify={showToast} />
@@ -1007,6 +1021,31 @@ function RouteStudioWorkspace({
         </div>
       )}
 
+      {/* Routing gave up on some legs: say so, and offer a retry, instead of quietly
+          drawing straight lines. */}
+      {shownRoutingFailure && !followedPeer && (
+        <div className="status-banner-wrap routing-failure-wrap">
+          <div className="status-banner routing-failure-banner" role="alert">
+            <AlertTriangle size={14} style={{ color: '#fbbf24', flexShrink: 0 }} />
+            <span>
+              {shownRoutingFailure === 'unroutable'
+                ? "No path found between some points, so they're joined with straight lines. Move those points onto a road or trail to fix it."
+                : "Couldn't reach the routing service, so part of the route is straight lines."}{' '}
+              Distance and climb are estimates.
+            </span>
+            {routingFailure && (
+              <button
+                type="button"
+                id="routing-retry-btn"
+                onClick={() => engineRef.current?.retryFailed()}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Follow Mode Banner */}
       {followedPeer && (
         <div className="status-banner-wrap">
@@ -1021,15 +1060,15 @@ function RouteStudioWorkspace({
       )}
 
       {/* Helpful floating empty hint before first points are placed */}
-      {waypoints.length === 0 && role === 'edit' && (
-        <div className={`empty-hint ${drawerExpanded ? '' : 'drawer-collapsed'}`}>
+      {waypoints.length === 0 && role === 'edit' && !loopOpen && (
+        <div className={`empty-hint ${drawerOpen ? '' : 'drawer-collapsed'}`}>
           <Sparkles size={14} style={{ color: activeColor }} />
           <span>
             {activeVariant
-              ? `Sketching "${activeVariant.name}" — tap map to plot waypoints`
-              : canImport
-                ? 'Tap the map to start a route, or drop a GPX/TCX/FIT file'
-                : 'Tap anywhere on the map to start a route'}
+              ? `Sketching "${activeVariant.name}": ${tapVerb.toLowerCase()} the map to add points`
+              : canImport && !coarsePointer
+                ? `${tapVerb} the map to start a route, or drop a GPX, TCX or FIT file`
+                : `${tapVerb} the map to start a route`}
           </span>
         </div>
       )}
@@ -1039,7 +1078,7 @@ function RouteStudioWorkspace({
         onChangeBasemap={setBasemap}
         apiKeys={apiKeys}
         isDark={theme.isDark}
-        drawerExpanded={drawerExpanded}
+        drawerExpanded={drawerOpen}
         isLocating={isLocating}
         onZoomIn={handleZoomIn}
         onZoomOut={handleZoomOut}
@@ -1083,7 +1122,7 @@ function RouteStudioWorkspace({
         sport={meta.sport}
         unit={unit}
         onToggleUnit={handleToggleUnit}
-        expanded={drawerExpanded}
+        expanded={drawerOpen}
         onToggleExpanded={handleToggleDrawer}
         onHoverPoint={handleHoverPoint}
       />
@@ -1113,7 +1152,7 @@ function RouteStudioWorkspace({
           icon={<Watch size={15} strokeWidth={2.2} />}
           title="Send straight to Garmin"
           description="Download a GPX file or connect Garmin Connect here to send your course directly to your watch."
-          actionLabel={waypoints.length >= 2 ? 'Open Export' : undefined}
+          actionLabel={waypoints.length >= 2 ? 'Open export' : undefined}
           onAction={waypoints.length >= 2 ? handleOpenExport : undefined}
           onDismiss={handleDismissHint}
         />
@@ -1321,7 +1360,7 @@ export default function App() {
   if (CloudflareRoomShell && !liveblocksDisabled) {
     return (
       <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
-        <Suspense fallback={<RoomShellFallback roomId={roomId} title="Connecting to live room…" />}>
+        <Suspense fallback={<RoomLoadingScreen />}>
           <CloudflareRoomShell key={roomId} roomId={roomId} profile={profile}>
             {workspace}
           </CloudflareRoomShell>
@@ -1341,7 +1380,7 @@ export default function App() {
     return (
       <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
         <Suspense
-          fallback={<RoomShellFallback roomId={roomId} title="Connecting to Liveblocks Room…" />}
+          fallback={<RoomLoadingScreen />}
         >
           <LiveblocksRoomShell
             key={`${roomId}:${useServerLiveblocksAuth ? 'auth' : apiKeys.liveblocksPublicKey}`}

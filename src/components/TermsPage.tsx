@@ -1,4 +1,5 @@
-import { ArrowLeft, FileText, Route } from 'lucide-react';
+import { ArrowLeft, FileText } from 'lucide-react';
+import { LegalToc } from './LegalToc';
 
 export function TermsPage() {
   return (
@@ -11,7 +12,7 @@ export function TermsPage() {
           </a>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <div className="brand-mark" aria-hidden="true">
-              <Route size={16} strokeWidth={2.4} />
+              <img src="/favicon.svg" alt="" width={30} height={30} className="brand-mark-img" />
             </div>
             <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.02em' }}>
               Wayline
@@ -19,7 +20,7 @@ export function TermsPage() {
           </div>
         </header>
 
-        <article className="privacy-card">
+        <article className="privacy-card" id="terms-article">
           <div className="privacy-title-row">
             <FileText size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
@@ -27,6 +28,11 @@ export function TermsPage() {
               <p className="privacy-updated">Last updated: December 10, 2026 · wayline.run</p>
             </div>
           </div>
+
+          <LegalToc articleId="terms-article" />
+          <p className="legal-crosslink">
+            See also the <a href="/privacy">Privacy Policy</a>.
+          </p>
 
           <section className="privacy-section">
             <h2>1. The short version</h2>
@@ -41,6 +47,27 @@ export function TermsPage() {
               Wayline is run by an independent developer based in Western Australia. In these
               terms, &quot;we&quot; and &quot;us&quot; mean the operator of wayline.run.
             </p>
+            <aside className="legal-summary" aria-label="Billing at a glance">
+              <div className="legal-summary-title">Billing at a glance</div>
+              <ul>
+                <li>
+                  Pro is billed once a year and renews automatically. Turn renewal off any
+                  time. <a href="#wayline-pro-annual-plan-and-renewal">Section 3</a>
+                </li>
+                <li>
+                  Cancel and you keep Pro until the paid year ends, then drop to the free plan
+                  with nothing deleted. <a href="#wayline-pro-annual-plan-and-renewal">Section 3</a>
+                </li>
+                <li>
+                  Full refund if you ask within 14 days of any charge.{' '}
+                  <a href="#14-day-refunds">Section 4</a>
+                </li>
+                <li>
+                  Polar is the seller on your receipt and handles tax. We never see your card.{' '}
+                  <a href="#who-charges-you">Section 5</a>
+                </li>
+              </ul>
+            </aside>
           </section>
 
           <section className="privacy-section">
@@ -72,7 +99,7 @@ export function TermsPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>3. Wayline Pro: annual plan and renewal</h2>
+            <h2 id="wayline-pro-annual-plan-and-renewal">3. Wayline Pro: annual plan and renewal</h2>
             <ul>
               <li>
                 <strong>Billed yearly.</strong> Pro is sold as an annual plan. The price is shown
@@ -96,7 +123,7 @@ export function TermsPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>4. 14-day refunds</h2>
+            <h2 id="14-day-refunds">4. 14-day refunds</h2>
             <p>
               If you ask within 14 days of a charge (your first payment or a renewal), we will
               refund that charge in full, without asking why. Email{' '}
@@ -107,7 +134,7 @@ export function TermsPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>5. Who charges you</h2>
+            <h2 id="who-charges-you">5. Who charges you</h2>
             <p>
               Payments are handled by <strong>Polar</strong> (polar.sh), which acts as the
               merchant of record. That means Polar is the seller on your receipt, the charge on

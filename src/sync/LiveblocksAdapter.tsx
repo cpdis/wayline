@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RoomLoadingScreen } from '../components/RoomLoadingScreen';
 import { LiveList, LiveMap, type LiveObject, type Lson } from '@liveblocks/client';
 import {
   ClientSideSuspense,
@@ -1089,17 +1090,7 @@ export function LiveblocksRoomShell({
       })}
     >
       <ClientSideSuspense
-        fallback={
-          <div className="loading-screen">
-            <div className="loading-card">
-              <div className="spinner" />
-              <div>
-                <div className="loading-title">Connecting to Liveblocks Room…</div>
-                <div className="loading-sub">Room {roomId}</div>
-              </div>
-            </div>
-          </div>
-        }
+        fallback={<RoomLoadingScreen />}
       >
         <LiveblocksBridge roomId={roomId} profile={profile} onAuthError={onAuthError}>
           {children}

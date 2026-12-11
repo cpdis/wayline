@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { entitlementsFromResponse, type BillingState } from './entitlements';
 import { describePlan, FEATURE_PROMPTS, PRO_FEATURES } from './planCopy';
 
-const offer = { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding Runner', interval: 'year' };
+const offer = { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member', interval: 'year' };
 
 const serverBody = (overrides: Record<string, unknown> = {}) => ({
   userId: '7d9f1c0e-3b52-4a6f-9c1d-2e8a4b6f0a11',
@@ -92,7 +92,7 @@ describe('describePlan', () => {
     cancelAtPeriodEnd: false,
     savedRouteLimit: 10,
     billingAvailable: true,
-    activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding Runner', interval: 'year' },
+    activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member', interval: 'year' },
   };
   const pro: BillingState = {
     ...base,
@@ -104,24 +104,24 @@ describe('describePlan', () => {
   };
 
   it('signed out: asks to sign in', () => {
-    expect(describePlan({ ...base, signedIn: false })).toMatchObject({ action: 'sign-in', actionLabel: 'Sign in to upgrade' });
+    expect(describePlan({ ...base, signedIn: false })).toMatchObject({ action: 'sign-in', actionLabel: 'Sign in to continue' });
   });
 
   it('free: offers the upgrade at the server-provided price', () => {
     const summary = describePlan(base);
-    expect(summary).toMatchObject({ action: 'upgrade', actionLabel: 'Upgrade · $9.99/yr', badge: 'Free' });
+    expect(summary).toMatchObject({ action: 'upgrade', actionLabel: 'Upgrade · $9.99 USD/year', badge: 'Free' });
     expect(summary.detail).toContain('Up to 10 routes');
-    expect(summary.short).toBe('Free plan · 10 synced routes');
+    expect(summary.short).toBe('Free plan · sync up to 10 routes');
     const standard = describePlan({ ...base, activeOffer: { planCode: 'standard_1499', priceUsd: 14.99, label: 'Wayline Pro', interval: 'year' } });
-    expect(standard.actionLabel).toBe('Upgrade · $14.99/yr');
+    expect(standard.actionLabel).toBe('Upgrade · $14.99 USD/year');
   });
 
   it('active: renewal date and manage', () => {
     const summary = describePlan(pro);
-    expect(summary).toMatchObject({ tone: 'ok', badge: 'Active', action: 'manage', actionLabel: 'Manage subscription', title: 'Wayline Pro · Founding Runner' });
+    expect(summary).toMatchObject({ tone: 'ok', badge: 'Active', action: 'manage', actionLabel: 'Manage subscription', title: 'Wayline Pro · Founding member' });
     expect(summary.detail).toMatch(/^Renews on .*2027/);
-    expect(summary.detail).toContain('Founding Runner price is kept');
-    expect(summary.short).toMatch(/^Founding Runner · renews .*2027$/);
+    expect(summary.detail).toContain('Founding member price is kept');
+    expect(summary.short).toMatch(/^Founding member · renews .*2027$/);
     expect(describePlan({ ...pro, planCode: 'standard_1499' }).detail).not.toContain('Founding');
   });
 
@@ -151,7 +151,7 @@ describe('describePlan', () => {
 
   it('lapsed: never destructive, offers to renew', () => {
     const summary = describePlan({ ...base, planCode: 'standard_1499', status: 'expired', endsAt: '2027-12-08T03:00:00Z' });
-    expect(summary).toMatchObject({ badge: 'Ended', action: 'upgrade', actionLabel: 'Renew · $9.99/yr' });
+    expect(summary).toMatchObject({ badge: 'Ended', action: 'upgrade', actionLabel: 'Renew · $9.99 USD/year' });
     expect(summary.detail).toMatch(/It ended on .*2027/);
     expect(summary.detail).toContain('Nothing is deleted');
   });

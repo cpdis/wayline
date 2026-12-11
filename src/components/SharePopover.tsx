@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eraser, Eye, Link2, Loader2, Lock, RefreshCw, UserPlus } from 'lucide-react';
+import { Eye, Link2, Loader2, Lock, RefreshCw, UserPlus } from 'lucide-react';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { useRoomActions, useRoomDocument, type RoomAccessOutcome } from '../sync/RoomContext';
 
@@ -9,7 +9,7 @@ interface ShareControlProps {
   onNotify?: (message: string) => void;
 }
 
-type Busy = 'lock' | 'view' | 'invite' | 'reset' | 'voting' | 'clear-votes' | null;
+type Busy = 'lock' | 'view' | 'invite' | 'reset' | null;
 
 /** Small "View only" marker shown wherever editing controls are hidden. */
 export function ViewOnlyBadge({ className = '' }: { className?: string }) {
@@ -30,8 +30,8 @@ export function ViewOnlyBadge({ className = '' }: { className?: string }) {
  * the room link for everyone, and the lock, view link and co-edit invite for the room's Pro owner.
  */
 export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
-  const { accessControl, role, locked, isOwner, voting } = useRoomDocument();
-  const { lockRoom, unlockRoom, getViewLink, getEditInviteLink, setVotingEnabled, clearVotes } = useRoomActions();
+  const { accessControl, role, locked, isOwner } = useRoomDocument();
+  const { lockRoom, unlockRoom, getViewLink, getEditInviteLink } = useRoomActions();
   const { signedIn, isPro, billingAvailable } = useBilling();
 
   const [open, setOpen] = useState(false);
@@ -63,47 +63,6 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
   // cannot open, so the popover is skipped (one click copies the link, as on Liveblocks) unless
   // the room is locked or owned: an owner can always unlock, and guests see why they cannot edit.
   const withPopover = accessControl && (billingAvailable || locked || isOwner);
-
-  // Voting Mode: a Pro feature to turn on (voting itself is free for everyone in the room). Hidden
-  // where there is no billing or no server-side voting, and where someone else owns the room.
-  const showVoting = voting.supported && billingAvailable && !lockedBySomeoneElse;
-
-  const handleToggleVoting = async () => {
-    // The organizer who turned voting on may turn it off after their plan lapses, so an "off"
-    // request from any signed-in user is put to the server; everything else needs Pro (or the owner).
-    if (!signedIn || (!canManage && !voting.enabled)) {
-      openUpgrade('voting');
-      return;
-    }
-    if (busy) return;
-    const next = !voting.enabled;
-    setBusy('voting');
-    const outcome = await setVotingEnabled(next);
-    setBusy(null);
-    if (!outcome.ok) {
-      if (outcome.code === 'pro_required') openUpgrade('voting');
-      else notify(outcome.message);
-      return;
-    }
-    notify(
-      next
-        ? 'Voting is on — everyone in the room can 👍 the options they like.'
-        : 'Voting is off — the votes are kept in case you turn it back on.'
-    );
-  };
-
-  const handleClearVotes = async () => {
-    if (busy) return;
-    setBusy('clear-votes');
-    const outcome = await clearVotes();
-    setBusy(null);
-    if (!outcome.ok) {
-      if (outcome.code === 'pro_required') openUpgrade('voting');
-      else notify(outcome.message);
-      return;
-    }
-    notify('Votes cleared.');
-  };
 
   const reportFailure = (outcome: Extract<RoomAccessOutcome, { ok: false }>) => {
     if (outcome.code === 'pro_required') {
@@ -186,6 +145,60 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
       {button}
       {open && (
         <div className="spice-popover share-popover" role="menu" aria-label="Share this room">
+          <div className="spice-section-head">
+            <span>Who can edit</span>
+          </div>
+          {lockedBySomeoneElse ? (
+            <div className="share-note" id="share-locked-note">
+              <Lock size={13} />
+              <span>
+                {role === 'edit'
+                  ? 'Only invited people can edit. You have an invite.'
+                  : 'Only invited people can edit. You can view and export.'}
+              </span>
+            </div>
+          ) : (
+            <div role="radiogroup" aria-label="Who can edit" className="share-access-group" id="lock-room-toggle">
+              {(
+                [
+                  { value: false, title: 'Anyone with the link', sub: 'Everyone who opens it can edit' },
+                  { value: true, title: 'Only people you invite', sub: 'Everyone else can view and export' },
+                ] as const
+              ).map((opt) => {
+                const selected = locked === opt.value;
+                return (
+                  <button
+                    key={String(opt.value)}
+                    id={opt.value ? 'share-access-invited' : 'share-access-anyone'}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`layer-radio-row share-access-row ${selected ? 'selected' : ''}`}
+                    disabled={busy === 'lock'}
+                    onClick={() => {
+                      if (!selected) void handleToggleLock();
+                    }}
+                  >
+                    {busy === 'lock' && !selected ? (
+                      <Loader2 size={15} className="spin-icon" />
+                    ) : (
+                      <span className="layer-radio-dot" aria-hidden="true" />
+                    )}
+                    <span className="share-access-copy">
+                      <span className="share-access-title">
+                        {opt.title}
+                        {opt.value && !canManage && <span className="pro-badge">Pro</span>}
+                      </span>
+                      <span className="share-access-sub">{opt.sub}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="spice-divider" />
+
           <button
             id="share-copy-link-btn"
             type="button"
@@ -199,149 +212,63 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
               <Link2 size={14} />
             </span>
             <span className="spice-option-copy">
-              <span className="spice-option-title">Copy link</span>
+              <span className="spice-option-title">Copy room link</span>
               <span className="spice-option-sub">
-                {locked ? 'Anyone with the link can view and export' : 'Anyone with the link can edit'}
+                {locked ? 'Opens view-only for anyone not invited' : 'Anyone with it can edit'}
               </span>
             </span>
           </button>
 
-          <div className="spice-divider" />
-
-          {lockedBySomeoneElse ? (
-            <div className="share-note" id="share-locked-note">
-              <Lock size={13} />
-              <span>
-                {role === 'edit'
-                  ? 'Locked by the owner — you have a co-edit invite.'
-                  : 'Locked by the owner — you can view and export.'}
-              </span>
-            </div>
-          ) : (
+          {canManage && !lockedBySomeoneElse && !locked && (
             <button
-              id="lock-room-toggle"
+              id="share-copy-view-btn"
               type="button"
-              role="switch"
-              aria-checked={locked}
-              className={`spice-toggle-row ${locked ? 'on' : ''}`}
-              disabled={busy === 'lock'}
-              onClick={handleToggleLock}
+              className="spice-option-btn"
+              disabled={busy === 'view'}
+              onClick={handleCopyViewLink}
             >
-              <div className="spice-toggle-copy">
-                <div className="spice-toggle-title">
-                  Lock room
-                  {!canManage && <span className="pro-badge">Pro</span>}
-                </div>
-                <div className="spice-toggle-sub">View-only for guests</div>
-              </div>
-              {busy === 'lock' ? (
-                <Loader2 size={15} className="spin-icon" />
-              ) : (
-                <span className={`spice-switch ${locked ? 'on' : ''}`} aria-hidden="true">
-                  <span className="spice-switch-thumb" />
-                </span>
-              )}
+              <span className="spice-option-icon share-icon">
+                <Eye size={14} />
+              </span>
+              <span className="spice-option-copy">
+                <span className="spice-option-title">Copy view-only link</span>
+                <span className="spice-option-sub">For people who should look but not edit</span>
+              </span>
             </button>
           )}
 
-          {canManage && !lockedBySomeoneElse && (
-            <div className="spice-actions">
-              <button
-                id="share-copy-view-btn"
-                type="button"
-                className="spice-option-btn"
-                disabled={busy === 'view'}
-                onClick={handleCopyViewLink}
-              >
-                <span className="spice-option-icon share-icon">
-                  <Eye size={14} />
-                </span>
-                <span className="spice-option-copy">
-                  <span className="spice-option-title">Copy view link</span>
-                  <span className="spice-option-sub">Opens read-only, even for editors</span>
-                </span>
-              </button>
+          {canManage && isOwner && locked && (
+            <>
               <button
                 id="share-copy-invite-btn"
                 type="button"
                 className="spice-option-btn"
-                disabled={!isOwner || !isPro || busy !== null}
+                disabled={!isPro || busy !== null}
                 onClick={() => handleCopyInvite(false)}
               >
                 <span className="spice-option-icon share-icon">
                   {busy === 'invite' ? <Loader2 size={14} className="spin-icon" /> : <UserPlus size={14} />}
                 </span>
                 <span className="spice-option-copy">
-                  <span className="spice-option-title">Copy co-edit invite</span>
-                  <span className="spice-option-sub">
-                    {isOwner ? 'Lets someone edit while the room is locked' : 'Lock the room first'}
-                  </span>
+                  <span className="spice-option-title">Copy edit invite</span>
+                  <span className="spice-option-sub">Lets the person you send it to edit</span>
                 </span>
               </button>
               <button
                 id="share-reset-invite-btn"
                 type="button"
                 className="spice-option-btn"
-                disabled={!isOwner || !isPro || busy !== null}
+                disabled={!isPro || busy !== null}
                 onClick={() => handleCopyInvite(true)}
               >
                 <span className="spice-option-icon share-icon">
                   {busy === 'reset' ? <Loader2 size={14} className="spin-icon" /> : <RefreshCw size={14} />}
                 </span>
                 <span className="spice-option-copy">
-                  <span className="spice-option-title">Reset invite link</span>
+                  <span className="spice-option-title">Reset edit invite</span>
                   <span className="spice-option-sub">The old invite stops working straight away</span>
                 </span>
               </button>
-            </div>
-          )}
-
-          {showVoting && (
-            <>
-              <div className="spice-divider" />
-              <button
-                id="voting-mode-toggle"
-                type="button"
-                role="switch"
-                aria-checked={voting.enabled}
-                className={`spice-toggle-row ${voting.enabled ? 'on' : ''}`}
-                disabled={busy === 'voting'}
-                onClick={handleToggleVoting}
-              >
-                <div className="spice-toggle-copy">
-                  <div className="spice-toggle-title">
-                    Voting mode
-                    {!canManage && <span className="pro-badge">Pro</span>}
-                  </div>
-                  <div className="spice-toggle-sub">Everyone can 👍 the route options</div>
-                </div>
-                {busy === 'voting' ? (
-                  <Loader2 size={15} className="spin-icon" />
-                ) : (
-                  <span className={`spice-switch ${voting.enabled ? 'on' : ''}`} aria-hidden="true">
-                    <span className="spice-switch-thumb" />
-                  </span>
-                )}
-              </button>
-              {canManage && voting.enabled && (
-                <div className="spice-actions">
-                  <button
-                    id="clear-votes-btn"
-                    type="button"
-                    className="spice-option-btn"
-                    disabled={busy !== null || Object.keys(voting.tallies).length === 0}
-                    onClick={handleClearVotes}
-                  >
-                    <span className="spice-option-icon share-icon">
-                      {busy === 'clear-votes' ? <Loader2 size={14} className="spin-icon" /> : <Eraser size={14} />}
-                    </span>
-                    <span className="spice-option-copy">
-                      <span className="spice-option-title">Clear votes</span>
-                      <span className="spice-option-sub">Everyone starts again from zero</span>
-                    </span>
-                  </button>
-                </div>
-              )}
             </>
           )}
         </div>

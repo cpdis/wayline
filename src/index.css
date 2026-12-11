@@ -66,27 +66,27 @@
 /* Fallback dark tokens for browsers without light-dark() */
 @media (prefers-color-scheme: dark) {
   :root:not(:has(> head > meta[name='color-scheme'][content='light'])) {
-    --canvas-bg: #0b1120;
+    --canvas-bg: #0e0f11;
     --ink-950: #f8fafc;
     --ink-800: #e2e8f0;
     --ink-600: #cbd5e1;
     --ink-500: #94a3b8;
     --ink-400: #64748b;
-    --ink-200: #334155;
-    --ink-100: #1e293b;
-    --ink-50: #152033;
-    --surface-glass: rgba(15, 23, 42, 0.84);
-    --surface-glass-strong: rgba(15, 23, 42, 0.93);
-    --surface-solid: #0f172a;
-    --surface-elevated: #1e293b;
+    --ink-200: #35373c;
+    --ink-100: #232428;
+    --ink-50: #1c1d20;
+    --surface-glass: rgba(23, 24, 27, 0.84);
+    --surface-glass-strong: rgba(23, 24, 27, 0.93);
+    --surface-solid: #17181b;
+    --surface-elevated: #232428;
     --surface-subtle: rgba(248, 250, 252, 0.07);
     --surface-hover: rgba(248, 250, 252, 0.12);
     --surface-inverse: #f8fafc;
-    --ink-on-inverse: #0f172a;
-    --surface-chip-dark: #1e293b;
+    --ink-on-inverse: #17181b;
+    --surface-chip-dark: #232428;
     --border-chip-dark: rgba(248, 250, 252, 0.14);
     --backdrop-scrim: rgba(2, 6, 23, 0.68);
-    --avatar-ring: #0f172a;
+    --avatar-ring: #17181b;
     --border-hairline: rgba(248, 250, 252, 0.11);
     --border-strong: rgba(248, 250, 252, 0.2);
     --accent: #f97316;
@@ -105,27 +105,27 @@
 }
 
 :root:has(> head > meta[name='color-scheme'][content='dark']) {
-  --canvas-bg: #0b1120;
+  --canvas-bg: #0e0f11;
   --ink-950: #f8fafc;
   --ink-800: #e2e8f0;
   --ink-600: #cbd5e1;
   --ink-500: #94a3b8;
   --ink-400: #64748b;
-  --ink-200: #334155;
-  --ink-100: #1e293b;
-  --ink-50: #152033;
-  --surface-glass: rgba(15, 23, 42, 0.84);
-  --surface-glass-strong: rgba(15, 23, 42, 0.93);
-  --surface-solid: #0f172a;
-  --surface-elevated: #1e293b;
+  --ink-200: #35373c;
+  --ink-100: #232428;
+  --ink-50: #1c1d20;
+  --surface-glass: rgba(23, 24, 27, 0.84);
+  --surface-glass-strong: rgba(23, 24, 27, 0.93);
+  --surface-solid: #17181b;
+  --surface-elevated: #232428;
   --surface-subtle: rgba(248, 250, 252, 0.07);
   --surface-hover: rgba(248, 250, 252, 0.12);
   --surface-inverse: #f8fafc;
-  --ink-on-inverse: #0f172a;
-  --surface-chip-dark: #1e293b;
+  --ink-on-inverse: #17181b;
+  --surface-chip-dark: #232428;
   --border-chip-dark: rgba(248, 250, 252, 0.14);
   --backdrop-scrim: rgba(2, 6, 23, 0.68);
-  --avatar-ring: #0f172a;
+  --avatar-ring: #17181b;
   --border-hairline: rgba(248, 250, 252, 0.11);
   --border-strong: rgba(248, 250, 252, 0.2);
   --accent: #f97316;
@@ -145,27 +145,27 @@
 /* Native light-dark() progressive enhancement (Baseline) */
 @supports (color: light-dark(white, black)) {
   :root {
-    --canvas-bg: light-dark(#e5e7eb, #0b1120);
+    --canvas-bg: light-dark(#e5e7eb, #0e0f11);
     --ink-950: light-dark(#0f172a, #f8fafc);
     --ink-800: light-dark(#1e293b, #e2e8f0);
     --ink-600: light-dark(#475569, #cbd5e1);
     --ink-500: light-dark(#64748b, #94a3b8);
     --ink-400: light-dark(#94a3b8, #64748b);
-    --ink-200: light-dark(#e2e8f0, #334155);
-    --ink-100: light-dark(#f1f5f9, #1e293b);
-    --ink-50: light-dark(#f8fafc, #152033);
-    --surface-glass: light-dark(rgba(255, 255, 255, 0.91), rgba(15, 23, 42, 0.84));
-    --surface-glass-strong: light-dark(rgba(255, 255, 255, 0.97), rgba(15, 23, 42, 0.93));
-    --surface-solid: light-dark(#ffffff, #0f172a);
-    --surface-elevated: light-dark(#ffffff, #1e293b);
+    --ink-200: light-dark(#e2e8f0, #35373c);
+    --ink-100: light-dark(#f1f5f9, #232428);
+    --ink-50: light-dark(#f8fafc, #1c1d20);
+    --surface-glass: light-dark(rgba(255, 255, 255, 0.91), rgba(23, 24, 27, 0.84));
+    --surface-glass-strong: light-dark(rgba(255, 255, 255, 0.97), rgba(23, 24, 27, 0.93));
+    --surface-solid: light-dark(#ffffff, #17181b);
+    --surface-elevated: light-dark(#ffffff, #232428);
     --surface-subtle: light-dark(rgba(15, 23, 42, 0.045), rgba(248, 250, 252, 0.07));
     --surface-hover: light-dark(rgba(15, 23, 42, 0.075), rgba(248, 250, 252, 0.12));
     --surface-inverse: light-dark(#0f172a, #f8fafc);
-    --ink-on-inverse: light-dark(#ffffff, #0f172a);
-    --surface-chip-dark: light-dark(#0f172a, #1e293b);
+    --ink-on-inverse: light-dark(#ffffff, #17181b);
+    --surface-chip-dark: light-dark(#0f172a, #232428);
     --border-chip-dark: light-dark(rgba(255, 255, 255, 0.08), rgba(248, 250, 252, 0.14));
     --backdrop-scrim: light-dark(rgba(15, 23, 42, 0.42), rgba(2, 6, 23, 0.68));
-    --avatar-ring: light-dark(#ffffff, #0f172a);
+    --avatar-ring: light-dark(#ffffff, #17181b);
     --border-hairline: light-dark(rgba(15, 23, 42, 0.095), rgba(248, 250, 252, 0.11));
     --border-strong: light-dark(rgba(15, 23, 42, 0.16), rgba(248, 250, 252, 0.2));
     --accent: light-dark(#ea580c, #f97316);
@@ -299,12 +299,13 @@ a,
 
 @media (prefers-color-scheme: dark) {
   :root:not(:has(> head > meta[name='color-scheme'][content='light'])) .maplibregl-ctrl-attrib-button {
-    filter: invert(0.88);
+    /* The icon is a solid disc; fully inverted it became a bright white dot on a dark map. */
+    filter: invert(0.7) opacity(0.55);
   }
 }
 
 :root:has(> head > meta[name='color-scheme'][content='dark']) .maplibregl-ctrl-attrib-button {
-  filter: invert(0.88);
+  filter: invert(0.7) opacity(0.55);
 }
 
 .hud-btn.locating {
@@ -464,6 +465,10 @@ a,
 
 .title-input {
   width: 168px;
+  /* Grow with the title where supported, up to a limit, and show an ellipsis when cut. */
+  min-width: 120px;
+  max-width: 240px;
+  text-overflow: ellipsis;
   height: 32px;
   padding: 0 8px;
   border: 1px solid transparent;
@@ -1020,6 +1025,8 @@ a,
 
 .comment-popover {
   position: absolute;
+  left: var(--pop-left);
+  top: var(--pop-top);
   z-index: 25;
   width: 308px;
   max-width: calc(100vw - 28px);
@@ -1250,6 +1257,7 @@ a,
 
 .color-swatches {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -1267,8 +1275,27 @@ a,
   transform: scale(1.1);
 }
 
+.color-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  padding: 0;
+}
+
 .color-swatch.selected {
   box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--ink-950);
+}
+
+/* Touch: bigger swatches, so each is a comfortable target. */
+@media (pointer: coarse) {
+  .color-swatch {
+    width: 36px;
+    height: 36px;
+  }
+  .color-swatches {
+    gap: 10px;
+  }
 }
 
 .status-pill {
@@ -1944,7 +1971,7 @@ a,
   justify-content: center;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .spice-popover {
     right: auto;
     left: 50%;
@@ -1955,7 +1982,7 @@ a,
 
 /* The Share button sits near the right edge on phones: anchor its popover to the HUD's edge
    (past the export button) instead of centring it on the button. */
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .share-popover {
     left: auto;
     right: -46px;
@@ -2072,7 +2099,9 @@ a,
   .title-input {
     flex: 1;
     min-width: 0;
+    max-width: none;
     width: auto;
+    field-sizing: fixed;
   }
   .hide-sm {
     display: none !important;
@@ -2101,7 +2130,7 @@ a,
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   :root {
     --safari-top-bleed: 64px;
     --safari-bottom-bleed: 140px;
@@ -2214,20 +2243,23 @@ a,
     font-size: 10.5px;
   }
 
-  /* Compact second toolbar wraps vertically instead of clipping/scrolling horizontally */
+  /* Compact second toolbar stays one row and scrolls sideways when alternatives
+     don't fit, so adding one never pushes a tool onto a second row. */
   .variant-bar-wrap {
     top: calc(max(10px, env(safe-area-inset-top)) + 44px);
     max-width: calc(100vw - 20px);
   }
   .variant-bar {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    justify-content: center;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
     padding: 4px;
-    row-gap: 4px;
-    column-gap: 4px;
+    gap: 4px;
     border-radius: 14px;
-    touch-action: manipulation;
+    touch-action: pan-x;
+  }
+  .variant-bar > * {
+    flex-shrink: 0;
   }
   .variant-bar .hud-divider {
     display: none;
@@ -2293,8 +2325,28 @@ a,
   .drawer-stat-loss {
     display: none;
   }
+  /* Expanded on a phone: all four numbers, with the actions on their own row below. */
+  .elevation-drawer.expanded .elevation-header {
+    flex-wrap: wrap;
+  }
+  .elevation-drawer.expanded .drawer-stats {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+  .elevation-drawer.expanded .drawer-stat-loss {
+    display: block;
+  }
+  .elevation-drawer.expanded .drawer-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+  /* Collapsed on a phone, the unit switch gives its room to the numbers; it shows again
+     when the drawer is expanded. */
+  .elevation-drawer.collapsed .drawer-unit-toggle {
+    display: none;
+  }
   .drawer-stat dt {
-    font-size: 9.5px;
+    font-size: 10.5px;
   }
   .drawer-stat dt svg {
     display: none;
@@ -2316,9 +2368,14 @@ a,
     gap: 4px;
   }
 
-  /* Hide redundant empty hint on mobile — elevation bar & map stay completely unobstructed */
-  .empty-hint {
-    display: none !important;
+  /* Phone: the hint is the only first-run guidance, so keep it, sitting just above the stats bar. */
+  .empty-hint,
+  .empty-hint.drawer-collapsed {
+    /* Above the undo / layers row, which sits just above the stats bar. */
+    bottom: calc(150px + env(safe-area-inset-bottom));
+    white-space: normal;
+    text-align: center;
+    max-width: calc(100vw - 48px);
   }
 
   /* Pin both Liveblocks badge and MapLibre OSM attribution on the exact same fixed bottom baseline */
@@ -2547,7 +2604,8 @@ a,
   z-index: 52;
   top: 66px;
   left: 14px;
-  bottom: max(10px, env(safe-area-inset-bottom));
+  /* Sized to its content, scrolling only when it would run off the screen. */
+  max-height: calc(100dvh - 76px - max(10px, env(safe-area-inset-bottom)));
   width: min(340px, calc(100vw - 20px));
   display: flex;
   flex-direction: column;
@@ -2832,13 +2890,22 @@ a,
   min-width: 0;
 }
 
+/* Names wrap onto a second line rather than collapsing to "Ki..." on narrow screens. */
 .saved-route-title {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink-950);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.saved-route-title-row .status-pill {
+  flex-shrink: 0;
 }
 
 .saved-route-meta {
@@ -2851,10 +2918,84 @@ a,
 }
 
 .saved-route-actions {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+}
+
+.saved-route-actions .hud-btn.icon-only {
+  width: 32px;
+  height: 32px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink-500);
+}
+
+.saved-route-actions .hud-btn.icon-only:hover,
+.saved-route-actions .route-more-btn.open {
+  color: var(--ink-900);
+  background: var(--ink-50);
+}
+
+/* Pinned is a state, not an action: a quiet orange glyph, no filled square. */
+.saved-route-actions .route-pin-btn.pinned {
+  color: var(--accent);
+}
+
+.route-row-menu {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  min-width: 196px;
+  padding: 5px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  animation: popIn 130ms var(--ease);
+}
+
+.route-row-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-900);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.route-row-menu button:hover:not(:disabled) {
+  background: var(--ink-50);
+}
+
+.route-row-menu button:disabled {
+  color: var(--ink-400);
+  cursor: not-allowed;
+}
+
+.route-row-menu button .pro-badge {
+  margin-left: auto;
+}
+
+.route-row-menu button.danger {
+  color: var(--danger, #dc2626);
+}
+
+.route-row-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-hairline);
 }
 
 .spin-icon {
@@ -3147,12 +3288,13 @@ a,
   height: 34px;
 }
 
-/* Folder chips and sport/distance selects share one row. Chips scroll
-   horizontally when there are many folders; the selects never wrap. */
+/* Folder chips get their own full-width row (scrolling, with edge fades); the sport and
+   distance selects, the result count and Clear sit on the row below. */
 .library-filter-bar {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -3160,11 +3302,13 @@ a,
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 1px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+  padding-inline: 2px 22px;
 }
 
 .library-chips::-webkit-scrollbar {
@@ -3175,13 +3319,13 @@ a,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-hairline);
   background: var(--surface-solid);
-  color: var(--ink-600);
-  font-size: 12px;
+  color: var(--ink-700);
+  font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -3203,18 +3347,15 @@ a,
 .library-filter-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  flex-shrink: 0;
 }
 
-/* Narrow phones: Pinned shows as a pin icon so the chips and both selects fit one row. */
-@media (max-width: 440px) {
-  .library-chip-label-optional {
-    display: none;
-  }
-  .library-chip:has(.library-chip-label-optional) {
-    padding: 0 9px;
-  }
+.library-result-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-600);
+  white-space: nowrap;
 }
 
 .library-select {
@@ -3241,9 +3382,18 @@ a,
   white-space: nowrap;
 }
 
+.route-tag {
+  /* Tags: outlined pills. Folders: icon + square-ish chip, so the two never read as the same thing. */
+  background: transparent;
+  border: 1px solid var(--ink-200);
+}
+
 .route-tag.folder {
-  background: var(--accent-soft);
-  color: var(--accent);
+  gap: 4px;
+  border-radius: 5px;
+  border-color: transparent;
+  background: var(--ink-100);
+  color: var(--ink-800);
 }
 
 .route-tag.unsynced {
@@ -3379,11 +3529,7 @@ a,
   font-size: 13.5px;
 }
 
-@media (max-width: 440px) {
-  .routes-import-label {
-    display: none;
-  }
-}
+
 
 /* ---------- Heatmap (launcher, drawer, map cursor) ---------- */
 
@@ -3407,15 +3553,15 @@ a,
   position: absolute;
   top: 72px;
   right: 14px;
-  bottom: 14px;
+  /* Content-sized, scrolling inside when taller than the screen. */
+  max-height: calc(100dvh - 86px);
   width: 356px;
   max-width: calc(100vw - 28px);
   z-index: 30;
   display: flex;
   flex-direction: column;
-  background: var(--surface-glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  /* Solid: the route and map behind made the small print hard to read. */
+  background: var(--surface-solid);
   border: 1px solid var(--border-hairline);
   border-radius: 16px;
   box-shadow: var(--shadow-float);
@@ -3441,8 +3587,11 @@ a,
 }
 
 .heatmap-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   padding: 4px 16px 16px;
   font-size: 13px;
   color: var(--ink-800);
@@ -3799,7 +3948,7 @@ a,
   align-self: stretch;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .heatmap-launcher {
     right: 10px;
   }
@@ -4093,7 +4242,7 @@ a,
   z-index: 22;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .loop-panel {
     top: auto;
     left: 8px;
@@ -4107,5 +4256,768 @@ a,
   .loop-pick-banner {
     top: auto;
     bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ---------- Sign-in (email + code) ---------- */
+
+/* A disabled primary reads as neutral, not as a washed-out orange that still looks tappable. */
+.hud-btn.primary:disabled {
+  opacity: 1;
+  background: var(--ink-100, #e5e7eb);
+  border-color: var(--ink-100, #e5e7eb);
+  color: var(--ink-500);
+  box-shadow: none;
+}
+
+.signin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.signin-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-950);
+}
+
+.signin-head-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.signin-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-800);
+}
+
+.signin-row {
+  display: flex;
+  gap: 8px;
+}
+
+.signin-row .text-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+}
+
+.signin-row .hud-btn {
+  height: 40px;
+  flex-shrink: 0;
+}
+
+.signin-code-input {
+  letter-spacing: 0.18em;
+  font-weight: 600;
+}
+
+.text-input.invalid,
+.text-input[aria-invalid='true'] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.signin-error {
+  font-size: 12.5px;
+  color: var(--danger);
+}
+
+.signin-resend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  font-size: 12.5px;
+  color: var(--ink-600);
+}
+
+.hud-btn.signin-link-btn {
+  height: 28px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent-strong, var(--accent));
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.hud-btn.signin-link-btn:disabled {
+  opacity: 1;
+  color: var(--ink-500);
+  font-weight: 500;
+}
+
+/* Phones: the email gets the full width and the button sits underneath it. */
+@media (max-width: 600px) {
+  .signin-row.stack-narrow {
+    flex-direction: column;
+  }
+  .signin-row.stack-narrow .hud-btn {
+    justify-content: center;
+  }
+}
+
+/* ---------- Export dialog ---------- */
+
+/* Section label with its helper text on its own line, so they never run together. */
+.field-label.export-section-label {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.export-options-note {
+  padding: 2px 0;
+}
+
+.garmin-manage-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+/* ---------- Routing failure banner ---------- */
+
+.routing-failure-wrap {
+  width: min(560px, calc(100vw - 24px));
+  justify-content: center;
+}
+
+.status-banner.routing-failure-banner {
+  border-radius: 14px;
+  padding: 8px 10px 8px 12px;
+  line-height: 1.4;
+  align-items: center;
+}
+
+.status-banner.routing-failure-banner button {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  font-size: 12.5px;
+}
+
+/* Settings: plan summary row. Wraps under the text on narrow screens instead of squeezing it. */
+.account-plan-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 12px;
+}
+.account-plan-card > div:first-child {
+  flex: 1 1 180px;
+}
+.hud-btn.account-plan-btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .hide-narrow {
+    display: none;
+  }
+}
+
+/* Comment thread: labelled Resolve, Delete tucked into a menu, bottom sheet on touch layouts. */
+.hud-btn.comment-resolve-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  gap: 5px;
+}
+.hud-btn.comment-resolve-btn.resolved {
+  color: var(--success);
+}
+.comment-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 2;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  box-shadow: var(--shadow-modal);
+}
+.comment-more-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink-800);
+  cursor: pointer;
+  text-align: left;
+}
+.comment-more-menu button:hover {
+  background: var(--ink-50);
+}
+.comment-more-menu button.danger {
+  color: var(--danger);
+}
+@media (max-width: 900px) {
+  .comment-popover {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    width: auto;
+    max-width: none;
+    z-index: 60;
+  }
+  .comment-popover .comment-messages {
+    max-height: 40vh;
+  }
+}
+
+.spice-divider.spice-divider-strong {
+  height: 6px;
+  margin: 8px -6px;
+  background: var(--ink-50);
+  border-top: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.spice-popover > .spice-section-head:first-child {
+  padding-top: 6px;
+}
+
+/* Phone "More" menu: small group labels and a red destructive row. */
+.mobile-tool-popover .mobile-more-label {
+  width: 100%;
+  padding: 6px 8px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+.mobile-tool-popover .mobile-more-label:first-child {
+  padding-top: 2px;
+}
+.hud-btn.menu-danger,
+.hud-btn.menu-danger svg {
+  color: var(--danger);
+}
+
+/* Phone Layers sheet: map style is a radio list (dot + label), overlays are switches. */
+.layer-radio-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.layer-radio-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--ink-800);
+  cursor: pointer;
+  text-align: left;
+}
+.layer-radio-row.selected {
+  font-weight: 600;
+  color: var(--ink-950);
+}
+.layer-radio-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink-300);
+  flex-shrink: 0;
+}
+.layer-radio-row.selected .layer-radio-dot {
+  border: 5px solid var(--accent);
+}
+.mobile-tool-popover .spice-toggle-row {
+  width: 100%;
+}
+
+/* An open map menu sits above the heatmap button, and the desktop overlays popover
+   would otherwise hide the zoom buttons under it. */
+body:has(.mobile-tool-popover) .heatmap-launcher,
+body:has(.mobile-tool-popover) #heatmap-open-btn {
+  visibility: hidden;
+}
+.right-map-controls:has(.map-display-popover) .hud-stack {
+  visibility: hidden;
+}
+
+.app-menu-route-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.app-menu-route-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.app-menu-current-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  /* Full width on phones, so map controls don't peek out beside the menu, and no second
+     copy of the avatar that is already in the top bar. */
+  .app-menu-sheet {
+    width: auto;
+    right: var(--menu-gutter, 10px);
+  }
+  .app-menu-avatar {
+    display: none;
+  }
+}
+
+/* Share: who-can-edit as a two-option radio list. */
+.share-access-group {
+  display: flex;
+  flex-direction: column;
+}
+.layer-radio-row.share-access-row {
+  align-items: flex-start;
+  padding: 8px 10px;
+}
+.share-access-row .layer-radio-dot,
+.share-access-row .spin-icon {
+  margin-top: 2px;
+}
+.share-access-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.share-access-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.share-access-sub {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-500);
+}
+
+/* Route options read as tabs (tinted, with a colour dot); the actions after the divider are
+   quiet ghost buttons, so the two never look like the same kind of thing. */
+.variant-chip:not(.active) {
+  background: var(--ink-50);
+  border-color: var(--border-hairline);
+}
+.variant-action-btn,
+.spice-btn,
+.chaos-btn {
+  font-weight: 500;
+  color: var(--ink-500);
+  background: transparent;
+}
+.variant-action-btn.open {
+  background: var(--surface-elevated);
+  color: var(--ink-950);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+/* Desktop left rail: an instant label beside each icon (the native title tooltip is slow). */
+@media (hover: hover) and (pointer: fine) {
+  .left-tools .hud-btn[data-tip] {
+    position: relative;
+  }
+  .left-tools .hud-btn[data-tip]:hover::after,
+  .left-tools .hud-btn[data-tip]:focus-visible::after {
+    content: attr(data-tip);
+    position: absolute;
+    left: calc(100% + 10px);
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--surface-inverse);
+    color: var(--ink-on-inverse);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: pre;
+    pointer-events: none;
+    z-index: 40;
+  }
+}
+/* A tool panel that is open: quiet accent, not the black "on" fill. */
+.hud-btn.pressed {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Wayline Pro dialog: features grouped under small headings; the one that opened it is marked. */
+.pro-feature-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pro-feature-group-head {
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+.pro-feature-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pro-feature-group li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 6px;
+  margin: 0 -6px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-800);
+}
+.pro-feature-group li svg {
+  color: var(--success);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.pro-feature-group li.highlighted {
+  background: var(--accent-soft);
+  color: var(--ink-950);
+  font-weight: 600;
+}
+.pro-feature-group li.highlighted svg {
+  color: var(--accent);
+}
+.upgrade-terms-note {
+  padding: 10px 20px 0;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-500);
+  text-align: right;
+}
+.upgrade-terms-note {
+  background: var(--ink-50);
+}
+.upgrade-terms-note + .modal-footer {
+  border-top: 0;
+  padding-top: 8px;
+}
+
+/* Loop generator */
+.segmented.loop-start-seg {
+  width: 100%;
+}
+.loop-start-seg .seg-item {
+  flex: 1;
+  justify-content: center;
+}
+.loop-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -4px;
+}
+.loop-chip.small {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.loop-pref-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.loop-pref-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.loop-pref-group-label {
+  width: 56px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--ink-500);
+}
+.loop-card.highlight {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface-elevated));
+}
+
+/* Long dialogs: the title and the action buttons stay in view while the body scrolls. */
+.modal-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-solid);
+}
+.modal-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+.import-group-head {
+  margin-bottom: -6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+
+/* Terms and Privacy: easier-to-read body text and an "On this page" list. */
+.privacy-section p,
+.privacy-section li {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--ink-800);
+}
+@media (max-width: 600px) {
+  .privacy-section p,
+  .privacy-section li {
+    font-size: 14.5px;
+  }
+}
+.legal-toc {
+  margin: 4px 0 18px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--ink-50);
+  border: 1px solid var(--border-hairline);
+}
+.legal-toc-title {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+.legal-toc ol {
+  margin: 0;
+  padding-left: 20px;
+  columns: 2;
+  column-gap: 24px;
+  font-size: 13.5px;
+  line-height: 1.8;
+}
+@media (max-width: 600px) {
+  .legal-toc ol {
+    columns: 1;
+  }
+}
+.legal-toc a,
+.legal-crosslink a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.legal-crosslink {
+  margin: -8px 0 14px;
+  font-size: 13px;
+  color: var(--ink-500);
+}
+.privacy-section h2 {
+  scroll-margin-top: 16px;
+}
+.legal-summary {
+  margin-top: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--ink-50);
+  border: 1px solid var(--border-hairline);
+}
+.legal-summary-title {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+.legal-summary ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.privacy-section .legal-summary li {
+  margin: 2px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.legal-summary a {
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.loading-screen {
+  position: relative;
+}
+.loading-card {
+  position: relative;
+  z-index: 1;
+}
+.loading-skeleton .sk {
+  position: absolute;
+  border-radius: 16px;
+  background: var(--surface-glass);
+  border: 1px solid var(--border-hairline);
+  opacity: 0.7;
+  animation: skPulse 1.6s ease-in-out infinite;
+}
+.loading-skeleton .sk-top-left {
+  top: 12px;
+  left: 12px;
+  width: min(300px, 55vw);
+  height: 52px;
+}
+.loading-skeleton .sk-top-right {
+  top: 12px;
+  right: 12px;
+  width: min(220px, 35vw);
+  height: 52px;
+}
+.loading-skeleton .sk-bottom {
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(620px, calc(100vw - 24px));
+  height: 64px;
+}
+@keyframes skPulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-skeleton .sk {
+    animation: none;
+  }
+}
+
+/* Start and finish differ by shape, not only colour: a play mark for the start, a chequered
+   flag for the finish. On a loop the finish sits beside the start instead of under it. */
+.waypoint-marker.start,
+.waypoint-marker.end {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.waypoint-marker.start::after {
+  content: '';
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border-left: 6px solid #fff;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+.waypoint-marker.end {
+  background:
+    conic-gradient(#0f172a 25%, #fff 0 50%, #0f172a 0 75%, #fff 0) 0 0 / 7px 7px;
+}
+.waypoint-marker.end-on-start {
+  transform: translate(11px, -11px);
+}
+.waypoint-marker.end-on-start:hover {
+  transform: translate(11px, -11px) scale(1.25);
+}
+.waypoint-marker.end-on-start:active {
+  transform: translate(11px, -11px) scale(1.3);
+}
+
+/* Elevation chart: distance ticks and a key when alternatives are drawn. */
+.elevation-axis .axis-tick {
+  bottom: 0;
+  transform: translateX(-50%);
+  background: transparent;
+  color: var(--ink-400);
+}
+.elevation-legend {
+  position: absolute;
+  top: 4px;
+  right: 18px;
+  display: flex;
+  gap: 10px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--surface-glass-strong);
+  font-size: 10.5px;
+  color: var(--ink-600);
+  pointer-events: none;
+}
+.elevation-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.elevation-legend .legend-solid {
+  width: 12px;
+  height: 2.5px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.elevation-legend .legend-dashed {
+  width: 12px;
+  height: 0;
+  border-top: 2px dashed currentColor;
+  flex-shrink: 0;
+}
+
+@supports (field-sizing: content) {
+  .title-input {
+    field-sizing: content;
+    width: auto;
+  }
+}
+@media (max-width: 900px) {
+  .title-input {
+    field-sizing: fixed;
+    width: auto;
   }
 }

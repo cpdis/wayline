@@ -252,6 +252,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
   const dirty = settingsDirty(heatmap);
   const crew = heatmap.crew;
   const hasData = counts.total > 0 || heatmap.zones.length > 0;
+  const emptyState = counts.total === 0 && heatmap.loadState !== 'loading' && heatmap.loadState !== 'error';
 
   return (
     <section className="heatmap-panel" id="heatmap-panel" aria-label="Heatmap">
@@ -292,7 +293,10 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                           : `${n(counts.total)} activities · ${n(Math.round(counts.distanceMeters / 1000))} km`}
                   </div>
                 </div>
-                <Switch id="heatmap-toggle-personal" label="Show my heatmap" checked={heatmap.showPersonal} onChange={setShowPersonal} />
+                {/* Nothing to switch on before the first import: keep the empty state to the import step. */}
+                {!emptyState && (
+                  <Switch id="heatmap-toggle-personal" label="Show my heatmap" checked={heatmap.showPersonal} onChange={setShowPersonal} />
+                )}
               </div>
 
               {counts.total > 0 && (
@@ -361,9 +365,9 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                     )}
                   </div>
                   <div className="field-hint">
-                    Files are read in your browser and never uploaded. Wayline stores only a simplified line, the
-                    sport and the date of each activity, with your privacy zones already cut out. No heart rate, no
-                    pace. Up to {n(MAX_TRACKS_PER_USER)} activities.
+                    Your files are read in this browser and never uploaded. Wayline keeps only a simplified line, the
+                    sport and the date of each activity, with your privacy zones cut out first. No heart rate or pace.
+                    Up to {n(MAX_TRACKS_PER_USER)} activities.
                     {!isPro && hasData && ' Your plan has ended: you can still view and delete what you imported.'}
                   </div>
                 </>
@@ -403,8 +407,8 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                 <MapPin size={13} /> Privacy zones
               </div>
               <div className="field-hint">
-                Everything inside a zone is cut from every track before it leaves this browser, and tracks are never
-                joined across a zone. Add your home and anywhere else you start from.
+                Anything inside a zone is removed from your tracks before they leave this browser. Add your home and
+                anywhere else you often start from.
               </div>
               {heatmap.draftZones.map((zone, index) => (
                 <div className="heatmap-zone" key={`${zone.lat},${zone.lng},${index}`}>
@@ -486,7 +490,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
             </div>
 
             {/* Crew */}
-            {crew.roomId && (
+            {crew.roomId && (!emptyState || heatmap.sharing.on) && (
               <div className="heatmap-section">
                 <div className="heatmap-section-title">
                   <Users size={13} /> Crew heatmap
@@ -584,6 +588,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
             )}
 
             {/* Delete */}
+            {hasData && (
             <div className="heatmap-section heatmap-danger">
               {confirmDelete ? (
                 <>
@@ -618,6 +623,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                 </button>
               )}
             </div>
+            )}
           </>
         )}
       </div>
