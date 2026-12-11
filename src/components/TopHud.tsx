@@ -82,9 +82,11 @@ export const TopHud = memo(function TopHud({
   const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
   const dotClass = !isOnline
     ? 'offline'
-    : transportMode !== 'local' && connectionState === 'connected'
-      ? 'connected'
-      : 'connecting';
+    : transportMode === 'local'
+      ? 'local'
+      : connectionState === 'connected'
+        ? 'connected'
+        : 'connecting';
 
   const syncLabel = !isOnline
     ? 'Offline'
@@ -103,7 +105,7 @@ export const TopHud = memo(function TopHud({
           type="button"
           className="app-menu-btn"
           onClick={onToggleMenu}
-          title={isCloudSynced ? 'Menu: my routes, settings · Cloud synced' : 'Menu: my routes, settings'}
+          title={`Menu: my routes, settings · ${syncLabel}${isCloudSynced ? ' · Routes synced' : ''}`}
           aria-label="Menu: my routes and settings"
           aria-haspopup="dialog"
           aria-expanded={menuOpen}
@@ -118,7 +120,11 @@ export const TopHud = memo(function TopHud({
               className="brand-mark-img"
               aria-hidden="true"
             />
-            {isCloudSynced && <span className="brand-sync-pip" aria-hidden="true" />}
+            {/* Connection status lives on the logo: green when live, pulsing amber while
+                connecting, red when offline. Local-only rooms show no dot. */}
+            {dotClass !== 'local' && (
+              <span className={`brand-sync-pip sync-dot ${dotClass}`} aria-hidden="true" />
+            )}
           </span>
           {/* Points right when closed; CSS turns it down while the menu is open. */}
           <ChevronRight size={14} strokeWidth={2.2} className="app-menu-btn-icon" />
@@ -285,11 +291,8 @@ export const TopHud = memo(function TopHud({
           })}
         </div>
 
-        <div className="hud-divider hide-sm" />
-
-        <span id="sync-status" className="hud-status" role="status" title={`Status: ${syncLabel}`}>
-          <span className={`sync-dot ${dotClass}`} />
-          <span className="hide-sm">{dotClass === 'connected' ? 'Live' : dotClass === 'offline' ? 'Offline' : 'Sync'}</span>
+        <span id="sync-status" className="visually-hidden" role="status">
+          {syncLabel}
         </span>
 
         <ShareControl onCopyShareLink={onCopyShareLink} onNotify={onNotify} />

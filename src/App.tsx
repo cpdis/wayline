@@ -229,7 +229,6 @@ function RouteStudioWorkspace({
     comments,
     sharedSegments,
     transportMode,
-    connectionState,
     role,
   } = useRoomDocument();
   const { updatePresence, cacheSegments, undo, redo } = useRoomActions();
@@ -1144,6 +1143,8 @@ function RouteStudioWorkspace({
         onOpenRoutes={handleOpenRoutes}
         onOpenSettings={handleOpenSetup}
         onSignOut={handleMenuSignOut}
+        onImportFile={canImport ? setImportFile : undefined}
+        hasRoute={waypoints.length >= 2}
       />
 
       <ElevationDrawer
@@ -1202,10 +1203,14 @@ function RouteStudioWorkspace({
               themePreference={theme.preference}
               systemTheme={theme.systemTheme}
               onChangeTheme={theme.setPreference}
-              transportMode={transportMode}
-              connectionState={connectionState}
               onSaveProfile={handleSaveProfileWithToast}
               welcomeMode={setupWelcomeMode}
+              userEmail={savedRoutes.user?.email ?? null}
+              isCloudEnabled={savedRoutes.isCloudEnabled}
+              onSendMagicLink={savedRoutes.sendMagicLink}
+              onVerifyEmailCode={savedRoutes.verifyEmailCode}
+              onSignOut={handleMenuSignOut}
+              onNotify={showToast}
             />
           )}
 

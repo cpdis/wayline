@@ -1971,6 +1971,15 @@ a,
   justify-content: center;
 }
 
+/* Desktop: Spice and Vote open centred under their own button (VariantBar sets --pop-x). */
+@media (min-width: 901px) {
+  .spice-popover.anchored {
+    right: auto;
+    left: var(--pop-x, 50%);
+    translate: -50% 0;
+  }
+}
+
 @media (max-width: 900px) {
   /* Centre with `translate`, not `transform`: popIn animates `transform`, which would drop the
      centring for the length of the animation, so the popover first drew off the right edge, the
@@ -2119,17 +2128,15 @@ a,
     max-width: 760px;
     bottom: 62px;
   }
-  .right-map-controls {
-    bottom: 216px;
-  }
+  /* --drawer-clear is set by ElevationDrawer: the distance from the container's bottom to
+     the drawer's top edge, whatever the drawer's current height. */
+  .right-map-controls,
   .right-map-controls.drawer-collapsed {
-    bottom: 132px;
+    bottom: calc(var(--drawer-clear, 216px) + 10px);
   }
-  .empty-hint {
-    bottom: 262px;
-  }
+  .empty-hint,
   .empty-hint.drawer-collapsed {
-    bottom: 180px;
+    bottom: calc(var(--drawer-clear, 216px) + 10px + var(--hint-lift, 0px));
   }
 }
 
@@ -2278,22 +2285,22 @@ a,
   .left-tools {
     left: 10px;
     top: auto;
-    bottom: calc(158px + env(safe-area-inset-bottom));
+    bottom: calc(var(--drawer-clear, 146px) + 10px);
     transform: none;
     transition: bottom 200ms var(--ease);
   }
   .left-tools.drawer-collapsed {
-    bottom: calc(74px + env(safe-area-inset-bottom));
+    bottom: calc(var(--drawer-clear, 62px) + 10px);
   }
   .right-map-controls {
     right: 10px;
     top: auto;
-    bottom: calc(158px + env(safe-area-inset-bottom));
+    bottom: calc(var(--drawer-clear, 146px) + 10px);
     transform: none;
     transition: bottom 200ms var(--ease);
   }
   .right-map-controls.drawer-collapsed {
-    bottom: calc(74px + env(safe-area-inset-bottom));
+    bottom: calc(var(--drawer-clear, 62px) + 10px);
   }
   .left-tools .hud-stack,
   .right-map-controls .hud-stack {
@@ -2375,7 +2382,7 @@ a,
   .empty-hint,
   .empty-hint.drawer-collapsed {
     /* Above the undo / layers row, which sits just above the stats bar. */
-    bottom: calc(118px + env(safe-area-inset-bottom));
+    bottom: calc(var(--drawer-clear, 62px) + 56px);
     white-space: normal;
     text-align: center;
     max-width: calc(100vw - 48px);
@@ -2403,7 +2410,7 @@ a,
 
   .toast {
     top: auto;
-    bottom: calc(112px + env(safe-area-inset-bottom));
+    bottom: calc(var(--drawer-clear, 62px) + 50px);
     right: 50%;
     transform: translateX(50%);
     max-width: calc(100vw - 28px);
@@ -3213,15 +3220,6 @@ a,
 }
 
 /* ---------- Mobile-Native Touch & Reduced-Motion Polish (aiforui.dev) ---------- */
-
-@media (pointer: coarse) {
-  /* Prevent iOS Safari viewport auto-zoom when focusing modal/comment inputs */
-  .text-input,
-  .comment-reply-input,
-  .variant-rename-input {
-    font-size: 16px;
-  }
-}
 
 @media (hover: none) {
   /* Prevent sticky :hover states after releasing a tap on touch devices */
@@ -5025,18 +5023,6 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   }
 }
 
-/* iOS Safari zooms the whole page when a text field under 16px gets focus, and the map takes the
-   pinch that would zoom back out. Every text field is at least 16px on touch screens. */
-@media (pointer: coarse) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
-      [type="file"]
-    ),
-  textarea,
-  select {
-    font-size: 16px !important;
-  }
-}
-
 /* Phone: map credits (i) sit inside the locate/layers pill (moved there by MapCanvas). */
 .map-attrib-slot {
   position: relative;
@@ -5074,4 +5060,325 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 }
 .map-attrib-slot .maplibregl-ctrl-attrib-button {
   opacity: 0.55;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.app-menu-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Heatmap and pace card: separated from the route list above and the account rows below. */
+.app-menu-tools {
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+.app-menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+  background: transparent;
+}
+.app-menu-item .pro-badge {
+  margin-left: auto;
+}
+
+/* Heatmap launcher: labelled on wide screens so it reads as a feature, not a stray icon. */
+.heatmap-launcher-btn {
+  gap: 6px;
+  padding: 0 11px 0 9px;
+  font-size: 13px;
+}
+@media (max-width: 900px) {
+  .heatmap-launcher-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .heatmap-launcher-label {
+    display: none;
+  }
+}
+
+/* Sign-in (SignInForm): quiet text links under the code, the same at every width. */
+.signin-head-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.signin-head-text strong {
+  font-weight: 600;
+}
+.signin-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 12.5px;
+  color: var(--ink-400);
+}
+.signin-text-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+.signin-text-btn:disabled {
+  color: var(--ink-500);
+  font-weight: 500;
+  cursor: default;
+}
+.signin-text-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Touch screens: a little larger text and taller fields than desktop, without the 16px jump. */
+@media (pointer: coarse) {
+  .text-input {
+    font-size: 14px;
+  }
+  .signin-row .text-input,
+  .signin-row .hud-btn {
+    height: 44px;
+  }
+}
+
+/* My routes header: the count pill sits on the title's centre line. */
+.status-pill.routes-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  line-height: 1;
+  font-size: 11.5px;
+}
+
+/* Plan next to the signed-in email in My routes. */
+.sync-email-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.plan-chip {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: var(--ink-100, #f1f5f9);
+  color: var(--ink-600);
+}
+.plan-chip.pro {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Library: folder chips and the sport / distance dropdowns share one row where there's room. */
+@media (min-width: 601px) {
+  .library-filter-bar {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .library-filter-bar .library-chips {
+    flex: 1 1 160px;
+  }
+  .library-filter-bar .library-filter-row {
+    flex: 0 1 auto;
+    justify-content: flex-end;
+  }
+}
+
+/* ---------- Settings (SetupModal) ---------- */
+
+.profile-avatar-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  font-size: 15px;
+}
+.profile-avatar-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.profile-avatar-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-solid);
+  color: var(--ink-700);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+}
+.profile-avatar-btn:hover .profile-avatar-badge {
+  color: var(--accent);
+}
+.profile-name-row .text-input {
+  height: 40px;
+}
+
+.profile-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settings-row-label,
+.settings-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-800);
+}
+
+.settings-account {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-hairline);
+}
+.settings-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-account-email {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  color: var(--ink-950);
+}
+
+.account-plan {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+/* Text-style action: starts at the same left edge as the text above it. */
+.settings-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.settings-link-btn.muted {
+  font-weight: 500;
+  color: var(--ink-500);
+}
+.settings-link-btn:hover {
+  text-decoration: underline;
+}
+.settings-link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.settings-link-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.settings-account .signin-form {
+  gap: 6px;
+}
+
+.app-menu-head-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.app-menu-head-link svg {
+  color: var(--ink-400);
+}
+.app-menu-head-link:hover {
+  background: var(--ink-50);
+  color: var(--ink-950);
+}
+.app-menu-head-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* iPad portrait and other wide touch layouts: the first-run hint sits in the same row as the
+   undo and locate pills, the same height, so all three share one centre line. */
+@media (min-width: 600px) and (max-width: 900px) {
+  .empty-hint,
+  .empty-hint.drawer-collapsed {
+    bottom: calc(var(--drawer-clear, 62px) + 10px);
+    box-sizing: border-box;
+    height: 40px;
+    padding-block: 0;
+    white-space: nowrap;
+  }
+}
+
+/* Stacked sign-in row on phones: the field keeps its own height instead of flexing to zero. */
+@media (max-width: 600px) {
+  .signin-row.stack-narrow .text-input {
+    flex: none;
+  }
+}
+/* Phones: the stats need the room, so the drawer button just says "Pace". */
+@media (max-width: 600px) {
+  .pace-launch-card-word {
+    display: none;
+  }
 }

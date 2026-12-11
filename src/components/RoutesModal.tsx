@@ -4,7 +4,6 @@ import type { User } from '@supabase/supabase-js';
 import {
   Bike,
   Check,
-  Cloud,
   CloudOff,
   Copy,
   FileUp,
@@ -12,7 +11,6 @@ import {
   Footprints,
   Link2,
   LogOut,
-  Mail,
   MoreHorizontal,
   Pin,
   Plus,
@@ -27,7 +25,6 @@ import type { DistanceUnit, Sport } from '../types/route';
 import {
   DEFAULT_LIBRARY_FILTER,
   MAX_FOLDER_LENGTH,
-  OTP_CODE_LENGTH,
   distanceBuckets,
   filterSavedRoutes,
   listFolders,
@@ -41,6 +38,7 @@ import { formatDistance, formatElevation } from '../lib/geo';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
+import { SignInForm } from './SignInForm';
 
 /** Per the plan's tier table, Duplicate is part of the Pro route library. Flip to make it free. */
 const DUPLICATE_IS_PRO = true;
@@ -73,25 +71,6 @@ interface RoutesModalProps {
   onNotify: (message: string) => void;
 }
 
-const RESEND_COOLDOWN_MS = 30_000;
-
-/** Auth errors come back as raw provider strings ("Token has expired or is invalid"). */
-function friendlyCodeError(raw: string): string {
-  if (/rate|too many|security purposes/i.test(raw)) return 'Too many tries. Wait a minute, then try again.';
-  if (/expired|invalid|token|otp/i.test(raw)) {
-    return "That code didn't work or has expired. Check the digits, or send a new code.";
-  }
-  if (/network|fetch|failed to/i.test(raw)) return "Couldn't reach the sign-in service. Check your connection and try again.";
-  return raw;
-}
-
-function friendlySendError(raw: string): string {
-  if (/rate|too many|security purposes/i.test(raw)) return 'A code was sent very recently. Wait a minute, then try again.';
-  if (/invalid.*email|email.*invalid|valid email/i.test(raw)) return 'That email address doesn\'t look right.';
-  if (/network|fetch|failed to/i.test(raw)) return "Couldn't reach the sign-in service. Check your connection and try again.";
-  return raw;
-}
-
 export function RoutesModal({
   open,
   onClose,
@@ -116,21 +95,9 @@ export function RoutesModal({
   onRefreshCloud,
   onNotify,
 }: RoutesModalProps) {
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  const [sentToEmail, setSentToEmail] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [codeStep, setCodeStep] = useState(false);
   const [filter, setFilter] = useState<RouteLibraryFilter>(DEFAULT_LIBRARY_FILTER);
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
-  const [resendAt, setResendAt] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-  const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000));
-  useEffect(() => {
-    if (resendAt <= Date.now()) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [resendAt]);
   const [menuRoomId, setMenuRoomId] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<React.CSSProperties>({});
@@ -210,63 +177,6 @@ export function RoutesModal({
     onClose();
   };
 
-  const handleSendLink = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setBusy(true);
-    try {
-      const res = await onSendMagicLink(email);
-      if (res.error) {
-        setAuthError(friendlySendError(res.error));
-      } else {
-        const clean = email.trim().toLowerCase();
-        setSentToEmail(clean);
-        setCode('');
-        setResendAt(Date.now() + RESEND_COOLDOWN_MS);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleResend = async () => {
-    if (!sentToEmail || resendIn > 0) return;
-    setAuthError(null);
-    setBusy(true);
-    try {
-      const res = await onSendMagicLink(sentToEmail);
-      if (res.error) {
-        setAuthError(friendlySendError(res.error));
-      } else {
-        setCode('');
-        setResendAt(Date.now() + RESEND_COOLDOWN_MS);
-        onNotify(`New code sent to ${sentToEmail}`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleVerifyCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!sentToEmail) return;
-    setAuthError(null);
-    setBusy(true);
-    try {
-      const res = await onVerifyEmailCode(sentToEmail, code);
-      if (res.error) {
-        setAuthError(friendlyCodeError(res.error));
-      } else {
-        setSentToEmail(null);
-        setEmail('');
-        setCode('');
-        onNotify('Signed in — your saved routes are now synced!');
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleCopyRoomLink = async (roomId: string) => {
     const shareUrl = `${window.location.origin}/r/${roomId}`;
     try {
@@ -292,7 +202,7 @@ export function RoutesModal({
             <Route size={17} style={{ color: 'var(--accent)' }} />
             <h2>My routes</h2>
             {routes.length > 0 && (
-              <span className="status-pill muted mono">{routes.length}</span>
+              <span className="status-pill muted mono routes-count">{routes.length}</span>
             )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -322,7 +232,6 @@ export function RoutesModal({
                 >
                   <FileUp size={14} />
                   <span className="routes-import-label">Import</span>
-                  {!isPro && <span className="pro-badge">Pro</span>}
                 </button>
               </>
             )}
@@ -375,6 +284,7 @@ export function RoutesModal({
                       }}
                     />
                     <div style={{ minWidth: 0 }}>
+                      <div className="sync-email-row">
                       <div
                         style={{
                           fontSize: 12.5,
@@ -386,6 +296,10 @@ export function RoutesModal({
                         }}
                       >
                         {user.email}
+                      </div>
+                      {billingAvailable && (
+                        <span className={`plan-chip ${isPro ? 'pro' : ''}`}>{isPro ? 'Pro' : 'Free'}</span>
+                      )}
                       </div>
                       <div className="field-hint">
                         {syncing
@@ -421,109 +335,14 @@ export function RoutesModal({
                     </button>
                   </div>
                 </div>
-              ) : sentToEmail ? (
-                <form onSubmit={handleVerifyCode} className="signin-form" noValidate>
-                  <div className="signin-head">
-                    <Mail size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                    <span className="signin-head-text">Code sent to {sentToEmail}</span>
-                    <button
-                      type="button"
-                      className="hud-btn signin-link-btn"
-                      onClick={() => {
-                        setSentToEmail(null);
-                        setAuthError(null);
-                      }}
-                    >
-                      Change email
-                    </button>
-                  </div>
-                  <label className="signin-label" htmlFor="otp-code-input">
-                    {OTP_CODE_LENGTH}-digit code from the email
-                  </label>
-                  <div className="signin-row">
-                    <input
-                      id="otp-code-input"
-                      className={`text-input mono signin-code-input ${authError ? 'invalid' : ''}`}
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={OTP_CODE_LENGTH}
-                      value={code}
-                      onChange={(e) => {
-                        setCode(e.target.value.replace(/\D+/g, ''));
-                        if (authError) setAuthError(null);
-                      }}
-                      placeholder={'12345678'.slice(0, OTP_CODE_LENGTH)}
-                      aria-invalid={authError ? true : undefined}
-                      aria-describedby={authError ? 'otp-error-text' : undefined}
-                    />
-                    <button
-                      id="verify-otp-btn"
-                      type="submit"
-                      className="hud-btn primary"
-                      disabled={busy || code.replace(/\s+/g, '').length < OTP_CODE_LENGTH}
-                    >
-                      <Check size={14} />
-                      <span>{busy ? 'Verifying…' : 'Verify'}</span>
-                    </button>
-                  </div>
-                  {authError && (
-                    <div id="otp-error-text" className="signin-error" role="alert">
-                      {authError}
-                    </div>
-                  )}
-                  <div className="signin-resend">
-                    <span>Didn&apos;t get it? Check spam, or</span>
-                    <button
-                      id="resend-otp-btn"
-                      type="button"
-                      className="hud-btn signin-link-btn"
-                      disabled={busy || resendIn > 0}
-                      onClick={() => void handleResend()}
-                    >
-                      {resendIn > 0 ? `send a new code in ${resendIn}s` : 'send a new code'}
-                    </button>
-                  </div>
-                </form>
               ) : (
-                <form onSubmit={handleSendLink} className="signin-form" noValidate>
-                  <div className="signin-head">
-                    <Cloud size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                    <span className="signin-head-text">Sync routes across phone &amp; desktop</span>
-                  </div>
-                  <div className="field-hint">
-                    No password needed. We&apos;ll email you an {OTP_CODE_LENGTH}-digit sign-in code.
-                    {!isPro && ` Free accounts sync up to ${savedRouteLimit ?? 10} routes.`}
-                  </div>
-                  <label className="signin-label" htmlFor="magic-link-email-input">
-                    Email address
-                  </label>
-                  <div className="signin-row stack-narrow">
-                    <input
-                      id="magic-link-email-input"
-                      type="email"
-                      className={`text-input ${authError ? 'invalid' : ''}`}
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      autoComplete="email"
-                      aria-invalid={authError ? true : undefined}
-                    />
-                    <button
-                      id="send-magic-link-btn"
-                      type="submit"
-                      className="hud-btn primary"
-                      disabled={busy || !email.trim()}
-                    >
-                      <Mail size={14} />
-                      <span>{busy ? 'Sending…' : 'Send code'}</span>
-                    </button>
-                  </div>
-                  {authError && (
-                    <div className="signin-error" role="alert">
-                      {authError}
-                    </div>
-                  )}
-                </form>
+                <SignInForm
+                  onSendMagicLink={onSendMagicLink}
+                  onVerifyEmailCode={onVerifyEmailCode}
+                  onNotify={onNotify}
+                  onCodeStepChange={setCodeStep}
+                  hint={!isPro ? `Free accounts sync up to ${savedRouteLimit ?? 10} routes.` : undefined}
+                />
               )}
             </div>
           )}
@@ -569,7 +388,7 @@ export function RoutesModal({
           )}
 
           {/* Saved Routes List (hidden while a sign-in code is being entered, to keep focus) */}
-          {sentToEmail && !user ? null : routes.length === 0 ? (
+          {codeStep && !user ? null : routes.length === 0 ? (
             <div className="info-box" style={{ textAlign: 'center', padding: '24px 16px' }}>
               <div style={{ fontWeight: 600, color: 'var(--ink-950)', marginBottom: 4 }}>
                 No saved routes yet

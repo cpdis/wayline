@@ -441,7 +441,7 @@ export const FloatingTools = memo(function FloatingTools({
 
         {/* Desktop: inline basemap pill */}
         <div
-          className="hud-pill hide-mobile-stack"
+          className="hud-pill basemap-pill hide-mobile-stack"
           title={`Basemap source: ${getActiveMapProviderLabel(basemap, apiKeys, isDark)}`}
         >
           <Layers size={13.5} style={{ marginLeft: 6, color: 'var(--ink-500)' }} />

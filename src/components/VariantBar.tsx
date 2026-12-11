@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useVotingAvailable, VotingControls } from './VotingControls';
 import {
   Bike,
@@ -108,6 +108,26 @@ export const VariantBar = memo(function VariantBar({
   const [spicingMode, setSpicingMode] = useState<SpiceMode | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const spiceAbortRef = useRef<AbortController | null>(null);
+
+  // Desktop: centre the Spice / Vote popover under the button that opened it (clamped to
+  // the screen). Phones centre it on the screen in CSS instead.
+  const [popX, setPopX] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (openMenu !== 'spice' && openMenu !== 'vote') return;
+    const wrap = wrapRef.current;
+    const btn = document.getElementById(openMenu === 'spice' ? 'spice-menu-btn' : 'vote-menu-btn');
+    if (!wrap || !btn) return;
+    const w = wrap.getBoundingClientRect();
+    const b = btn.getBoundingClientRect();
+    const half = 150;
+    const centre = Math.min(
+      Math.max(b.left + b.width / 2, half + 12),
+      window.innerWidth - half - 12,
+    );
+    setPopX(Math.round(centre - w.left));
+  }, [openMenu]);
+  const popStyle =
+    popX === null ? undefined : ({ '--pop-x': `${popX}px` } as CSSProperties);
 
   const spiceOpen = openMenu === 'spice';
   const modeOpen = openMenu === 'mode';
@@ -662,13 +682,23 @@ export const VariantBar = memo(function VariantBar({
       )}
 
       {voteOpen && (
-        <div className="spice-popover vote-popover" role="menu" aria-label="Voting on route options">
+        <div
+          className="spice-popover vote-popover anchored"
+          style={popStyle}
+          role="menu"
+          aria-label="Voting on route options"
+        >
           <VotingControls onNotify={onNotify} />
         </div>
       )}
 
       {spiceOpen && (
-        <div className="spice-popover" role="menu" aria-label="Routing preferences and route ideas">
+        <div
+          className="spice-popover anchored"
+          style={popStyle}
+          role="menu"
+          aria-label="Routing preferences and route ideas"
+        >
           <div className="spice-section-head">
             <span>Routing preferences</span>
             <span className="spice-section-hint">Apply as you draw</span>

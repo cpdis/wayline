@@ -1,24 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Check, Monitor, Moon, Sun, User, X } from 'lucide-react';
+import { Camera, Check, LogOut, Monitor, Moon, Sun, X } from 'lucide-react';
 import type { UserProfile } from '../types/route';
 import { prepareAvatarImage, removeAvatar, uploadAvatar, useAvatarService } from '../lib/avatar';
 import { COLLABORATOR_COLORS } from '../lib/config';
 import type { EffectiveTheme, ThemePreference } from '../lib/theme';
-import type { ConnectionState, SyncTransportMode } from '../sync/RoomContext';
 import { AccountPlanSection } from './AccountPlanSection';
 import { AvatarFace } from './AvatarFace';
+import { SignInForm } from './SignInForm';
 
 interface SetupModalProps {
   open: boolean;
   onClose: () => void;
   profile: UserProfile;
   themePreference: ThemePreference;
-  systemTheme: EffectiveTheme;
+  systemTheme?: EffectiveTheme;
   onChangeTheme: (pref: ThemePreference) => void;
-  transportMode: SyncTransportMode;
-  connectionState: ConnectionState;
   onSaveProfile: (profile: UserProfile) => void;
   welcomeMode?: boolean;
+  /** Signed-in email, or null. */
+  userEmail: string | null;
+  /** False where this host has no accounts (no sign-in section then). */
+  isCloudEnabled: boolean;
+  onSendMagicLink: (email: string) => Promise<{ error: string | null }>;
+  onVerifyEmailCode: (email: string, code: string) => Promise<{ error: string | null }>;
+  onSignOut: () => void;
+  onNotify: (message: string) => void;
 }
 
 export function SetupModal({
@@ -26,12 +32,15 @@ export function SetupModal({
   onClose,
   profile,
   themePreference,
-  systemTheme,
   onChangeTheme,
-  transportMode,
-  connectionState,
   onSaveProfile,
   welcomeMode = false,
+  userEmail,
+  isCloudEnabled,
+  onSendMagicLink,
+  onVerifyEmailCode,
+  onSignOut,
+  onNotify,
 }: SetupModalProps) {
   const [name, setName] = useState(profile.name);
   const [color, setColor] = useState(profile.color);
@@ -68,29 +77,6 @@ export function SetupModal({
   }, [open, welcomeMode]);
 
   if (!open) return null;
-
-  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
-  const statusTone: 'green' | 'yellow' | 'red' = !isOnline
-    ? 'red'
-    : transportMode !== 'local' && connectionState === 'connected'
-      ? 'green'
-      : 'yellow';
-
-  const statusText =
-    statusTone === 'green'
-      ? 'Connected'
-      : statusTone === 'red'
-        ? 'Offline'
-        : transportMode !== 'local'
-          ? 'Reconnecting…'
-          : 'This browser only';
-
-  const statusDotColor =
-    statusTone === 'green'
-      ? 'var(--success)'
-      : statusTone === 'red'
-        ? 'var(--danger)'
-        : 'var(--warning)';
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,6 +120,7 @@ export function SetupModal({
   };
 
   const photoRef = photo.state === 'ready' ? photo.avatar : null;
+  const canChangePhoto = !welcomeMode && photo.state === 'ready';
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -166,21 +153,30 @@ export function SetupModal({
             </p>
           )}
 
-          {/* Identity */}
+          {/* Identity: photo (tap to change), name, colour */}
           <div className="field-group">
-            <div className="field-label">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <User size={14} /> Name and color
-              </span>
-            </div>
             <div className="profile-name-row">
-              <div
-                className="profile-avatar-preview"
-                style={{ backgroundColor: color }}
-                aria-hidden="true"
-              >
-                <AvatarFace name={name || profile.name} avatar={photoRef} />
-              </div>
+              {canChangePhoto ? (
+                <button
+                  id="profile-photo-btn"
+                  type="button"
+                  className="profile-avatar-preview profile-avatar-btn"
+                  style={{ backgroundColor: color }}
+                  onClick={() => photoInputRef.current?.click()}
+                  disabled={photoBusy}
+                  title={photoRef ? 'Change photo' : 'Add a photo'}
+                  aria-label={photoRef ? 'Change photo' : 'Add a photo'}
+                >
+                  <AvatarFace name={name || profile.name} avatar={photoRef} />
+                  <span className="profile-avatar-badge" aria-hidden="true">
+                    {photoBusy ? <span className="spinner" style={{ width: 9, height: 9, borderWidth: 1.5 }} /> : <Camera size={11} strokeWidth={2.4} />}
+                  </span>
+                </button>
+              ) : (
+                <div className="profile-avatar-preview" style={{ backgroundColor: color }} aria-hidden="true">
+                  <AvatarFace name={name || profile.name} avatar={photoRef} />
+                </div>
+              )}
               <input
                 ref={nameInputRef}
                 id="profile-name-input"
@@ -188,65 +184,48 @@ export function SetupModal({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Your name"
+                aria-label="Your name"
                 maxLength={32}
               />
             </div>
-            <div className="color-swatches" style={{ marginTop: 6 }}>
-              {COLLABORATOR_COLORS.map((swatch) => (
+            {canChangePhoto && (
+              <input
+                ref={photoInputRef}
+                id="profile-photo-input"
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={handlePickPhoto}
+              />
+            )}
+            <div className="profile-color-row">
+              <div className="color-swatches" role="group" aria-label="Your colour">
+                {COLLABORATOR_COLORS.map((swatch) => (
+                  <button
+                    key={swatch}
+                    type="button"
+                    className={`color-swatch ${color === swatch ? 'selected' : ''}`}
+                    style={{ backgroundColor: swatch }}
+                    onClick={() => setColor(swatch)}
+                    aria-label={`Select cursor color ${swatch}`}
+                    aria-pressed={color === swatch}
+                  >
+                    {color === swatch && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+                  </button>
+                ))}
+              </div>
+              {canChangePhoto && photoRef && (
                 <button
-                  key={swatch}
+                  id="profile-photo-remove-btn"
                   type="button"
-                  className={`color-swatch ${color === swatch ? 'selected' : ''}`}
-                  style={{ backgroundColor: swatch }}
-                  onClick={() => setColor(swatch)}
-                  aria-label={`Select cursor color ${swatch}`}
-                  aria-pressed={color === swatch}
-                >
-                  {color === swatch && <Check size={14} strokeWidth={3} aria-hidden="true" />}
-                </button>
-              ))}
-            </div>
-
-            {/* Profile photo: only where this host stores photos, and only for an account. */}
-            {!welcomeMode && photo.state === 'ready' && (
-              <div className="profile-photo-row">
-                <input
-                  ref={photoInputRef}
-                  id="profile-photo-input"
-                  type="file"
-                  accept="image/*"
-                  hidden
-                  onChange={handlePickPhoto}
-                />
-                <button
-                  id="profile-photo-btn"
-                  type="button"
-                  className="hud-btn"
-                  onClick={() => photoInputRef.current?.click()}
+                  className="settings-link-btn muted"
+                  onClick={handleRemovePhoto}
                   disabled={photoBusy}
                 >
-                  <Camera size={14} />
-                  <span>{photoBusy ? 'Saving…' : photoRef ? 'Change photo' : 'Add photo'}</span>
+                  Remove photo
                 </button>
-                {photoRef && (
-                  <button
-                    id="profile-photo-remove-btn"
-                    type="button"
-                    className="hud-btn"
-                    onClick={handleRemovePhoto}
-                    disabled={photoBusy}
-                  >
-                    Remove
-                  </button>
-                )}
-                {!photoRef && !photoError && (
-                  <span className="field-hint">Shown on your avatar to people you plan with.</span>
-                )}
-              </div>
-            )}
-            {!welcomeMode && photo.state === 'signed-out' && (
-              <div className="field-hint profile-photo-hint">Sign in from My routes to add a profile photo.</div>
-            )}
+              )}
+            </div>
             {photoError && (
               <div className="field-hint profile-photo-error" role="alert">
                 {photoError}
@@ -256,21 +235,13 @@ export function SetupModal({
 
           {!welcomeMode && (
             <>
-              {/* Appearance (3-state: System / Light / Dark) */}
-              <div className="field-group">
-                <div className="field-label">
-                  <span>Appearance</span>
-                  {themePreference === 'system' && (
-                    <span className="field-hint">
-                      System ({systemTheme === 'dark' ? 'Dark' : 'Light'})
-                    </span>
-                  )}
-                </div>
+              {/* Appearance (3-state: System / Light / Dark) on one row */}
+              <div className="settings-row">
+                <span className="settings-row-label">Appearance</span>
                 <div
                   className="segmented"
                   role="radiogroup"
                   aria-label="Color theme"
-                  style={{ width: '100%' }}
                 >
                   {(
                     [
@@ -288,7 +259,6 @@ export function SetupModal({
                         role="radio"
                         aria-checked={selected}
                         className={`seg-item ${selected ? 'active' : ''}`}
-                        style={{ flex: 1, justifyContent: 'center' }}
                         onClick={() => onChangeTheme(id)}
                       >
                         <Icon size={13.5} />
@@ -299,43 +269,44 @@ export function SetupModal({
                 </div>
               </div>
 
-              {/* Wayline Pro: plan and Manage subscription / Upgrade (hidden where billing is absent) */}
-              <AccountPlanSection />
-
-              {/* Minimal green / yellow / red service status indicator */}
-              <div
-                className="info-box"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '10px 12px',
-                }}
-              >
-                <span style={{ fontWeight: 500, color: 'var(--ink-800)' }}>Live collaboration</span>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 7,
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    color: 'var(--ink-800)',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: 9,
-                      height: 9,
-                      borderRadius: 999,
-                      backgroundColor: statusDotColor,
-                      boxShadow: `0 0 0 3px color-mix(in srgb, ${statusDotColor} 22%, transparent)`,
-                    }}
-                  />
-                  {statusText}
-                </span>
-              </div>
-
+              {/* Account: who you're signed in as and your plan, or sign in right here. */}
+              {isCloudEnabled && (
+                <div className="settings-account">
+                  <div className="settings-section-title">Account</div>
+                  {userEmail ? (
+                    <>
+                      <div className="settings-account-row">
+                        <span className="settings-account-email">{userEmail}</span>
+                        <button
+                          id="settings-sign-out-btn"
+                          type="button"
+                          className="settings-link-btn muted"
+                          onClick={() => {
+                            onSignOut();
+                            onClose();
+                          }}
+                        >
+                          <LogOut size={13} />
+                          <span>Sign out</span>
+                        </button>
+                      </div>
+                      <AccountPlanSection />
+                    </>
+                  ) : (
+                    <>
+                      <SignInForm
+                        title="Sign in"
+                        hint="Your routes sync across devices and you can add a profile photo."
+                        onSendMagicLink={onSendMagicLink}
+                        onVerifyEmailCode={onVerifyEmailCode}
+                        onNotify={onNotify}
+                      />
+                      <AccountPlanSection />
+                    </>
+                  )}
+                </div>
+              )}
+              {!isCloudEnabled && <AccountPlanSection />}
             </>
           )}
         </div>
