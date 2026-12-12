@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { reverseWaypoints } from '../lib/routeReverse';
 import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
 import type {
   Collaborator,
@@ -652,7 +653,7 @@ export function LocalRoomShell({
   );
 
   const reverseRoute = useCallback(() => {
-    updateTargetWaypoints((list) => (list.length < 2 ? list : [...list].reverse()));
+    updateTargetWaypoints((list) => (list.length < 2 ? list : reverseWaypoints(list)));
   }, [updateTargetWaypoints]);
 
   const makeOutAndBack = useCallback(() => {

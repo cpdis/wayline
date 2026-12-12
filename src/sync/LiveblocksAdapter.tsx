@@ -19,6 +19,7 @@ import {
 } from '@liveblocks/react/suspense';
 import '../liveblocks.config';
 import { RouteLockProvider } from './RouteLockProvider';
+import { reverseWaypoints } from '../lib/routeReverse';
 import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
 import type {
   Collaborator,
@@ -700,6 +701,14 @@ function LiveblocksBridge({
     if (variantId === MAIN_VARIANT_ID) {
       const order = ensureWaypointOrderList(storage);
       if (order.length < 2) return;
+      const map = storage.get('waypointsById');
+      const ids = Array.from({ length: order.length }, (_, i) => order.get(i)).filter((v): v is string => typeof v === 'string');
+      const list = ids.map((id) => map.get(id)).filter((w): w is Waypoint => Boolean(w));
+      if (list.length === order.length) {
+        for (const wp of reverseWaypoints(list)) {
+          if (map.get(wp.id)?.modeFromPrev !== wp.modeFromPrev) map.set(wp.id, wp);
+        }
+      }
       for (let i = 0; i < order.length - 1; i++) {
         order.move(order.length - 1, i);
       }
@@ -711,7 +720,7 @@ function LiveblocksBridge({
     if (!existing || existing.waypoints.length < 2) return;
     varMap.set(variantId, {
       ...existing,
-      waypoints: [...existing.waypoints].reverse(),
+      waypoints: reverseWaypoints(existing.waypoints),
     });
   }, []);
 

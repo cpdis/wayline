@@ -19,6 +19,7 @@ import type {
 } from '../../types/route';
 import { isValidComment, isValidSegment, isValidVariant } from '../../../shared/roomRecords';
 import { createId } from '../../lib/config';
+import { reverseWaypoints } from '../../lib/routeReverse';
 import { deserializeSegment } from '../../lib/routing';
 import { MAIN_VARIANT_ID } from '../RoomContext';
 
@@ -484,15 +485,21 @@ export class RoomDocController {
     this.edit(() => {
       if (variantId === MAIN_VARIANT_ID) {
         // Y.Array has no move: delete and reinsert in one transaction (readers de-duplicate ids).
-        const order = this.roots.waypointOrder;
+        const { waypointOrder: order, waypointsById } = this.roots;
         const ids = orderedIds(order);
         if (ids.length < 2) return;
+        const list = ids.map((wpId) => waypointsById.get(wpId)).filter((w): w is Waypoint => Boolean(w));
+        if (list.length !== ids.length) return;
+        // Legs keep their routing mode, so each point's modeFromPrev moves with its leg.
+        for (const wp of reverseWaypoints(list)) {
+          if (waypointsById.get(wp.id)?.modeFromPrev !== wp.modeFromPrev) waypointsById.set(wp.id, wp);
+        }
         order.delete(0, order.length);
         order.push(ids.reverse());
         return;
       }
       this.updateVariant(variantId, (v) =>
-        v.waypoints.length < 2 ? null : { ...v, waypoints: [...v.waypoints].reverse() }
+        v.waypoints.length < 2 ? null : { ...v, waypoints: reverseWaypoints(v.waypoints) }
       );
     });
   }

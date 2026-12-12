@@ -27,7 +27,7 @@ import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
 import { setHeatmapPanelOpen } from '../lib/heatmap/store';
 import { OPEN_PACE_CARD_EVENT } from './PaceCardLauncher';
 
-/** How many routes the sheet lists before "See all". */
+/** How many recent routes the sheet lists; "More routes" opens the rest. */
 const RECENT_LIMIT = 5;
 
 /** DOM id of the panel, for the menu button's aria-controls. */
@@ -192,17 +192,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
         }
       >
         <div className="app-menu-section-head">
-          {/* The heading opens the full library (folders, tags, filters, sync). */}
-          <button
-            id="menu-library-btn"
-            type="button"
-            className="app-menu-head-link"
-            onClick={then(onOpenRoutes)}
-            title="Open the full route library"
-          >
-            <span>My routes{routes.length > 0 ? ` · ${routes.length}` : ''}</span>
-            <ChevronRight size={14} />
-          </button>
+          <span id="menu-recent-head">Recent runs</span>
           <span className="app-menu-head-actions">
           {onImportFile && (
             <>
@@ -313,10 +303,16 @@ export const AppMenuSheet = memo(function AppMenuSheet({
           )}
         </div>
 
-        {/* Only when the list above is cut short: with five or fewer, every route is already here. */}
-        {routes.length > RECENT_LIMIT && (
-          <button id="menu-all-routes-btn" type="button" className="app-menu-link" onClick={then(onOpenRoutes)}>
-            <span>See all {routes.length} routes</span>
+        {/* The way into the full library (folders, tags, filters, sync), with every route counted. */}
+        {routes.length > 0 && (
+          <button
+            id="menu-all-routes-btn"
+            type="button"
+            className="app-menu-link"
+            onClick={then(onOpenRoutes)}
+            title="Open the full route library"
+          >
+            <span>More routes ({routes.length})</span>
             <ChevronRight size={15} />
           </button>
         )}
