@@ -65,8 +65,8 @@ interface RoutesModalProps {
   libraryColumns: boolean;
   /** Omit to hide the Import entry point (view-only rooms, hosts without billing). */
   onImportFile?: (file: File) => void;
-  /** Omit to hide "Duplicate" (e.g. view-only rooms). Duplicates the current room. */
-  onDuplicateCurrent?: () => void;
+  /** Omit to hide "Duplicate". Copies the given route (opening it first if it isn't open). */
+  onDuplicateRoute?: (roomId: string) => void;
   onSendMagicLink: (email: string) => Promise<{ error: string | null }>;
   onVerifyEmailCode: (email: string, code: string) => Promise<{ error: string | null }>;
   onSignOut: () => Promise<void>;
@@ -91,7 +91,7 @@ export function RoutesModal({
   onSetRouteLibrary,
   libraryColumns,
   onImportFile,
-  onDuplicateCurrent,
+  onDuplicateRoute,
   onSendMagicLink,
   onVerifyEmailCode,
   onSignOut,
@@ -133,7 +133,7 @@ export function RoutesModal({
   // Pro-only controls are hidden outright where this host has no billing (Vercel/Liveblocks,
   // an unconfigured Worker): there they could only open an upgrade prompt that cannot appear.
   const { isPro, savedRouteLimit, billingAvailable } = useBilling();
-  const showDuplicate = Boolean(onDuplicateCurrent) && (!DUPLICATE_IS_PRO || isPro || billingAvailable);
+  const showDuplicate = Boolean(onDuplicateRoute) && (!DUPLICATE_IS_PRO || isPro || billingAvailable);
   const showLibraryEditor = isPro || billingAvailable;
 
   const folders = useMemo(() => listFolders(routes), [routes]);
@@ -170,13 +170,13 @@ export function RoutesModal({
     onNotify(`Updated "${r.title}"`);
   };
 
-  const handleDuplicate = () => {
-    if (!onDuplicateCurrent) return;
+  const handleDuplicate = (roomId: string) => {
+    if (!onDuplicateRoute) return;
     if (DUPLICATE_IS_PRO && !isPro) {
       openUpgrade('route-library');
       return;
     }
-    onDuplicateCurrent();
+    onDuplicateRoute(roomId);
     onClose();
   };
 
@@ -568,14 +568,14 @@ export function RoutesModal({
                                     {!isPro && <span className="pro-badge">PRO</span>}
                                   </button>
                                 )}
-                                {isCurrent && showDuplicate && (
+                                {showDuplicate && (
                                   <button
-                                    id="duplicate-route-btn"
+                                    id={isCurrent ? 'duplicate-route-btn' : undefined}
                                     type="button"
                                     role="menuitem"
                                     onClick={() => {
                                       setMenuRoomId(null);
-                                      handleDuplicate();
+                                      handleDuplicate(r.roomId);
                                     }}
                                   >
                                     <Copy size={14} />

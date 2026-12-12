@@ -8,14 +8,14 @@ interface RouteRowMenuProps {
   title: string;
   onRemove: (roomId: string) => void;
   onNotify: (message: string) => void;
-  /** Only on the current route's row: Duplicate copies the open document. */
+  /** Duplicate this route (the app opens it first if it isn't the open one). */
   onDuplicate?: () => void;
   /** Shows the Pro badge on Duplicate. */
   duplicateLocked?: boolean;
 }
 
 /**
- * The ⋯ button and menu on a route row in the side menu: duplicate (current route only), copy
+ * The ⋯ button and menu on a route row in the side menu: duplicate, copy
  * the link, remove from the list (tap twice). The menu is portalled to <body> and fixed to the viewport, so neither the scrolling
  * list nor a row's :active transform can move it under the finger mid-tap.
  */

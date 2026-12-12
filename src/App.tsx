@@ -8,6 +8,9 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useViewLinkAliases } from './lib/useViewLinkAliases';
+import { dismissOpenRoute, isDismissedOpenRoute, routeFingerprint } from './lib/dismissedOpenRoute';
+import { hasPendingDuplicate, queueDuplicateOnOpen, takePendingDuplicate } from './lib/pendingDuplicate';
 import { AlertTriangle, Eye, Route, Sparkles, Watch, X } from 'lucide-react';
 import { RoomLoadingScreen } from './components/RoomLoadingScreen';
 import type {
@@ -354,13 +357,60 @@ function RouteStudioWorkspace({
   const upsertSavedRoute = savedRoutes.upsertRoute;
   const savedRouteScope = savedRoutes.user?.id ?? null;
 
+  // A view link whose editable room is already listed shows once, as that room.
+  const viewAliasMap = useViewLinkAliases(
+    savedRoutes.routes,
+    roomId,
+    meta.title,
+    import.meta.env.VITE_SYNC_TRANSPORT === 'cloudflare'
+  );
+  const listedRoomId = viewAliasMap.get(roomId) ?? roomId;
+  const removeSavedRoute = savedRoutes.removeRoute;
+  const listedRoutes = useMemo(
+    () => savedRoutes.routes.filter((r) => !viewAliasMap.has(r.roomId)),
+    [savedRoutes.routes, viewAliasMap]
+  );
+  // Drop the redundant view-link rows for good (other devices then don't show them either).
+  useEffect(() => {
+    for (const r of savedRoutes.routes) if (viewAliasMap.has(r.roomId)) removeSavedRoute(r.roomId);
+  }, [savedRoutes.routes, viewAliasMap, removeSavedRoute]);
+
+  const currentFingerprint = routeFingerprint({
+    title: meta.title,
+    sport: meta.sport,
+    waypointCount: mainWaypoints.length,
+    distanceMeters: mainDistanceMeters,
+  });
+  const handleRemoveRoute = useCallback(
+    (target: string) => {
+      // Removing the open route (or the room its view link opens) keeps it out of the list until edited.
+      if (target === roomId || target === listedRoomId) dismissOpenRoute(roomId, currentFingerprint);
+      removeSavedRoute(target);
+    },
+    [roomId, listedRoomId, currentFingerprint, removeSavedRoute]
+  );
+
   useEffect(() => {
     if (!roomId) return;
+    if (viewAliasMap.has(roomId)) return;
     const hasCustomTitle =
       meta.title.trim().length > 0 && meta.title.trim() !== 'Untitled Course';
     if (mainWaypoints.length === 0 && !hasCustomTitle) return;
 
     const timer = window.setTimeout(() => {
+      if (
+        isDismissedOpenRoute(
+          roomId,
+          routeFingerprint({
+            title: meta.title,
+            sport: meta.sport,
+            waypointCount: mainWaypoints.length,
+            distanceMeters: mainDistanceMeters,
+          })
+        )
+      ) {
+        return;
+      }
       upsertSavedRoute({
         roomId,
         title: meta.title,
@@ -383,6 +433,7 @@ function RouteStudioWorkspace({
     mainWaypoints.length,
     mainShape,
     upsertSavedRoute,
+    viewAliasMap,
     // Signing in switches to the account's list, which may not hold this room yet (or may have
     // dropped it), so the open route is saved again into whichever list is now showing.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
@@ -939,6 +990,45 @@ function RouteStudioWorkspace({
     onSelectRoom(freshId);
   }, [roomId, profile.userId, meta, mainWaypoints, variants, comments, sharedSegments, onSelectRoom]);
 
+  // Duplicate from a route's ⋯: the open route is copied now; another route is opened first and
+  // copied once its document is showing (pendingDuplicate.ts).
+  const handleDuplicateRoute = useCallback(
+    (target: string) => {
+      if (target === roomId || target === listedRoomId) {
+        if (canEditRoom) handleDuplicateRoom();
+        else showToast('Only routes you can edit can be duplicated.');
+        return;
+      }
+      queueDuplicateOnOpen(target);
+      onSelectRoom(target);
+    },
+    [roomId, listedRoomId, canEditRoom, handleDuplicateRoom, showToast, onSelectRoom]
+  );
+  const duplicateRoomRef = useRef(handleDuplicateRoom);
+  useEffect(() => {
+    duplicateRoomRef.current = handleDuplicateRoom;
+  }, [handleDuplicateRoom]);
+  useEffect(() => {
+    if (!roomId || !hasPendingDuplicate(roomId)) return;
+    // Waits for the document to settle: on the local build the room id changes a render before
+    // its waypoints arrive.
+    const timer = window.setTimeout(() => {
+      if (!takePendingDuplicate(roomId)) return;
+      if (canEditRoom) duplicateRoomRef.current();
+      else showToast('Only routes you can edit can be duplicated.');
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    roomId,
+    canEditRoom,
+    showToast,
+    // The timer restarts while the opened room's document is still arriving.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+    mainWaypoints,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+    meta,
+  ]);
+
   // Sequentially surface contextual tips for My Routes (top-left) and Garmin/GPX export (top-right)
   useEffect(() => {
     if (anyModalOpen || !onboarding.profileCompleted || activeHint !== null) return;
@@ -1155,8 +1245,8 @@ function RouteStudioWorkspace({
         open={menuOpen}
         onClose={handleCloseMenu}
         anchorId="open-menu-btn"
-        routes={savedRoutes.routes}
-        currentRoomId={roomId}
+        routes={listedRoutes}
+        currentRoomId={listedRoomId}
         unit={unit}
         profileName={profile.name}
         profileColor={profile.color}
@@ -1165,9 +1255,9 @@ function RouteStudioWorkspace({
         isCloudEnabled={savedRoutes.isCloudEnabled}
         authLoading={savedRoutes.authLoading}
         onSelectRoom={onSelectRoom}
-        onRemoveRoute={savedRoutes.removeRoute}
+        onRemoveRoute={handleRemoveRoute}
         onNotify={showToast}
-        onDuplicateCurrent={canEditRoom ? handleDuplicateRoom : undefined}
+        onDuplicateRoute={handleDuplicateRoute}
         onCreateNewRoom={onCreateNewRoom}
         onOpenRoutes={handleOpenRoutes}
         onOpenSettings={handleOpenSetup}
@@ -1261,8 +1351,8 @@ function RouteStudioWorkspace({
             <RoutesModal
               open={routesOpen}
               onClose={handleCloseRoutes}
-              currentRoomId={roomId}
-              routes={savedRoutes.routes}
+              currentRoomId={listedRoomId}
+              routes={listedRoutes}
               unit={unit}
               user={savedRoutes.user}
               authLoading={savedRoutes.authLoading}
@@ -1271,11 +1361,11 @@ function RouteStudioWorkspace({
               onSelectRoom={onSelectRoom}
               onCreateNewRoom={onCreateNewRoom}
               onTogglePin={savedRoutes.togglePin}
-              onRemoveRoute={savedRoutes.removeRoute}
+              onRemoveRoute={handleRemoveRoute}
               onSetRouteLibrary={savedRoutes.setRouteLibrary}
               libraryColumns={savedRoutes.libraryColumns}
               onImportFile={canImport ? setImportFile : undefined}
-              onDuplicateCurrent={canEditRoom ? handleDuplicateRoom : undefined}
+              onDuplicateRoute={handleDuplicateRoute}
               onSendMagicLink={savedRoutes.sendMagicLink}
               onVerifyEmailCode={savedRoutes.verifyEmailCode}
               onSignOut={savedRoutes.signOut}
