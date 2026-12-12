@@ -8,6 +8,7 @@ import {
   formatDistance,
   formatDuration,
   formatElevation,
+  haversineMeters,
   interpolatePointAtDistance,
   type ElevationSampleWithGap,
 } from '../lib/geo';
@@ -39,6 +40,16 @@ interface ElevationDrawerProps {
    * can't be edited (view-only or locked), which hides the Trim button.
    */
   onKeepSection?: (fromId: string, toId: string) => void;
+  /** The active route's points, in order (for Trim). */
+  trimPoints?: readonly TrimPoint[];
+}
+
+const NO_POINTS: readonly TrimPoint[] = [];
+
+export interface TrimPoint {
+  id: string;
+  lng: number;
+  lat: number;
 }
 
 /** "3.18 – 7.25 km" (one unit when both ends share it). */
@@ -50,18 +61,24 @@ function formatRange(fromM: number, toM: number, unit: DistanceUnit): string {
   return ua === ub && a.includes(' ') ? `${a.slice(0, a.lastIndexOf(' '))} – ${b}` : `${a} – ${b}`;
 }
 
-/** Where each point sits along the route, from the routed legs; null until every leg is routed. */
-function pointStations(segments: RouteSegment[], waypointCount: number) {
-  if (waypointCount < 3 || segments.length !== waypointCount - 1) return null;
-  const first = segments[0];
+/**
+ * Where each point sits along the route: routed leg distances where a leg is known, a straight
+ * line where it isn't yet (still routing, or a leg that was never cached).
+ */
+function pointStations(segments: RouteSegment[], points: readonly TrimPoint[]) {
+  if (points.length < 3) return null;
+  const legByEnds = new Map(segments.map((sg) => [`${sg.fromId}>${sg.toId}`, sg]));
+  const first = points[0];
   if (!first) return null;
-  const out: { id: string; dist: number }[] = [{ id: first.fromId, dist: 0 }];
+  const out: { id: string; dist: number }[] = [{ id: first.id, dist: 0 }];
   let cum = 0;
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    if (!seg || (i > 0 && seg.fromId !== segments[i - 1]?.toId)) return null;
-    cum += seg.distanceMeters;
-    out.push({ id: seg.toId, dist: cum });
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const cur = points[i];
+    if (!prev || !cur) return null;
+    const leg = legByEnds.get(`${prev.id}>${cur.id}`);
+    cum += leg ? leg.distanceMeters : haversineMeters(prev.lng, prev.lat, cur.lng, cur.lat);
+    out.push({ id: cur.id, dist: cum });
   }
   return out;
 }
@@ -94,6 +111,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
   onToggleExpanded,
   onHoverPoint,
   onKeepSection,
+  trimPoints = NO_POINTS,
 }: ElevationDrawerProps) {
   const chartRef = useRef<HTMLDivElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -148,7 +166,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
   }, [segments, sport]);
 
   const samples = useMemo(() => buildElevationSamples(segments), [segments]);
-  const stations = useMemo(() => pointStations(segments, waypointCount), [segments, waypointCount]);
+  const stations = useMemo(() => pointStations(segments, trimPoints), [segments, trimPoints]);
   const canTrim = Boolean(onKeepSection && stations);
   // Leave trim mode if the route changes shape underneath it (a peer edit, or it was just kept).
   const stationsKey = stations?.map((st) => st.id).join(',') ?? '';
@@ -158,6 +176,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     if (trim) setTrim(null);
   }
   const trimActive = Boolean(trim && stations && expanded && canTrim);
+  const trimTotal = stations?.[stations.length - 1]?.dist ?? 0;
 
   const comparisonSamples = useMemo(
     () =>
@@ -317,7 +336,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     if (!layer || !stations) return 0;
     const rect = layer.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    const target = frac * stats.dist;
+    const target = frac * trimTotal;
     let best = 0;
     for (let i = 1; i < stations.length; i++) {
       const st = stations[i];
@@ -445,7 +464,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
 
         <div className="drawer-actions">
           <PaceCardLauncher segments={segments} sport={sport} unit={unit} />
-          {expanded && canTrim && (
+          {canTrim && (
             <button
               id="trim-route-btn"
               type="button"
@@ -457,6 +476,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                   onHoverPoint(null);
                 } else if (stations) {
                   setTrim({ a: 0, b: stations.length - 1 });
+                  if (!expanded) onToggleExpanded();
                 }
               }}
               title="Trim: keep only part of this route"
@@ -633,7 +653,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                   </span>
                 </div>
               )}
-              {trimActive && trim && stations && stats.dist > 0 && (
+              {trimActive && trim && stations && trimTotal > 0 && (
                 <div
                   ref={trimLayerRef}
                   className="trim-layer"
@@ -643,8 +663,8 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                   onPointerCancel={handleTrimPointerUp}
                 >
                   {(() => {
-                    const aFrac = (stations[trim.a]?.dist ?? 0) / stats.dist;
-                    const bFrac = (stations[trim.b]?.dist ?? stats.dist) / stats.dist;
+                    const aFrac = (stations[trim.a]?.dist ?? 0) / trimTotal;
+                    const bFrac = (stations[trim.b]?.dist ?? trimTotal) / trimTotal;
                     return (
                       <>
                         <div className="trim-shade" style={{ left: 0, width: `${aFrac * 100}%` }} />

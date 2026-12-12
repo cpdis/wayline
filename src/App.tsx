@@ -1179,6 +1179,7 @@ function RouteStudioWorkspace({
         onToggleExpanded={handleToggleDrawer}
         onHoverPoint={handleHoverPoint}
         onKeepSection={canEditRoom && !meta.routeLocked ? keepRouteSection : undefined}
+        trimPoints={waypoints}
       />
 
       {/* Contextual onboarding coachmarks pointing at top-left Routes and top-right GPX/Garmin */}
