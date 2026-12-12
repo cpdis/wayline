@@ -34,7 +34,9 @@ Wayline is moving from Vercel + Liveblocks to a single Cloudflare Worker (static
 | `npm run deploy:dry-run` | Build + bundle into `.wrangler/dry-run` without uploading (what CI runs) |
 | `npm run cf-typegen` | Regenerates `worker/worker-configuration.d.ts` after changing `wrangler.jsonc` or `.dev.vars.example`; `worker/env.ts` fails to compile if `Env` misses a binding |
 
-**Build variables** (set in Workers Builds, or in the shell before `npm run deploy`): `VITE_SYNC_TRANSPORT=cloudflare` plus the same `VITE_*` values the Vercel project has (`VITE_MAPBOX_TOKEN`, `VITE_STADIA_API_KEY`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`). These are inlined into the client bundle; they are not Worker secrets.
+**Automatic deploys:** a push to `main` deploys production from GitHub Actions once the `verify` job passes (`.github/workflows/ci.yml`, job `deploy`). It needs the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` and the repository variables `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` and `VITE_MAPBOX_TOKEN`; without the token the job skips. Staging is still deployed by hand.
+
+**Build variables** (set as repository variables for the deploy job, or in the shell before `npm run deploy`): `VITE_SYNC_TRANSPORT=cloudflare` plus the same `VITE_*` values the Vercel project has (`VITE_MAPBOX_TOKEN`, `VITE_STADIA_API_KEY`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`). These are inlined into the client bundle; they are not Worker secrets.
 
 **Worker secrets** (`npx wrangler secret put NAME`, add `--env staging` for staging; locally copy `.dev.vars.example` to `.dev.vars`). The shared handlers read them through `process.env`, which `nodejs_compat` fills from bindings:
 
