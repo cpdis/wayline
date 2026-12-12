@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { pointVerb } from '../lib/pointer';
 import type { User } from '@supabase/supabase-js';
 import {
@@ -543,7 +544,10 @@ export function RoutesModal({
                             >
                               <MoreHorizontal size={16} />
                             </button>
-                            {menuRoomId === r.roomId && (
+                            {/* In a portal: the row scales on :active (touch), and a transformed ancestor
+                                would make this fixed menu move under the finger mid-tap, so the tap landed
+                                on the row (opening the route) instead of the menu item. */}
+                            {menuRoomId === r.roomId && createPortal(
                               <div className="route-row-menu" role="menu" style={menuPos}>
                                 {showLibraryEditor && (
                                   <button
@@ -606,7 +610,8 @@ export function RoutesModal({
                                   <Trash2 size={14} />
                                   <span>{confirmRemoveId === r.roomId ? `${pointVerb()} again to remove` : 'Remove from list'}</span>
                                 </button>
-                              </div>
+                              </div>,
+                              document.body
                             )}
                           </div>
                         </div>
