@@ -3900,6 +3900,42 @@ a,
   color: var(--warning);
 }
 
+.heatmap-note-dismiss {
+  margin-left: auto;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-600);
+  padding: 2px;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.heatmap-note-dismiss svg {
+  color: inherit;
+  margin-top: 0;
+}
+
+/* Strava brand orange for its connect button (Strava brand guidelines). */
+.hud-btn.strava-connect {
+  background: #fc5200;
+  border-color: #fc5200;
+  color: #fff;
+  font-weight: 650;
+}
+
+.hud-btn.strava-connect:hover:not(:disabled) {
+  background: #e34a00;
+  border-color: #e34a00;
+}
+
+.strava-powered {
+  margin-top: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-500);
+}
+
 .heatmap-errors {
   font-size: 12px;
   color: var(--ink-600);

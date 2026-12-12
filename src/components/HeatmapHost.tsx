@@ -3,6 +3,7 @@ import { Flame } from 'lucide-react';
 import { useBilling } from '../lib/entitlements';
 import { setHeatmapPanelOpen, setHeatmapRoom, useHeatmap } from '../lib/heatmap/store';
 import { lazyWithReload } from '../lib/lazyWithReload';
+import { useStrava } from '../lib/strava/store';
 import { useRoomDocument } from '../sync/RoomContext';
 
 const HeatmapPanel = lazyWithReload(() =>
@@ -22,6 +23,7 @@ interface HeatmapHostProps {
 export function HeatmapHost({ onRequestSignIn }: HeatmapHostProps) {
   const billing = useBilling();
   const heatmap = useHeatmap();
+  const strava = useStrava();
   const { roomId } = useRoomDocument();
 
   useEffect(() => {
@@ -35,7 +37,7 @@ export function HeatmapHost({ onRequestSignIn }: HeatmapHostProps) {
 
   if (!available) return null;
 
-  const layerOn = heatmap.showPersonal || heatmap.showCrew;
+  const layerOn = heatmap.showPersonal || heatmap.showCrew || (strava.show && strava.connected);
   return (
     <>
       <aside className="heatmap-launcher" aria-label="Heatmap">

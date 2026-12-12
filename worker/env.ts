@@ -31,6 +31,15 @@ export interface Env {
   POLAR_WEBHOOK_SECRET?: string;
   ROOM_TICKET_SECRET?: string;
   STADIA_API_KEY?: string;
+  /** Comma-separated Wayline user ids allowed to connect Strava; empty = everyone (worker/strava/config.ts). */
+  STRAVA_ALLOWED_USER_IDS?: string;
+  STRAVA_CLIENT_ID?: string;
+  STRAVA_CLIENT_SECRET?: string;
+  /** "1" or "true" turns on the Strava runs layer (worker/strava). Default off. */
+  STRAVA_ENABLED?: string;
+  STRAVA_REDIRECT_URI?: string;
+  STRAVA_TOKEN_SECRET?: string;
+  STRAVA_WEBHOOK_VERIFY_TOKEN?: string;
   SUPABASE_PUBLISHABLE_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   SUPABASE_URL?: string;

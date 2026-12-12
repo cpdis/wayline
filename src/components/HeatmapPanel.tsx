@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, FolderOpen, Lock, MapPin, Plus, Trash2, Upload, Users, Watch, X } from 'lucide-react';
+import { Activity, AlertTriangle, FolderOpen, Lock, MapPin, Plus, Trash2, Upload, Users, Watch, X } from 'lucide-react';
 import {
   MAX_PRIVACY_ZONES,
   MAX_ZONE_RADIUS_M,
@@ -34,6 +34,15 @@ import {
   type DateRange,
   type ImportState,
 } from '../lib/heatmap/store';
+import {
+  connectStrava,
+  disconnectStrava,
+  dismissStravaNotice,
+  loadStravaStatus,
+  refreshStrava,
+  setShowStrava,
+  useStrava,
+} from '../lib/strava/store';
 
 interface HeatmapPanelProps {
   billing: BillingState;
@@ -154,6 +163,104 @@ function ImportStatus({ state }: { state: ImportState }) {
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * "My Strava runs": the signed-in athlete's own Strava activities as a map layer. Rendered only
+ * when the server says the feature is on for this account. Free on every plan: Strava's API
+ * Policy bars charging for Strava data, so nothing here checks Pro.
+ */
+function StravaSection() {
+  const strava = useStrava();
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+
+  useEffect(() => {
+    void loadStravaStatus();
+  }, []);
+
+  if (!strava.available) return null;
+  const count = strava.activities.length;
+  return (
+    <div className="heatmap-section" id="heatmap-strava">
+      <div className="heatmap-section-title">
+        <Activity size={13} /> Strava
+      </div>
+      {strava.connected ? (
+        <>
+          <div className="heatmap-toggle-row">
+            <div>
+              <div className="heatmap-toggle-title">My Strava runs</div>
+              <div className="field-hint" id="strava-count">
+                {strava.loadState === 'loading'
+                  ? 'Loading from Strava…'
+                  : strava.loadState === 'ready'
+                    ? count === 0
+                      ? 'No activities with a map yet'
+                      : `${n(count)} activities`
+                    : strava.loadState === 'error'
+                      ? 'Could not load your Strava runs'
+                      : 'Show where you have run, straight from Strava'}
+              </div>
+            </div>
+            <Switch id="strava-toggle" label="Show my Strava runs" checked={strava.show} onChange={setShowStrava} />
+          </div>
+          <div className="field-hint">
+            Fetched from Strava when you turn this on and kept on this device for up to 6 days. Wayline does not
+            store your Strava activities, and only you can see this layer.
+          </div>
+          <div className="heatmap-row-actions">
+            {strava.show && (
+              <button type="button" className="hud-btn" id="strava-refresh" disabled={strava.loadState === 'loading'} onClick={() => void refreshStrava()}>
+                Refresh
+              </button>
+            )}
+            {confirmDisconnect ? (
+              <>
+                <button type="button" className="hud-btn" onClick={() => setConfirmDisconnect(false)} disabled={strava.busy}>
+                  Keep
+                </button>
+                <button
+                  type="button"
+                  className="hud-btn danger"
+                  id="strava-disconnect-confirm"
+                  disabled={strava.busy}
+                  onClick={() => void disconnectStrava().then(() => setConfirmDisconnect(false))}
+                >
+                  {strava.busy ? 'Disconnecting…' : 'Disconnect Strava'}
+                </button>
+              </>
+            ) : (
+              <button type="button" className="hud-btn" id="strava-disconnect" onClick={() => setConfirmDisconnect(true)}>
+                Disconnect
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="field-hint">
+            See every run you have recorded on Strava on the map you plan on, to find new routes near the ones you know.
+            Free, and only you can see it.
+          </div>
+          <div className="heatmap-row-actions">
+            <button type="button" className="hud-btn strava-connect" id="strava-connect" disabled={strava.busy} onClick={() => void connectStrava()}>
+              {strava.busy ? 'Opening Strava…' : 'Connect with Strava'}
+            </button>
+          </div>
+        </>
+      )}
+      {strava.notice && (
+        <div className={`heatmap-note ${strava.error ? 'warn' : ''}`} id="strava-notice" role="status">
+          {strava.error && <AlertTriangle size={13} />}
+          <span>{strava.notice}</span>
+          <button type="button" className="heatmap-note-dismiss" onClick={dismissStravaNotice} aria-label="Dismiss">
+            <X size={12} />
+          </button>
+        </div>
+      )}
+      <div className="strava-powered">Powered by Strava</div>
     </div>
   );
 }
@@ -548,6 +655,8 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                 )}
               </div>
             )}
+
+            <StravaSection />
 
             {/* Garmin auto-sync: rendered only where the server has the feature switched on */}
             {heatmap.garmin.available && (
