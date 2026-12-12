@@ -73,7 +73,8 @@ function metaEqual(a: RouteMeta, b: RouteMeta): boolean {
     a.defaultMode === b.defaultMode &&
     a.chaosMode === b.chaosMode &&
     a.preferLaneways === b.preferLaneways &&
-    a.preferRoads === b.preferRoads
+    a.preferRoads === b.preferRoads &&
+    a.routeLocked === b.routeLocked
   );
 }
 
@@ -278,6 +279,11 @@ export class RoomDocController {
   /** Not undoable (was `history.disable` on Liveblocks). */
   setDefaultMode(mode: RoutingMode): void {
     this.background(() => this.roots.meta.set('defaultMode', mode));
+  }
+
+  /** Not undoable: undo must never re-lock (or unlock) the route behind someone's back. */
+  setRouteLocked(locked: boolean): void {
+    this.background(() => this.roots.meta.set('routeLocked', locked));
   }
 
   setChaosMode(enabled: boolean): void {

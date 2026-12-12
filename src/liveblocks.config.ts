@@ -36,6 +36,7 @@ declare global {
       chaosMode: boolean;
       preferLaneways?: boolean;
       preferRoads?: boolean;
+      routeLocked?: boolean;
       waypointOrder: LiveList<Lson>;
       waypointsById: LiveMap<string, Waypoint>;
       variants: LiveMap<string, RouteVariant>;

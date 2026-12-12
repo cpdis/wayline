@@ -14,6 +14,7 @@ const BASE_META: RouteMeta = {
   chaosMode: false,
   preferLaneways: false,
   preferRoads: false,
+  routeLocked: false,
 };
 
 function makeSegment(overrides: Partial<RouteSegment> & Pick<RouteSegment, 'coords'>): RouteSegment {

@@ -4,6 +4,8 @@ import {
   Compass,
   Layers,
   LocateFixed,
+  Lock,
+  LockOpen,
   Maximize2,
   Milestone,
   Minus,
@@ -58,10 +60,14 @@ export const FloatingTools = memo(function FloatingTools({
   onOpenLoopGenerator,
   loopGeneratorOpen = false,
 }: FloatingToolsProps) {
-  const { waypoints, canUndo, canRedo, role } = useRoomDocument();
+  const { waypoints, canUndo, canRedo, role, meta } = useRoomDocument();
   // View-only: route-changing actions are hidden; fitting the route and map controls remain.
   const canEdit = role === 'edit';
-  const { undo, redo, reverseRoute, makeOutAndBack, closeLoop, clearRoute } = useRoomActions();
+  // Route lock hides the same actions for editors until someone unlocks it.
+  const routeLocked = meta.routeLocked;
+  const canEditRoute = canEdit && !routeLocked;
+  const { undo, redo, reverseRoute, makeOutAndBack, closeLoop, clearRoute, setRouteLocked } =
+    useRoomActions();
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -92,7 +98,27 @@ export const FloatingTools = memo(function FloatingTools({
         aria-label="Route actions"
       >
         <div className="hud-stack">
-          {canEdit && (
+          {canEdit && (hasAny || routeLocked) && (
+            <>
+              <button
+                id="route-lock-btn"
+                type="button"
+                className={`hud-btn route-lock-btn ${routeLocked ? 'locked' : 'icon-only'}`}
+                onClick={(e) => {
+                  setRouteLocked(!routeLocked);
+                  e.currentTarget.blur();
+                }}
+                aria-pressed={routeLocked}
+                aria-label={routeLocked ? 'Unlock route' : 'Lock route'}
+                data-tip={routeLocked ? 'Locked for everyone. Tap to unlock' : 'Lock route for everyone'}
+              >
+                {routeLocked ? <Lock size={15} /> : <LockOpen size={15.5} />}
+                {routeLocked && <span className="route-lock-label">Locked</span>}
+              </button>
+              {!routeLocked && <div className="hud-h-divider hide-mobile-stack" />}
+            </>
+          )}
+          {canEditRoute && (
             <>
               <button
                 id="action-undo-btn"
@@ -119,7 +145,7 @@ export const FloatingTools = memo(function FloatingTools({
             </>
           )}
 
-          {canEdit && (
+          {canEditRoute && (
             <>
               {/* Desktop: show all secondary route actions inline */}
               <button
@@ -183,7 +209,7 @@ export const FloatingTools = memo(function FloatingTools({
             <Maximize2 size={15} />
           </button>
 
-          {canEdit && (
+          {canEditRoute && (
             <>
               <div className="hud-h-divider hide-mobile-stack" />
 
@@ -221,7 +247,7 @@ export const FloatingTools = memo(function FloatingTools({
             className="mobile-tool-popover mobile-tool-popover-left mobile-more-menu"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            {canEdit && (
+            {canEditRoute && (
               <>
                 <div className="mobile-more-label">Edit route</div>
                 <button
@@ -300,7 +326,7 @@ export const FloatingTools = memo(function FloatingTools({
               <Compass size={14.5} />
               <span>Reset north</span>
             </button>
-            {canEdit && (
+            {canEditRoute && (
               <>
                 <div className="hud-h-divider" style={{ width: '100%', margin: '4px 0' }} />
                 <button
@@ -385,6 +411,9 @@ export const FloatingTools = memo(function FloatingTools({
           >
             <Layers size={15} />
           </button>
+          {/* Phone: the map's (i) credits button is moved in here by MapCanvas, so it does not
+              need a row of its own under the summary. */}
+          <span id="map-attrib-slot" className="map-attrib-slot show-mobile-stack" />
         </div>
 
         {/* Mobile basemap popover */}
@@ -438,7 +467,7 @@ export const FloatingTools = memo(function FloatingTools({
 
         {/* Desktop: inline basemap pill */}
         <div
-          className="hud-pill hide-mobile-stack"
+          className="hud-pill basemap-pill hide-mobile-stack"
           title={`Basemap source: ${getActiveMapProviderLabel(basemap, apiKeys, isDark)}`}
         >
           <Layers size={13.5} style={{ marginLeft: 6, color: 'var(--ink-500)' }} />

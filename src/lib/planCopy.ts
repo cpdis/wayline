@@ -222,3 +222,44 @@ export const PRO_FEATURES: readonly ProFeatureLine[] = [
   { text: 'Water fountain, toilet and cafe map overlay', comingSoon: false, group: 'On the map', features: ['poi-overlay'] },
   { text: 'Gradient route colouring', comingSoon: false, group: 'On the map', features: ['route-coloring'] },
 ];
+
+/** Headline of the Pro dialog, chosen by the control that opened it. */
+export const FEATURE_HEADLINES: Record<ProFeature, string> = {
+  'view-only-links': 'Share a route people can look at but not change',
+  'route-library': 'Keep every route, in folders you can search',
+  'route-import': 'Bring in routes from Garmin, Strava and other apps',
+  'garmin-sync': 'Connect Garmin once, send from any device',
+  'poi-overlay': 'See water, toilets and cafes along the way',
+  'route-coloring': 'See where it gets steep at a glance',
+  'pace-card': 'Race-day pace and aid-station ETAs on one card',
+  voting: 'Let your group vote on the route',
+  heatmaps: 'See where you have already run',
+  'loop-generator': 'Three routed loops from any start',
+};
+
+export const DEFAULT_PRO_HEADLINE = 'Plan more routes, and take them further';
+
+/** The four lines the Pro dialog shows up front; the rest fold into "See all". */
+const HIGHLIGHT_ORDER: readonly ProFeature[] = ['route-library', 'route-import', 'pace-card', 'view-only-links'];
+
+const SHORT_LINES: Record<ProFeature, string> = {
+  'route-library': 'Unlimited routes, with folders, tags and search',
+  'route-import': 'Import GPX, FIT and TCX files',
+  'pace-card': 'Race-day pace cards and heatmaps',
+  heatmaps: 'Personal and crew heatmaps',
+  'view-only-links': 'View-only links and group voting',
+  voting: 'Group voting on route options',
+  'garmin-sync': 'Garmin connected on all your devices',
+  'poi-overlay': 'Water, toilet and cafe overlay',
+  'route-coloring': 'Gradient route colouring',
+  'loop-generator': 'Smart loop generator',
+};
+
+/** Up to four short benefit lines, the triggering feature first. */
+export function proHighlights(feature?: ProFeature): string[] {
+  const order = feature ? [feature, ...HIGHLIGHT_ORDER.filter((f) => f !== feature)] : [...HIGHLIGHT_ORDER];
+  // Heatmaps share a line with pace cards; voting shares one with view-only links.
+  const merged = order.map((f) => (f === 'heatmaps' ? 'pace-card' : f === 'voting' ? 'view-only-links' : f));
+  const lines = [...new Set(merged)].map((f) => SHORT_LINES[f]);
+  return lines.slice(0, 4);
+}

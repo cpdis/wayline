@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useRef, useState } from 'react';
+import React, { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { pointVerb } from '../lib/pointer';
 import { ChevronDown, ChevronUp, Clock, Mountain, TrendingDown, TrendingUp } from 'lucide-react';
 import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
@@ -65,6 +65,35 @@ export const ElevationDrawer = memo(function ElevationDrawer({
   onHoverPoint,
 }: ElevationDrawerProps) {
   const chartRef = useRef<HTMLDivElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+
+  // Publish how far the drawer's top edge sits above the bottom of its container, so the map
+  // controls, the first-run hint and the legends can stack just above it at any width
+  // (the drawer's height changes with width, expansion and wrapping).
+  useLayoutEffect(() => {
+    const el = sectionRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    let last = -1;
+    const publish = () => {
+      const parent = el.offsetParent as HTMLElement | null;
+      if (!parent) return;
+      const clear = Math.max(0, Math.round(parent.clientHeight - el.offsetTop));
+      if (clear === last) return;
+      last = clear;
+      root.style.setProperty('--drawer-clear', `${clear}px`);
+    };
+    publish();
+    const ro = new ResizeObserver(publish);
+    ro.observe(el);
+    if (el.offsetParent) ro.observe(el.offsetParent);
+    window.addEventListener('resize', publish);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', publish);
+      root.style.removeProperty('--drawer-clear');
+    };
+  }, []);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const stats = useMemo(() => {
@@ -261,6 +290,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
 
   return (
     <section
+      ref={sectionRef}
       className={`elevation-drawer ${expanded ? 'expanded' : 'collapsed'}`}
       aria-label="Course stats and elevation profile"
     >

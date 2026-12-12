@@ -8,6 +8,7 @@ export const MUTATING_ACTIONS = [
   'setChaosMode',
   'setPreferLaneways',
   'setPreferRoads',
+  'setRouteLocked',
   'createVariant',
   'renameVariant',
   'deleteVariant',

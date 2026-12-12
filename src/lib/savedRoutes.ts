@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ROUTE_SHAPE_MAX_LENGTH } from './routeShape';
 import type { User } from '@supabase/supabase-js';
 import type { Sport } from '../types/route';
 import { isSupabaseConfigured, supabase } from './supabase';
@@ -16,6 +17,8 @@ export interface SavedRouteSummary {
   folder: string | null;
   /** Route-library tags (Pro). Synced with the row; LWW like every other field. */
   tags: string[];
+  /** Thumbnail line of the Main route (encoded polyline, lib/routeShape.ts); null if none yet. */
+  shape?: string | null;
   /**
    * Local-only: the server refused to store this route (free cloud-sync limit or another
    * plan rule). It stays in the local list and is never dropped; a full sync tries it once
@@ -53,11 +56,13 @@ export interface CloudSavedRouteRow {
   /** Absent until the route-library migration (`folder text`, `tags text[]`) is applied. */
   folder?: string | null;
   tags?: string[] | null;
+  /** Absent until the route-shape migration (`shape text`) is applied. */
+  shape?: string | null;
 }
 
 const BASE_COLUMNS =
   'user_id, room_id, title, sport, distance_m, ascent_m, waypoint_count, pinned, updated_at';
-const LIBRARY_COLUMNS = `${BASE_COLUMNS}, folder, tags`;
+const LIBRARY_COLUMNS = `${BASE_COLUMNS}, folder, tags, shape`;
 
 /** Minimal error shape returned by supabase-js / PostgREST. */
 export interface CloudError {
@@ -94,7 +99,7 @@ export function isUnknownLibraryColumnError(err: CloudError | null | undefined):
   if (!err) return false;
   const text = errorText(err);
   if (err.code === '42703') return true; // only folder/tags can be missing from our column lists
-  return /column/i.test(text) && /\b(folder|tags)\b/i.test(text);
+  return /column/i.test(text) && /\b(folder|tags|shape)\b/i.test(text);
 }
 
 /**
@@ -160,7 +165,13 @@ function fromCloudRow(row: CloudSavedRouteRow): SavedRouteSummary {
     updatedAt: row.updated_at || new Date().toISOString(),
     folder: normalizeFolder(row.folder),
     tags: normalizeTags(row.tags),
+    shape: normalizeShape(row.shape),
   };
+}
+
+/** A shape string the thumbnail can draw, or null. */
+export function normalizeShape(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 && value.length <= ROUTE_SHAPE_MAX_LENGTH ? value : null;
 }
 
 export function toCloudRow(
@@ -182,6 +193,7 @@ export function toCloudRow(
   if (includeLibrary) {
     row.folder = normalizeFolder(r.folder);
     row.tags = normalizeTags(r.tags);
+    row.shape = normalizeShape(r.shape);
   }
   return row;
 }
@@ -247,6 +259,7 @@ export function loadLocalSavedRoutes(userId: string | null = null): SavedRouteSu
         updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString(),
         folder: normalizeFolder(obj.folder),
         tags: normalizeTags(obj.tags),
+        shape: normalizeShape(obj.shape),
         ...(obj.cloudRejected === true ? { cloudRejected: true } : {}),
       });
     }
@@ -383,6 +396,9 @@ export function mergeSavedRoutesState(
         // Strict LWW: newer timestamp wins all fields including `pinned` (unpin sticks!)
         byRoom.set(l.roomId, l);
         toPushToCloud.push(l);
+      } else if (!existing.shape && l.shape) {
+        // The thumbnail line is derived data: keep this device's copy when the cloud row has none.
+        byRoom.set(l.roomId, { ...existing, shape: l.shape });
       }
     }
   }
@@ -841,7 +857,8 @@ export function useSavedRoutes() {
 
   const upsertRoute = useCallback(
     (
-      entry: Omit<SavedRouteSummary, 'pinned' | 'updatedAt' | 'folder' | 'tags' | 'cloudRejected'> & {
+      entry: Omit<SavedRouteSummary, 'pinned' | 'updatedAt' | 'folder' | 'tags' | 'cloudRejected' | 'shape'> & {
+        shape?: string | null;
         pinned?: boolean;
       }
     ) => {
@@ -862,6 +879,7 @@ export function useSavedRoutes() {
         updatedAt: nowIso,
         folder: existing?.folder ?? null,
         tags: existing?.tags ?? [],
+        shape: entry.shape !== undefined ? entry.shape : (existing?.shape ?? null),
         ...(existing?.cloudRejected ? { cloudRejected: true } : {}),
       };
 

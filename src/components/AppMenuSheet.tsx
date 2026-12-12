@@ -1,5 +1,19 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Bike, ChevronRight, Cloud, CreditCard, Footprints, LogOut, Plus, Search, Settings, Sparkles } from 'lucide-react';
+import {
+  Bike,
+  ChevronRight,
+  Cloud,
+  CreditCard,
+  FileUp,
+  Flame,
+  Footprints,
+  LogOut,
+  Plus,
+  Search,
+  Settings,
+  Sparkles,
+  Timer,
+} from 'lucide-react';
 import type { DistanceUnit } from '../types/route';
 import { DEFAULT_LIBRARY_FILTER, filterSavedRoutes, type SavedRouteSummary } from '../lib/savedRoutes';
 import { formatDistance, formatElevation } from '../lib/geo';
@@ -7,9 +21,12 @@ import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { describePlan } from '../lib/planCopy';
 import { AvatarFace } from './AvatarFace';
+import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
+import { setHeatmapPanelOpen } from '../lib/heatmap/store';
+import { OPEN_PACE_CARD_EVENT } from './PaceCardLauncher';
 
 /** How many routes the sheet lists before "See all". */
-const RECENT_LIMIT = 6;
+const RECENT_LIMIT = 5;
 
 /** DOM id of the panel, for the menu button's aria-controls. */
 export const APP_MENU_SHEET_ID = 'app-menu-sheet';
@@ -35,6 +52,10 @@ interface AppMenuSheetProps {
   onOpenRoutes: () => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
+  /** Omit to hide Import (view-only rooms, hosts without billing). */
+  onImportFile?: (file: File) => void;
+  /** Whether the open route has a line to build a pace card from. */
+  hasRoute: boolean;
 }
 
 /**
@@ -60,8 +81,11 @@ export const AppMenuSheet = memo(function AppMenuSheet({
   onOpenRoutes,
   onOpenSettings,
   onSignOut,
+  onImportFile,
+  hasRoute,
 }: AppMenuSheetProps) {
   const billing = useBilling();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
   const sheetRef = useRef<HTMLElement | null>(null);
   const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
@@ -146,7 +170,47 @@ export const AppMenuSheet = memo(function AppMenuSheet({
         }
       >
         <div className="app-menu-section-head">
-          <span>My routes{routes.length > 0 ? ` · ${routes.length}` : ''}</span>
+          {/* The heading opens the full library (folders, tags, filters, sync). */}
+          <button
+            id="menu-library-btn"
+            type="button"
+            className="app-menu-head-link"
+            onClick={then(onOpenRoutes)}
+            title="Open the full route library"
+          >
+            <span>My routes{routes.length > 0 ? ` · ${routes.length}` : ''}</span>
+            <ChevronRight size={14} />
+          </button>
+          <span className="app-menu-head-actions">
+          {onImportFile && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={TRACK_FILE_ACCEPT}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  onClose();
+                  onImportFile(file);
+                }}
+              />
+              <button
+                id="menu-import-btn"
+                type="button"
+                className="hud-btn"
+                style={{ height: 30, padding: '0 9px', fontSize: 12.5 }}
+                onClick={() => fileInputRef.current?.click()}
+                title="Import a GPX, TCX or FIT file (or drop it on the map)"
+              >
+                <FileUp size={14} />
+                <span>Import</span>
+                {!billing.isPro && <span className="pro-badge">Pro</span>}
+              </button>
+            </>
+          )}
           <button
             id="menu-new-route-btn"
             type="button"
@@ -157,6 +221,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
             <Plus size={13.5} />
             <span>New</span>
           </button>
+          </span>
         </div>
 
         {routes.length > RECENT_LIMIT && (
@@ -215,10 +280,39 @@ export const AppMenuSheet = memo(function AppMenuSheet({
           )}
         </div>
 
-        <button id="menu-all-routes-btn" type="button" className="app-menu-link" onClick={then(onOpenRoutes)}>
-          <span>{routes.length > RECENT_LIMIT ? `See all ${routes.length} routes` : 'Open My routes'}</span>
-          <ChevronRight size={15} />
-        </button>
+        {/* Only when the list above is cut short: with five or fewer, every route is already here. */}
+        {routes.length > RECENT_LIMIT && (
+          <button id="menu-all-routes-btn" type="button" className="app-menu-link" onClick={then(onOpenRoutes)}>
+            <span>See all {routes.length} routes</span>
+            <ChevronRight size={15} />
+          </button>
+        )}
+
+        {billing.billingAvailable && (
+          <div className="app-menu-tools" aria-label="Tools">
+            <button
+              id="menu-heatmap-btn"
+              type="button"
+              className="app-menu-item"
+              onClick={then(() => setHeatmapPanelOpen(true))}
+            >
+              <Flame size={15} />
+              <span>Heatmap of your runs</span>
+            </button>
+            <button
+              id="menu-pace-card-btn"
+              type="button"
+              className="app-menu-item"
+              disabled={billing.isPro && !hasRoute}
+              title={billing.isPro && !hasRoute ? 'Draw a route first' : 'Splits and stop ETAs to print or save'}
+              onClick={then(() => window.dispatchEvent(new Event(OPEN_PACE_CARD_EVENT)))}
+            >
+              <Timer size={15} />
+              <span>Race-day pace card</span>
+              {!billing.isPro && <span className="pro-badge">Pro</span>}
+            </button>
+          </div>
+        )}
 
         <div className="app-menu-account">
           <div className="app-menu-profile">

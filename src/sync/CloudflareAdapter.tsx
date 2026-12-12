@@ -46,6 +46,7 @@ import {
 import { toAvatarRef } from '../../shared/avatar';
 import { createAuthReconnectGate } from './cloudflare/authReconnect';
 import { guardMutations } from './cloudflare/guardMutations';
+import { RouteLockProvider } from './RouteLockProvider';
 import { createRoomSession, type RoomSession } from './cloudflare/roomSession';
 
 /** What the last ticket said about this connection (not rendered, so kept in a ref). */
@@ -185,6 +186,8 @@ function CloudflareBridge({
     return variants.find((v) => v.id === selectedVariantId) ?? null;
   }, [meta.chaosMode, selectedVariantId, variants]);
 
+  const routeLocked = meta.routeLocked;
+
   const activeVariantId = activeVariant ? activeVariant.id : MAIN_VARIANT_ID;
   const activeVariantIdRef = useRef(activeVariantId);
 
@@ -230,6 +233,11 @@ function CloudflareBridge({
   );
   const setPreferRoads = useCallback(
     (enabled: boolean) => controller.setPreferRoads(enabled),
+    [controller]
+  );
+
+  const setRouteLocked = useCallback(
+    (nextLocked: boolean) => controller.setRouteLocked(nextLocked),
     [controller]
   );
 
@@ -450,6 +458,7 @@ function CloudflareBridge({
       setDefaultMode,
       setPreferLaneways,
       setPreferRoads,
+      setRouteLocked,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -486,6 +495,7 @@ function CloudflareBridge({
       setDefaultMode,
       setPreferLaneways,
       setPreferRoads,
+      setRouteLocked,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -515,7 +525,9 @@ function CloudflareBridge({
   return (
     <RoomPresenceStoreContext.Provider value={presenceStore}>
       <RoomActionsContext.Provider value={actionsValue}>
-        <RoomDocumentContext.Provider value={docValue}>{children}</RoomDocumentContext.Provider>
+        <RoomDocumentContext.Provider value={docValue}>
+          <RouteLockProvider locked={routeLocked}>{children}</RouteLockProvider>
+        </RoomDocumentContext.Provider>
       </RoomActionsContext.Provider>
     </RoomPresenceStoreContext.Provider>
   );

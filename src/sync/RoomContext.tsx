@@ -307,6 +307,8 @@ export interface RoomActionsContextValue extends RoomAccessActions, RoomVotingAc
   setChaosMode: (enabled: boolean) => void;
   setPreferLaneways: (enabled: boolean) => void;
   setPreferRoads: (enabled: boolean) => void;
+  /** Route lock (src/sync/routeLock.ts): freezes the route for everyone in the room. */
+  setRouteLocked: (locked: boolean) => void;
 
   setActiveVariantId: (id: string) => void;
   createVariant: (

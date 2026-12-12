@@ -31,6 +31,19 @@
   animation: popIn 130ms var(--ease);
 }
 
+/* Desktop: the overlays panel spans exactly the basemap pill it opens from. */
+.basemap-pill {
+  position: relative;
+}
+.basemap-pill .map-display-wrap {
+  position: static;
+}
+.basemap-pill .map-display-popover {
+  left: 0;
+  right: 0;
+  width: auto;
+}
+
 .map-display-title {
   font-size: 11.5px;
   font-weight: 600;
@@ -414,14 +427,11 @@
 }
 
 /* At these widths the route-action pill (.left-tools, 38px tall) sits bottom-left at
-   198px / 118px (drawer collapsed); stack the legends just above it. On phones the map
+   146px / 66px (drawer collapsed); stack the legends just above it. On phones the map
    root also bleeds below the viewport by --safari-bottom-bleed (0 elsewhere). */
 @media (max-width: 960px) {
   .map-pro-legends {
-    bottom: calc(244px + env(safe-area-inset-bottom) + var(--safari-bottom-bleed));
-  }
-  .app-shell:has(.left-tools.drawer-collapsed) .map-pro-legends {
-    bottom: calc(164px + env(safe-area-inset-bottom) + var(--safari-bottom-bleed));
+    bottom: calc(var(--drawer-clear, 146px) + 56px + var(--safari-bottom-bleed));
   }
 }
 

@@ -93,7 +93,6 @@ export function ExportModal({
     (acc, s) => acc + (s.elevationPending ? 0 : s.ascentMeters),
     0
   );
-  const totalPts = segments.reduce((acc, s) => acc + s.coords.length, 0);
   const cueCount = segments.reduce((acc, s) => acc + s.maneuvers.length, 0);
   const openComments = comments.filter((c) => !c.resolved).length;
   const filename = `${slugifyFilename(meta.title)}.${format}`;
@@ -193,11 +192,13 @@ export function ExportModal({
   };
 
   const showGarminDirect = garminLoading || Boolean(garminStatus?.configured);
+  const garminReady = Boolean(garminStatus?.connected && garminStatus.hasCourseImport);
+  const noRoute = segments.length === 0;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
-        className="modal-card"
+        className="modal-card export-card"
         role="dialog"
         aria-modal="true"
         aria-label="Export route"
@@ -215,188 +216,32 @@ export function ExportModal({
           </button>
         </div>
 
-        <div className="modal-body">
-          <div
-            className="info-box"
-            style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
-          >
-            <div>
-              <div style={{ fontWeight: 600, color: 'var(--ink-950)', marginBottom: 2 }}>
-                {meta.title}
-              </div>
-              <div className="mono" style={{ fontSize: 12 }}>
-                {formatDistance(totalDist, unit)} · ↗ {formatElevation(totalAscent, unit)} ·{' '}
-                {totalPts.toLocaleString()} pts
-              </div>
+        <div className="modal-body export-body">
+          <div className="export-route">
+            <div className="export-route-title">{meta.title}</div>
+            <div className="mono export-route-meta">
+              {formatDistance(totalDist, unit)} · ↗ {formatElevation(totalAscent, unit)} · GPX with elevation
             </div>
-            <span className="status-pill ok" style={{ alignSelf: 'center' }}>
-              GPX + elevation
-            </span>
           </div>
 
-          {/* Options apply to every destination: Garmin and the downloaded file. */}
-          <div className="field-group">
-            <div className="field-label export-section-label">
-              <span>Options</span>
-              <span className="field-hint">Apply to Garmin and to downloaded files</span>
-            </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <label className="checkbox-row">
-              <div>
-                <div style={{ fontWeight: 500 }}>Embed turn-by-turn cues</div>
-                <div className="field-hint">
-                  Includes {cueCount} navigation prompts as{' '}
-                  GPX waypoints
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={includeTurnCues}
-                onChange={(e) => setIncludeTurnCues(e.target.checked)}
-                style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-              />
-            </label>
-
-            {openComments > 0 ? (
-            <label className="checkbox-row">
-              <div>
-                <div style={{ fontWeight: 500 }}>Include unresolved map comments</div>
-                <div className="field-hint">
-                  Exports {openComments} active comment {openComments === 1 ? 'pin' : 'pins'} as{' '}
-                  typed watch alerts (Water, Food, Caution, Info)
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={includeCommentPins}
-                onChange={(e) => setIncludeCommentPins(e.target.checked)}
-                style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-              />
-            </label>
-            ) : (
-              <div className="field-hint export-options-note">No unresolved map comments to include.</div>
-            )}
-          </div>
-          </div>
-
-          {/* Direct Garmin Connect Courses API integration */}
+          {/* 1. Garmin: straight to the watch. */}
           {showGarminDirect && (
-            <div
-              className="info-box"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-                borderColor: garminStatus?.connected
-                  ? 'color-mix(in srgb, var(--accent) 32%, var(--border-hairline))'
-                  : 'var(--border-hairline)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontWeight: 600,
-                    color: 'var(--ink-950)',
-                  }}
-                >
-                  <Watch size={15} />
-                  <span>Send to Garmin Connect</span>
-                </div>
-
-                {garminLoading ? (
-                  <span className="status-pill muted">Checking…</span>
-                ) : garminStatus?.connected ? (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    <span
-                      className={`status-pill ${garminStatus.hasCourseImport ? 'ok' : 'warn'}`}
-                    >
-                      {garminStatus.hasCourseImport ? 'Connected' : 'Permission off'}
-                    </span>
-                  </div>
-                ) : (
-                  <span className="status-pill muted">1-Click Watch Sync</span>
-                )}
-              </div>
-
-              {!garminLoading && garminStatus?.connected ? (
+            <div className="export-garmin">
+              {garminLoading ? (
+                <button type="button" className="hud-btn primary export-big-btn" disabled>
+                  <Loader2 size={15} className="spin-icon" />
+                  <span>Checking Garmin…</span>
+                </button>
+              ) : garminStatus?.connected ? (
                 <>
-                  {!garminStatus.hasCourseImport && (
-                    <div
-                      style={{
-                        fontSize: 12,
-                        color: 'var(--warning)',
-                        lineHeight: 1.45,
-                      }}
-                    >
-                      Course Import permission is turned off in Garmin Connect. Enable it in{' '}
-                      <a
-                        href="https://connect.garmin.com/modern/settings/accountInformation"
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ color: 'inherit', textDecoration: 'underline' }}
-                      >
-                        Garmin Account Settings
-                      </a>{' '}
-                      or disconnect and reconnect.
-                    </div>
-                  )}
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <label
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        fontSize: 12.5,
-                        color: 'var(--ink-600)',
-                      }}
-                    >
-                      <span>Activity:</span>
-                      <span
-                        style={{
-                          position: 'relative',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                        }}
-                      >
+                  <div className="export-garmin-row">
+                    <label className="export-activity">
+                      <span>Garmin activity</span>
+                      <span className="export-select-wrap">
                         <select
                           aria-label="Garmin activity type"
                           value={garminActivityType}
-                          onChange={(e) =>
-                            setSelectedActivityType(e.target.value as GarminActivityType)
-                          }
-                          style={{
-                            appearance: 'none',
-                            WebkitAppearance: 'none',
-                            height: 32,
-                            padding: '0 30px 0 10px',
-                            borderRadius: 8,
-                            border: '1px solid var(--border-hairline)',
-                            background: 'var(--surface-solid)',
-                            color: 'var(--ink-950)',
-                            fontSize: 12.5,
-                            fontWeight: 500,
-                            cursor: 'pointer',
-                          }}
+                          onChange={(e) => setSelectedActivityType(e.target.value as GarminActivityType)}
                         >
                           {GARMIN_ACTIVITY_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
@@ -404,256 +249,179 @@ export function ExportModal({
                             </option>
                           ))}
                         </select>
-                        <ChevronDown
-                          size={14}
-                          aria-hidden="true"
-                          style={{
-                            position: 'absolute',
-                            right: 9,
-                            pointerEvents: 'none',
-                            color: 'var(--ink-500)',
-                          }}
-                        />
+                        <ChevronDown size={14} aria-hidden="true" />
                       </span>
                     </label>
-
-                    <button
-                      id="garmin-direct-send-btn"
-                      type="button"
-                      className="hud-btn primary"
-                      onClick={handleSendToGarminApi}
-                      disabled={segments.length === 0 || garminSending}
-                    >
-                      {garminSending ? (
-                        <>
-                          <Loader2 size={14.5} className="spin-icon" />
-                          <span>Sending…</span>
-                        </>
-                      ) : (
-                        <>
-                          <Send size={14} />
-                          <span>Send to Garmin</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <div className="garmin-manage-row">
                     <button
                       type="button"
-                      className="hud-btn signin-link-btn"
+                      className="export-text-btn"
                       onClick={handleDisconnectGarmin}
                       disabled={garminDisconnecting}
                       title="Disconnect Garmin Connect and revoke access"
                     >
-                      {garminDisconnecting ? 'Disconnecting…' : 'Disconnect Garmin'}
+                      {garminDisconnecting ? 'Disconnecting…' : 'Disconnect'}
                     </button>
                   </div>
-
-                  {garminStatus.syncedToAccount && (
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-600)' }}>
-                      Synced to your account — works on all your devices
+                  <button
+                    id="garmin-direct-send-btn"
+                    type="button"
+                    className="hud-btn primary export-big-btn"
+                    onClick={handleSendToGarminApi}
+                    disabled={noRoute || garminSending || !garminReady}
+                  >
+                    {garminSending ? <Loader2 size={15} className="spin-icon" /> : <Send size={15} />}
+                    <span>{garminSending ? 'Sending…' : 'Send to Garmin'}</span>
+                  </button>
+                  {!garminStatus.hasCourseImport && (
+                    <div className="export-note warn">
+                      Course Import permission is off in Garmin Connect. Turn it on in{' '}
+                      <a
+                        href="https://connect.garmin.com/modern/settings/accountInformation"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Garmin account settings
+                      </a>
+                      , or disconnect and connect again.
                     </div>
                   )}
-
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-500)' }}>
-                    Sends the course to Garmin Connect. Your watch or bike computer picks it up on
-                    its next sync.
-                  </div>
                 </>
-              ) : !garminLoading ? (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ flex: '1 1 200px', fontSize: 12.5 }}>
-                    Connect Garmin once, then send routes straight to your watch or bike computer.
-                  </div>
+              ) : (
+                <>
                   <button
                     id="garmin-connect-btn"
                     type="button"
-                    className="hud-btn"
+                    className="hud-btn primary export-big-btn"
                     onClick={handleConnectGarmin}
                   >
-                    <Watch size={14.5} />
-                    <span>Connect Garmin</span>
+                    <Watch size={15} />
+                    <span>Connect Garmin to send</span>
                   </button>
-                </div>
-              ) : null}
-
-              {!garminLoading && !isPro && billingAvailable && !garminStatus?.syncedToAccount && (
-                <div style={{ fontSize: 11.5, color: 'var(--ink-500)' }}>
-                  Sending to Garmin is free. Wayline Pro keeps the connection on all your devices.{' '}
-                  <button
-                    type="button"
-                    onClick={() => openUpgrade('garmin-sync')}
-                    style={{
-                      padding: 0,
-                      border: 0,
-                      background: 'none',
-                      color: 'var(--accent)',
-                      font: 'inherit',
-                      cursor: 'pointer',
-                      textDecoration: 'underline',
-                    }}
-                  >
-                    Learn more
-                  </button>
-                </div>
+                  <div className="export-note">
+                    Connect once, then routes go straight to your watch or bike computer.
+                  </div>
+                </>
               )}
 
               {garminError && (
-                <div
-                  role="alert"
-                  style={{
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    background: 'var(--warning-soft)',
-                    color: 'var(--warning)',
-                    fontSize: 12,
-                    lineHeight: 1.45,
-                  }}
-                >
+                <div role="alert" className="export-note warn">
                   {garminError}
                 </div>
               )}
 
               {garminSent && (
-                <div
-                  role="status"
-                  style={{
-                    padding: '9px 11px',
-                    borderRadius: 8,
-                    background: 'var(--success-soft)',
-                    color: 'var(--success)',
-                    fontSize: 12.5,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                    <CheckCircle2 size={15} />
-                    <span>Sent “{garminSent.courseName}” to Garmin Connect</span>
-                  </div>
-                  <a
-                    href={garminSent.garminUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      color: 'inherit',
-                      fontWeight: 600,
-                      textDecoration: 'underline',
-                    }}
-                  >
-                    <span>Open in Garmin</span>
-                    <ExternalLink size={12.5} />
+                <div role="status" className="export-sent">
+                  <CheckCircle2 size={15} />
+                  <span>Sent to Garmin Connect. Your watch picks it up on its next sync.</span>
+                  <a href={garminSent.garminUrl} target="_blank" rel="noreferrer">
+                    Open <ExternalLink size={12} />
                   </a>
                 </div>
               )}
             </div>
           )}
 
-          <div className="field-group">
-            <div className="field-label export-section-label">
-              <span>Download a GPX file</span>
-              <span className="field-hint">
-                Works with Garmin, Wahoo, COROS, Suunto, Strava and most mapping apps
-              </span>
-            </div>
-          </div>
-
-          {!showGarminDirect && (
-            <div className="info-box">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontWeight: 600,
-                  color: 'var(--ink-950)',
-                  marginBottom: 4,
-                }}
-              >
-                <Watch size={14.5} />
-                <span>Import into Garmin by hand</span>
-              </div>
-              {canShare ? (
-                <>
-                  Tap <strong>Share File</strong> below, pick <strong>Garmin Connect</strong> in the
-                  share sheet, then tap <strong>Save → Send to Device</strong>.
-                </>
-              ) : (
-                <>
-                  Download <code>{filename}</code> and drop it into{' '}
-                  <a href={GARMIN_CONNECT_IMPORT_URL} target="_blank" rel="noreferrer">
-                    <strong>Garmin Connect Import</strong>
-                  </a>{' '}
-                  — your watch syncs automatically on next
-                  Bluetooth/Wi-Fi sync.
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div
-          className="modal-footer"
-          style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
-        >
-          {canShare ? (
-            <button
-              id="confirm-download-gpx-btn"
-              type="button"
-              className="hud-btn"
-              onClick={handleDownload}
-              disabled={segments.length === 0}
-            >
-              <Download size={14.5} />
-              <span>Save {format.toUpperCase()}</span>
-            </button>
-          ) : (
-            <span />          )}
-
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="hud-btn" onClick={onClose}>
-              Close
-            </button>
-
+          {/* 2. A file for any other device or app. */}
+          <div className="export-download">
             {canShare ? (
-              <button
-                id="share-to-garmin-btn"
-                type="button"
-                className={garminStatus?.connected ? 'hud-btn' : 'hud-btn primary'}
-                onClick={handleShareToGarmin}
-                disabled={segments.length === 0 || isSharing}
-              >
-                <Share2 size={14.5} />
-                <span>Share {format.toUpperCase()}</span>
-              </button>
+              <>
+                <button
+                  id="share-to-garmin-btn"
+                  type="button"
+                  className={`hud-btn export-big-btn ${showGarminDirect ? '' : 'primary'}`}
+                  onClick={handleShareToGarmin}
+                  disabled={noRoute || isSharing}
+                >
+                  <Share2 size={15} />
+                  <span>Share GPX file</span>
+                </button>
+                <button
+                  id="confirm-download-gpx-btn"
+                  type="button"
+                  className="export-text-btn"
+                  onClick={handleDownload}
+                  disabled={noRoute}
+                >
+                  Or save it to Files
+                </button>
+              </>
             ) : (
               <button
                 id="confirm-download-gpx-btn"
                 type="button"
-                className={garminStatus?.connected ? 'hud-btn' : 'hud-btn primary'}
+                className={`hud-btn export-big-btn ${showGarminDirect ? '' : 'primary'}`}
                 onClick={handleDownload}
-                disabled={segments.length === 0}
+                disabled={noRoute}
               >
-                <Download size={14.5} />
-                <span>Download {format.toUpperCase()}</span>
+                <Download size={15} />
+                <span>Download GPX</span>
+              </button>
+            )}
+            <div className="export-note">
+              {showGarminDirect
+                ? 'For Wahoo, COROS, Suunto, Strava and most mapping apps.'
+                : canShare
+                  ? 'In the share sheet, pick Garmin Connect, then Save → Send to Device. Also works with Wahoo, COROS, Suunto and Strava.'
+                  : (
+                    <>
+                      For Garmin, drop {filename} into{' '}
+                      <a href={GARMIN_CONNECT_IMPORT_URL} target="_blank" rel="noreferrer">
+                        Garmin Connect Import
+                      </a>
+                      . Also works with Wahoo, COROS, Suunto and Strava.
+                    </>
+                  )}
+            </div>
+          </div>
+
+          {/* Options: apply to Garmin and the file alike. */}
+          <div className="export-options">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={includeTurnCues}
+              className={`spice-toggle-row ${includeTurnCues ? 'on' : ''}`}
+              onClick={() => setIncludeTurnCues((v) => !v)}
+            >
+              <div className="spice-toggle-copy">
+                <div className="spice-toggle-title">Turn-by-turn cues</div>
+                <div className="spice-toggle-sub">
+                  {cueCount} {cueCount === 1 ? 'prompt' : 'prompts'} on your watch
+                </div>
+              </div>
+              <span className={`spice-switch ${includeTurnCues ? 'on' : ''}`} aria-hidden="true">
+                <span className="spice-switch-thumb" />
+              </span>
+            </button>
+            {openComments > 0 && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={includeCommentPins}
+                className={`spice-toggle-row ${includeCommentPins ? 'on' : ''}`}
+                onClick={() => setIncludeCommentPins((v) => !v)}
+              >
+                <div className="spice-toggle-copy">
+                  <div className="spice-toggle-title">Map comments as alerts</div>
+                  <div className="spice-toggle-sub">
+                    {openComments} unresolved {openComments === 1 ? 'comment' : 'comments'}
+                  </div>
+                </div>
+                <span className={`spice-switch ${includeCommentPins ? 'on' : ''}`} aria-hidden="true">
+                  <span className="spice-switch-thumb" />
+                </span>
               </button>
             )}
           </div>
+
+          {showGarminDirect && !garminLoading && !isPro && billingAvailable && !garminStatus?.syncedToAccount && (
+            <div className="export-note">
+              Sending to Garmin is free. Wayline Pro keeps Garmin connected on all your devices.{' '}
+              <button type="button" className="export-text-btn" onClick={() => openUpgrade('garmin-sync')}>
+                Learn more
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
