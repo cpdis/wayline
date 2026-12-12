@@ -20,6 +20,7 @@ export const ROUTE_LOCKED_ACTIONS = [
   'insertWaypointAt',
   'moveWaypoint',
   'removeWaypoint',
+  'keepRouteSection',
   'setWaypointMode',
   'reverseRoute',
   'makeOutAndBack',

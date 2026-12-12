@@ -18,6 +18,7 @@ export const MUTATING_ACTIONS = [
   'insertWaypointAt',
   'moveWaypoint',
   'removeWaypoint',
+  'keepRouteSection',
   'setWaypointMode',
   'reverseRoute',
   'makeOutAndBack',

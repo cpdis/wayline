@@ -186,6 +186,18 @@ describe('meta actions', () => {
 });
 
 describe('main-route waypoint actions', () => {
+  it('keepRouteSection drops the points outside the range as one undo step', () => {
+    const { c, snap } = setup();
+    for (let i = 0; i < 5; i++) c.addWaypoint(MAIN, i, i);
+    const ids = snap().mainWaypoints.map((w) => w.id);
+    c.keepRouteSection(MAIN, ids[2]!, ids[4]!);
+    expect(snap().mainWaypoints.map((w) => w.id)).toEqual(ids.slice(2));
+    c.undo();
+    expect(snap().mainWaypoints.map((w) => w.id)).toEqual(ids);
+    c.keepRouteSection(MAIN, ids[0]!, ids[1]!);
+    expect(snap().mainWaypoints.map((w) => w.id)).toEqual(ids.slice(0, 2));
+  });
+
   it('adds with the room default mode unless one is given', () => {
     const { c, snap } = setup();
     c.addWaypoint(MAIN, 1, 1);

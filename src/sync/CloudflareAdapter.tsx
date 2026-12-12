@@ -333,6 +333,11 @@ function CloudflareBridge({
     (id: string) => controller.removeWaypoint(activeVariantIdRef.current, id),
     [controller]
   );
+  const keepRouteSection = useCallback(
+    (fromId: string, toId: string) =>
+      controller.keepRouteSection(activeVariantIdRef.current, fromId, toId),
+    [controller]
+  );
   const setWaypointMode = useCallback(
     (id: string, mode: RoutingMode) =>
       controller.setWaypointMode(activeVariantIdRef.current, id, mode),
@@ -470,6 +475,7 @@ function CloudflareBridge({
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,
@@ -507,6 +513,7 @@ function CloudflareBridge({
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,

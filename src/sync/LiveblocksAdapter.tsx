@@ -19,6 +19,7 @@ import {
 } from '@liveblocks/react/suspense';
 import '../liveblocks.config';
 import { RouteLockProvider } from './RouteLockProvider';
+import { keepWaypointRange } from '../lib/routeTrim';
 import type {
   Collaborator,
   MapComment,
@@ -632,6 +633,39 @@ function LiveblocksBridge({
     [removeWaypointMut]
   );
 
+  const keepRouteSectionMut = useMutation(
+    ({ storage }, variantId: string, fromId: string, toId: string) => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const order = ensureWaypointOrderList(storage);
+        const ids = Array.from({ length: order.length }, (_, i) => order.get(i)).filter((v): v is string => typeof v === 'string');
+        const kept = keepWaypointRange(ids.map((id) => ({ id })), fromId, toId);
+        if (!kept) return;
+        const keep = new Set(kept.map((w) => w.id));
+        const byId = storage.get('waypointsById');
+        for (let i = order.length - 1; i >= 0; i--) {
+          const id = order.get(i);
+          if (typeof id === 'string' && keep.has(id)) continue;
+          if (typeof id === 'string') byId.delete(id);
+          order.delete(i);
+        }
+        return;
+      }
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      const kept = keepWaypointRange(existing.waypoints, fromId, toId);
+      if (kept) varMap.set(variantId, { ...existing, waypoints: kept });
+    },
+    []
+  );
+
+  const keepRouteSection = useCallback(
+    (fromId: string, toId: string) => {
+      keepRouteSectionMut(activeVariantIdRef.current, fromId, toId);
+    },
+    [keepRouteSectionMut]
+  );
+
   const setWaypointModeMut = useMutation(
     ({ storage }, variantId: string, id: string, mode: RoutingMode) => {
       if (variantId === MAIN_VARIANT_ID) {
@@ -973,6 +1007,7 @@ function LiveblocksBridge({
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,
@@ -1007,6 +1042,7 @@ function LiveblocksBridge({
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,

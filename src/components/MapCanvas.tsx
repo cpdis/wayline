@@ -10,7 +10,7 @@ import {
 } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import type * as GeoJSON from 'geojson';
-import { Trash2 } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, Trash2 } from 'lucide-react';
 import type {
   ActiveTool,
   ApiKeysConfig,
@@ -458,6 +458,7 @@ export const MapCanvas = memo(
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       addComment,
       replyComment,
@@ -1919,14 +1920,29 @@ export const MapCanvas = memo(
       if (index === -1) return null;
       const wp = waypoints[index];
       if (!wp) return null;
+      // Distance along the route to this point, from the routed legs that end at or before it.
+      let distanceMeters = 0;
+      let distanceKnown = true;
+      for (let i = 1; i <= index; i++) {
+        const leg = segments.find((sg) => sg.toId === waypoints[i]?.id && sg.fromId === waypoints[i - 1]?.id);
+        if (!leg) {
+          distanceKnown = false;
+          break;
+        }
+        distanceMeters += leg.distanceMeters;
+      }
       return {
         id: wp.id,
         index,
+        count: waypoints.length,
+        firstId: waypoints[0]?.id ?? wp.id,
+        lastId: waypoints[waypoints.length - 1]?.id ?? wp.id,
+        distanceLabel: distanceKnown ? formatDistance(distanceMeters, unit) : null,
         lng: wp.lng,
         lat: wp.lat,
         modeFromPrev: wp.modeFromPrev,
       };
-    }, [waypoints, selectedWpId]);
+    }, [waypoints, selectedWpId, segments, unit]);
 
     const commentAnchorScreen = useMemo(() => {
       void projectionTick;
@@ -2004,7 +2020,12 @@ export const MapCanvas = memo(
             style={{ left: wpMenuScreen.left, top: wpMenuScreen.top }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="wp-menu-title">Waypoint #{selectedWpMenu.index + 1}</div>
+            <div className="wp-menu-title">
+              Point {selectedWpMenu.index + 1}
+              {selectedWpMenu.distanceLabel && (
+                <span className="wp-menu-distance"> · {selectedWpMenu.distanceLabel}</span>
+              )}
+            </div>
             {selectedWpMenu.index > 0 && (
               <div style={{ marginBottom: 6 }}>
                 <div style={{ fontSize: 11, color: 'var(--ink-500)', padding: '0 6px 4px' }}>
@@ -2030,6 +2051,36 @@ export const MapCanvas = memo(
                 </div>
               </div>
             )}
+            {selectedWpMenu.count >= 3 && selectedWpMenu.index > 0 && (
+              <button
+                id="wp-start-here-btn"
+                type="button"
+                className="hud-btn"
+                style={{ width: '100%', justifyContent: 'flex-start' }}
+                onClick={() => {
+                  keepRouteSection(selectedWpMenu.id, selectedWpMenu.lastId);
+                  setSelectedWpId(null);
+                }}
+              >
+                <ArrowLeftToLine size={14} />
+                <span>Start route here</span>
+              </button>
+            )}
+            {selectedWpMenu.count >= 3 && selectedWpMenu.index < selectedWpMenu.count - 1 && (
+              <button
+                id="wp-end-here-btn"
+                type="button"
+                className="hud-btn"
+                style={{ width: '100%', justifyContent: 'flex-start' }}
+                onClick={() => {
+                  keepRouteSection(selectedWpMenu.firstId, selectedWpMenu.id);
+                  setSelectedWpId(null);
+                }}
+              >
+                <ArrowRightToLine size={14} />
+                <span>End route here</span>
+              </button>
+            )}
             <button
               type="button"
               className="hud-btn danger"
@@ -2040,7 +2091,7 @@ export const MapCanvas = memo(
               }}
             >
               <Trash2 size={14} />
-              <span>Remove waypoint</span>
+              <span>Remove point</span>
             </button>
           </div>
         )}
