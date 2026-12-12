@@ -116,14 +116,14 @@ function legKey(wps, i) {
   const next = wps[i + 2] ? fmt(wps[i + 2]) : '_';
   return `v5|${prev}|${fmt(wps[i])}->${fmt(wps[i + 1])}|${next}|direct|run`;
 }
-function segment(wps, i, path, distanceMeters) {
+function segment(wps, i, encodedPath, distanceMeters) {
   return {
     key: legKey(wps, i),
     fromId: wps[i].id,
     toId: wps[i + 1].id,
     mode: 'direct',
     sport: 'run',
-    encodedPath: path,
+    encodedPath,
     encodedElevations: '',
     distanceMeters,
     ascentMeters: 3,
