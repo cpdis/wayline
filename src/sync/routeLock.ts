@@ -26,6 +26,7 @@ export const ROUTE_LOCKED_ACTIONS = [
   'makeOutAndBack',
   'closeLoop',
   'clearRoute',
+  'restoreRouteVersion',
   'undo',
   'redo',
 ] as const satisfies readonly (keyof RoomActionsContextValue)[];

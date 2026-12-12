@@ -960,6 +960,9 @@ function LiveblocksBridge({
         ? 'reconnecting'
         : 'connecting';
 
+  // Route history lives in the Cloudflare room; this transport has none to restore from.
+  const restoreRouteVersion = useCallback(() => {}, []);
+
   const docValue: RoomDocumentContextValue = useMemo(
     () => ({
       roomId,
@@ -1022,6 +1025,7 @@ function LiveblocksBridge({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -1057,6 +1061,7 @@ function LiveblocksBridge({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,

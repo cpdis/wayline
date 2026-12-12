@@ -99,6 +99,9 @@ const RoutesModal = lazyWithReload(
 const ImportRouteDialog = lazyWithReload(() =>
   import('./components/ImportRouteDialog').then((m) => ({ default: m.ImportRouteDialog }))
 );
+const HistoryPanel = lazyWithReload(() =>
+  import('./components/HistoryPanel').then((m) => ({ default: m.HistoryPanel }))
+);
 const LoopGeneratorPanel = lazyWithReload(() =>
   import('./components/LoopGeneratorPanel').then((m) => ({ default: m.LoopGeneratorPanel }))
 );
@@ -968,12 +971,36 @@ function RouteStudioWorkspace({
 
   // Smart loop generator (Pro): hidden where billing is absent and in view-only rooms.
   const [loopOpenRequested, setLoopOpenRequested] = useState(false);
+  // Route history (Cloudflare rooms only: the history lives in the room's Durable Object).
+  const historyAvailable = transportMode === 'cloudflare';
+  const [historyOpenRequested, setHistoryOpenRequested] = useState(false);
+  const historyOpen = historyOpenRequested && historyAvailable;
+  const handleToggleHistory = useCallback(() => {
+    setHistoryOpenRequested((v) => !v);
+    setLoopOpenRequested(false);
+  }, []);
+  const handleCloseHistory = useCallback(() => setHistoryOpenRequested(false), []);
   const [loopPicking, setLoopPicking] = useState(false);
   const showLoopGenerator = billingAvailable && canEditRoom;
   const loopOpen = loopOpenRequested && showLoopGenerator;
   const getLoopMap = useCallback(() => mapRef.current?.getMap() ?? null, []);
-  const handleToggleLoopGenerator = useCallback(() => setLoopOpenRequested((v) => !v), []);
+  const handleToggleLoopGenerator = useCallback(() => {
+    setLoopOpenRequested((v) => !v);
+    setHistoryOpenRequested(false);
+  }, []);
   const handleCloseLoopGenerator = useCallback(() => setLoopOpenRequested(false), []);
+
+  const historyCurrentLines = useMemo(() => {
+    const coords: [number, number][] = [];
+    for (const seg of mainSegments) {
+      for (const [lng, lat] of seg.coords) {
+        const last = coords[coords.length - 1];
+        if (!last || last[0] !== lng || last[1] !== lat) coords.push([lng, lat]);
+      }
+    }
+    return coords.length >= 2 ? [coords] : [];
+  }, [mainSegments]);
+
 
   // "Duplicate route": snapshot this room, open a fresh room id, replay it there (RoomSeedApplier)
   const handleDuplicateRoom = useCallback(() => {
@@ -1237,6 +1264,8 @@ function RouteStudioWorkspace({
         onToggleDistanceMarkers={handleToggleDistanceMarkers}
         onOpenLoopGenerator={showLoopGenerator ? handleToggleLoopGenerator : undefined}
         loopGeneratorOpen={loopOpen}
+        onOpenHistory={historyAvailable ? handleToggleHistory : undefined}
+        historyOpen={historyOpen}
       />
 
       <HeatmapHost onRequestSignIn={handleOpenRoutes} />
@@ -1386,6 +1415,18 @@ function RouteStudioWorkspace({
               onPreview={handleImportPreview}
               onImported={handleImported}
               onClose={handleCloseImport}
+              onNotify={showToast}
+            />
+          )}
+          {historyOpen && (
+            <HistoryPanel
+              roomId={roomId}
+              unit={unit}
+              getMap={getLoopMap}
+              currentLines={historyCurrentLines}
+              currentDistanceM={mainDistanceMeters}
+              canRestore={canEditRoom && !meta.routeLocked}
+              onClose={handleCloseHistory}
               onNotify={showToast}
             />
           )}

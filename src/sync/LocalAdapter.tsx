@@ -837,6 +837,9 @@ export function LocalRoomShell({
 
   const waypoints = activeVariant ? activeVariant.waypoints : doc.waypoints;
 
+  // Route history lives in the Cloudflare room; this transport has none to restore from.
+  const restoreRouteVersion = useCallback(() => {}, []);
+
   const docValue: RoomDocumentContextValue = useMemo(
     () => ({
       roomId,
@@ -896,6 +899,7 @@ export function LocalRoomShell({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -931,6 +935,7 @@ export function LocalRoomShell({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,

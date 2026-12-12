@@ -1,4 +1,5 @@
 import { RoomLoadingScreen } from '../components/RoomLoadingScreen';
+import type { RouteVersionSnapshot } from '../../shared/routeHistory';
 import React, {
   useCallback,
   useEffect,
@@ -353,6 +354,10 @@ function CloudflareBridge({
   );
   const closeLoop = useCallback(() => controller.closeLoop(activeVariantIdRef.current), [controller]);
   const clearRoute = useCallback(() => controller.clearRoute(activeVariantIdRef.current), [controller]);
+  const restoreRouteVersion = useCallback(
+    (version: RouteVersionSnapshot) => controller.restoreMainRoute(version),
+    [controller]
+  );
 
   const cacheSegments = useCallback(
     (segments: RouteSegment[], activeKeys?: string[]) => {
@@ -481,6 +486,7 @@ function CloudflareBridge({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -519,6 +525,7 @@ function CloudflareBridge({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,

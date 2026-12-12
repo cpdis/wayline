@@ -1,3 +1,4 @@
+import type { RouteVersionSnapshot } from '../../../shared/routeHistory';
 import { keysToPrune } from '../../../shared/segmentCachePolicy';
 import * as Y from 'yjs';
 import { keepRouteRange, type TrimEnd } from '../../lib/routeTrim';
@@ -347,6 +348,41 @@ export class RoomDocController {
 
       if (target.preferLaneways) meta.set('preferLaneways', true);
       variants.delete(id);
+    });
+  }
+
+  /**
+   * Puts the Main route back to a history version (shared/routeHistory.ts) as ONE undoable edit:
+   * its points, keeping their ids, and its routing preferences. The version's leg geometry is
+   * written to the shared cache first, overwriting what the cache holds under the same keys, so
+   * the restored route shows the lines it had then instead of being routed again.
+   */
+  restoreMainRoute(snapshot: RouteVersionSnapshot): void {
+    this.background(() => {
+      for (const leg of snapshot.legs) if (leg && isValidSegment(leg)) this.roots.segmentCache.set(leg.key, leg);
+    });
+    this.edit(() => {
+      const { waypointOrder, waypointsById, meta } = this.roots;
+      const keep = new Set(snapshot.waypoints.map((w) => w.id));
+      for (const oldId of waypointOrder.toArray()) {
+        if (typeof oldId === 'string' && !keep.has(oldId)) waypointsById.delete(oldId);
+      }
+      waypointOrder.delete(0, waypointOrder.length);
+      for (const wp of snapshot.waypoints) {
+        const current = waypointsById.get(wp.id);
+        const next: Waypoint = { id: wp.id, lng: wp.lng, lat: wp.lat, modeFromPrev: wp.modeFromPrev };
+        if (
+          !current ||
+          current.lng !== next.lng ||
+          current.lat !== next.lat ||
+          current.modeFromPrev !== next.modeFromPrev
+        ) {
+          waypointsById.set(wp.id, next);
+        }
+      }
+      if (snapshot.waypoints.length > 0) waypointOrder.push(snapshot.waypoints.map((w) => w.id));
+      if (meta.get('preferLaneways') !== snapshot.preferLaneways) meta.set('preferLaneways', snapshot.preferLaneways);
+      if (meta.get('preferRoads') !== snapshot.preferRoads) meta.set('preferRoads', snapshot.preferRoads);
     });
   }
 
