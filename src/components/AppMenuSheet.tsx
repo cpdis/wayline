@@ -21,6 +21,7 @@ import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { describePlan } from '../lib/planCopy';
 import { AvatarFace } from './AvatarFace';
+import { RouteRowMenu } from './RouteRowMenu';
 import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
 import { setHeatmapPanelOpen } from '../lib/heatmap/store';
 import { OPEN_PACE_CARD_EVENT } from './PaceCardLauncher';
@@ -47,6 +48,9 @@ interface AppMenuSheetProps {
   isCloudEnabled: boolean;
   authLoading: boolean;
   onSelectRoom: (roomId: string) => void;
+  /** Removes a route from the saved list (the row's ⋯ menu). */
+  onRemoveRoute?: (roomId: string) => void;
+  onNotify?: (message: string) => void;
   onCreateNewRoom: () => void;
   /** Full route library dialog (filters, folders, import, sign-in). */
   onOpenRoutes: () => void;
@@ -77,6 +81,8 @@ export const AppMenuSheet = memo(function AppMenuSheet({
   isCloudEnabled,
   authLoading,
   onSelectRoom,
+  onRemoveRoute,
+  onNotify,
   onCreateNewRoom,
   onOpenRoutes,
   onOpenSettings,
@@ -121,6 +127,8 @@ export const AppMenuSheet = memo(function AppMenuSheet({
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target || sheetRef.current?.contains(target) || button?.contains(target)) return;
+      // A route row's ⋯ menu is portalled to <body>, outside the sheet.
+      if ((target as Element).closest?.('.route-row-menu')) return;
       onClose();
     };
     window.addEventListener('keydown', onKey);
@@ -252,29 +260,38 @@ export const AppMenuSheet = memo(function AppMenuSheet({
             visible.map((r) => {
               const isCurrent = r.roomId === currentRoomId;
               return (
-                <button
-                  key={r.roomId}
-                  type="button"
-                  className={`app-menu-route ${isCurrent ? 'current' : ''}`}
-                  aria-current={isCurrent ? 'page' : undefined}
-                  onClick={then(() => {
-                    if (!isCurrent) onSelectRoom(r.roomId);
-                  })}
-                >
-                  <span className="app-menu-route-icon">
-                    {r.sport === 'bike' ? <Bike size={15} /> : <Footprints size={15} />}
-                  </span>
-                  <span className="app-menu-route-text">
-                    <span className="app-menu-route-title">
-                      <span className="app-menu-route-title-text">{r.title}</span>
-                      {isCurrent && <span className="app-menu-current-badge">Current</span>}
+                <div key={r.roomId} className={`app-menu-route-row ${onRemoveRoute ? 'has-more' : ''}`}>
+                  <button
+                    type="button"
+                    className={`app-menu-route ${isCurrent ? 'current' : ''}`}
+                    aria-current={isCurrent ? 'page' : undefined}
+                    onClick={then(() => {
+                      if (!isCurrent) onSelectRoom(r.roomId);
+                    })}
+                  >
+                    <span className="app-menu-route-icon">
+                      {r.sport === 'bike' ? <Bike size={15} /> : <Footprints size={15} />}
                     </span>
-                    <span className="app-menu-route-meta mono">
-                      {formatDistance(r.distanceMeters, unit)} · ↗ {formatElevation(r.ascentMeters, unit)}
-                      {r.updatedAt ? ` · ${formatRelativeTime(r.updatedAt)}` : ''}
+                    <span className="app-menu-route-text">
+                      <span className="app-menu-route-title">
+                        <span className="app-menu-route-title-text">{r.title}</span>
+                        {isCurrent && <span className="app-menu-current-badge">Current</span>}
+                      </span>
+                      <span className="app-menu-route-meta mono">
+                        {formatDistance(r.distanceMeters, unit)} · ↗ {formatElevation(r.ascentMeters, unit)}
+                        {r.updatedAt ? ` · ${formatRelativeTime(r.updatedAt)}` : ''}
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                  {onRemoveRoute && (
+                    <RouteRowMenu
+                      roomId={r.roomId}
+                      title={r.title}
+                      onRemove={onRemoveRoute}
+                      onNotify={onNotify ?? (() => {})}
+                    />
+                  )}
+                </div>
               );
             })
           )}

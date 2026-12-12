@@ -2681,6 +2681,24 @@ a,
   cursor: pointer;
 }
 
+.app-menu-route-row {
+  position: relative;
+}
+
+.app-menu-route-row.has-more .app-menu-route {
+  padding-right: 48px;
+}
+
+.app-menu-route-more {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  color: var(--ink-500);
+}
+
 .app-menu-route:hover {
   background: var(--ink-50);
 }

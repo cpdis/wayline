@@ -1158,6 +1158,8 @@ function RouteStudioWorkspace({
         isCloudEnabled={savedRoutes.isCloudEnabled}
         authLoading={savedRoutes.authLoading}
         onSelectRoom={onSelectRoom}
+        onRemoveRoute={savedRoutes.removeRoute}
+        onNotify={showToast}
         onCreateNewRoom={onCreateNewRoom}
         onOpenRoutes={handleOpenRoutes}
         onOpenSettings={handleOpenSetup}
