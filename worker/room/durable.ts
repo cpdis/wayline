@@ -50,6 +50,8 @@ import { randomToken } from './ticket';
 import { classifyInboundFrame } from './inbound';
 import { fetchLiveblocksStorage } from './liveblocksBridge';
 import { PersistedRoomDoc, RoomPersistence } from './persistence';
+import { HISTORY_IDLE_MS, RouteHistory } from './history';
+import { snapshotFromDoc, type RouteVersionAuthor } from '../../shared/routeHistory';
 import { generateViewId, viewIndexStub } from './viewLinks';
 import {
   initializeFromLiveblocks,
@@ -129,6 +131,11 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
   private room: PersistedRoomDoc | null = null;
   private access: RoomAccessStore | null = null;
   private votes: VoteStore | null = null;
+  private history: RouteHistory | null = null;
+  /** Whether an alarm is known to be set (in memory only; re-checked after hibernation). */
+  private alarmKnown = false;
+  /** Latest presence name and colour per connection, for history attribution. */
+  private readonly presenceNames = new Map<number, { name: string; color: string; at: number }>();
   private initialized = false;
   /** Diagnostic only: changes whenever the object was evicted (hibernation) and woken again. */
   private readonly startedAt = Date.now();
@@ -158,6 +165,8 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         return this.handleViewLink(url);
       case '/view-target':
         return this.handleViewTarget(request);
+      case '/history':
+        return this.handleHistory(request);
       default:
         return Response.json({ error: 'Not found' }, { status: 404 });
     }
@@ -263,6 +272,133 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
   private getVotes(): VoteStore {
     if (!this.votes) this.votes = new VoteStore(this.ctx.storage, this.getRoom().persistence);
     return this.votes;
+  }
+
+  private getHistory(): RouteHistory {
+    if (!this.history) this.history = new RouteHistory(this.ctx.storage);
+    return this.history;
+  }
+
+  /** Who wrote on this socket: the verified account or anonymous id, with their presence name. */
+  private authorOf(attachment: SocketAttachment): RouteVersionAuthor {
+    const presence = this.presenceNames.get(attachment.connId);
+    return {
+      userId: attachment.userId,
+      verified: attachment.verified === true,
+      name: presence?.name || (attachment.verified === true ? 'Signed-in user' : 'Guest'),
+      color: presence?.color ?? '#64748B',
+    };
+  }
+
+  private rememberPresence(connId: number, payload: Uint8Array): void {
+    const known = this.presenceNames.get(connId);
+    const now = Date.now();
+    if (known && now - known.at < 30_000) return;
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(payload)) as { name?: unknown; color?: unknown };
+      const name = typeof parsed.name === 'string' ? parsed.name.trim().slice(0, 32) : '';
+      const color =
+        typeof parsed.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.color) ? parsed.color : '#64748B';
+      this.presenceNames.set(connId, { name, color, at: now });
+    } catch {
+      // Not JSON: keep what we had.
+    }
+  }
+
+  /** Called before an update is applied: the room's first-ever change records how it looked before. */
+  private ensureBaseline(): void {
+    const history = this.getHistory();
+    if (history.hasAnyVersion() || !this.isInitialized()) return;
+    const snapshot = snapshotFromDoc(this.getRoom().doc);
+    if (snapshot.waypoints.length === 0) return;
+    history.recordBaselineSync(snapshot, Date.now());
+  }
+
+  private noteHistoryWrite(attachment: SocketAttachment): void {
+    const history = this.getHistory();
+    const now = Date.now();
+    const opened = history.noteWrite(this.authorOf(attachment), now);
+    if (opened || !this.alarmKnown) {
+      this.alarmKnown = true;
+      const due = history.dueAt() ?? now + HISTORY_IDLE_MS;
+      void this.ctx.storage.getAlarm().then((existing) => {
+        if (existing === null || existing > due) return this.ctx.storage.setAlarm(due);
+        return undefined;
+      });
+    }
+  }
+
+  /** Closes the open edit session as a version (skipped when the route did not change). */
+  private async closeHistorySession(now: number): Promise<void> {
+    const history = this.getHistory();
+    const pending = history.getPending();
+    if (!pending) return;
+    if (!this.isInitialized()) {
+      history.clearPending(now);
+      return;
+    }
+    const snapshot = snapshotFromDoc(this.getRoom().doc);
+    const intent = history.takeRestoreIntent(now);
+    history.clearPending(now);
+    await history.record(snapshot, intent ? 'restore' : 'auto', pending.authors, now, intent);
+  }
+
+  async alarm(): Promise<void> {
+    this.alarmKnown = false;
+    const history = this.getHistory();
+    const due = history.dueAt();
+    if (due === null) return;
+    const now = Date.now();
+    if (now < due) {
+      this.alarmKnown = true;
+      await this.ctx.storage.setAlarm(due);
+      return;
+    }
+    await this.closeHistorySession(now);
+  }
+
+  /**
+   * Worker-only: POST /history {action: 'list' | 'get' | 'before-restore', id?}. Reading needs only
+   * what opening the room needs; the Worker refuses `before-restore` through a view link.
+   */
+  private async handleHistory(request: Request): Promise<Response> {
+    let body: { action?: unknown; id?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return Response.json({ error: 'Malformed JSON body' }, { status: 400 });
+    }
+    if (!this.isInitialized()) {
+      return Response.json({ error: 'Room not found', code: 'room_not_found' }, { status: 404, headers: NO_STORE });
+    }
+    const history = this.getHistory();
+    const id = typeof body.id === 'number' && Number.isSafeInteger(body.id) && body.id > 0 ? body.id : null;
+    switch (body.action) {
+      case 'list':
+        return Response.json(
+          { versions: history.list(), editing: history.getPending() !== null },
+          { headers: NO_STORE }
+        );
+      case 'get': {
+        const found = id === null ? null : await history.get(id);
+        if (!found) return Response.json({ error: 'Version not found' }, { status: 404, headers: NO_STORE });
+        return Response.json({ version: found.info, snapshot: found.snapshot }, { headers: NO_STORE });
+      }
+      case 'before-restore': {
+        if (id === null || !(await history.get(id))) {
+          return Response.json({ error: 'Version not found' }, { status: 404, headers: NO_STORE });
+        }
+        const now = Date.now();
+        // Close whatever was being edited, then keep the current route as its own version.
+        await this.closeHistorySession(now);
+        const snapshot = snapshotFromDoc(this.getRoom().doc);
+        await history.record(snapshot, 'before-restore', [], now);
+        history.setRestoreIntent(id, now);
+        return Response.json({ ok: true }, { headers: NO_STORE });
+      }
+      default:
+        return Response.json({ error: 'Unknown history action' }, { status: 400, headers: NO_STORE });
+    }
   }
 
   private isInitialized(): boolean {
@@ -717,8 +853,12 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
           ws.close(CLOSE_POLICY_VIOLATION, 'Too many updates');
           return;
         }
+        this.ensureBaseline();
         const result = this.getRoom().applyUpdate(action.update, ws);
-        if (result === 'applied' && attachment.verified === true) this.noteVerifiedEditor(attachment.userId);
+        if (result === 'applied') {
+          if (attachment.verified === true) this.noteVerifiedEditor(attachment.userId);
+          this.noteHistoryWrite(attachment);
+        }
         if (result === 'too-large') {
           this.sendError(ws, ERROR_DOC_TOO_LARGE, 'This room has reached its size limit.', false);
         } else if (result === 'invalid') {
@@ -729,6 +869,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
       case 'presence':
         // Every presence frame is sent to every peer: excess ones are dropped (it is ephemeral).
         if (!take(this.budgetOf(ws).presence, PRESENCE_LIMITS, 1, Date.now())) return;
+        this.rememberPresence(attachment.connId, action.payload);
         // The connection id comes from the socket, never from the payload, so it cannot be spoofed.
         this.broadcast(encodePresenceRelayFrame(attachment.connId, action.payload), ws);
         return;
@@ -757,6 +898,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
   private announceLeave(ws: WebSocket): void {
     const attachment = this.attachmentOf(ws);
     if (!attachment) return;
+    this.presenceNames.delete(attachment.connId);
     this.broadcast(encodeControlFrame({ kind: 'peer-leave', connId: attachment.connId }), ws);
   }
 

@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Compass,
+  History,
   Layers,
   LocateFixed,
   Lock,
@@ -41,6 +42,9 @@ interface FloatingToolsProps {
   /** Opens the loop generator; the entry is hidden when omitted (view-only, or no billing). */
   onOpenLoopGenerator?: () => void;
   loopGeneratorOpen?: boolean;
+  /** Opens route history; hidden when omitted (no history on this transport). */
+  onOpenHistory?: () => void;
+  historyOpen?: boolean;
 }
 
 export const FloatingTools = memo(function FloatingTools({
@@ -59,6 +63,8 @@ export const FloatingTools = memo(function FloatingTools({
   onToggleDistanceMarkers,
   onOpenLoopGenerator,
   loopGeneratorOpen = false,
+  onOpenHistory,
+  historyOpen = false,
 }: FloatingToolsProps) {
   const { waypoints, canUndo, canRedo, role, meta } = useRoomDocument();
   // View-only: route-changing actions are hidden; fitting the route and map controls remain.
@@ -208,6 +214,23 @@ export const FloatingTools = memo(function FloatingTools({
           >
             <Maximize2 size={15} />
           </button>
+          {onOpenHistory && (
+            <button
+              id="history-btn"
+              type="button"
+              className={`hud-btn icon-only hide-mobile-stack ${historyOpen ? 'pressed' : ''}`}
+              disabled={!hasAny && !historyOpen}
+              onClick={(e) => {
+                onOpenHistory();
+                e.currentTarget.blur();
+              }}
+              aria-pressed={historyOpen}
+              aria-label="Route history"
+              data-tip="Route history"
+            >
+              <History size={15.5} />
+            </button>
+          )}
 
           {canEditRoute && (
             <>
@@ -315,6 +338,21 @@ export const FloatingTools = memo(function FloatingTools({
               <Maximize2 size={14.5} />
               <span>Fit route</span>
             </button>
+            {onOpenHistory && (
+              <button
+                id="history-mobile-btn"
+                type="button"
+                className="hud-btn"
+                disabled={!hasAny && !historyOpen}
+                onClick={() => {
+                  onOpenHistory();
+                  setMoreOpen(false);
+                }}
+              >
+                <History size={14.5} />
+                <span>Route history</span>
+              </button>
+            )}
             <button
               type="button"
               className="hud-btn"

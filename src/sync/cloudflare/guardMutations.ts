@@ -24,6 +24,7 @@ export const MUTATING_ACTIONS = [
   'makeOutAndBack',
   'closeLoop',
   'clearRoute',
+  'restoreRouteVersion',
   'cacheSegments',
   'addComment',
   'replyComment',

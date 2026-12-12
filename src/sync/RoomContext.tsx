@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useSyncExternalStore } from 'react';
 import type { TrimEnd } from '../lib/routeTrim';
+import type { RouteVersionSnapshot } from '../../shared/routeHistory';
 import type {
   ActiveTool,
   Collaborator,
@@ -341,6 +342,11 @@ export interface RoomActionsContextValue extends RoomAccessActions, RoomVotingAc
   makeOutAndBack: () => void;
   closeLoop: () => void;
   clearRoute: () => void;
+  /**
+   * Puts Main back to a route-history version as one undoable edit (Cloudflare rooms only; the
+   * other transports have no history and ignore it).
+   */
+  restoreRouteVersion: (snapshot: RouteVersionSnapshot) => void;
 
   cacheSegments: (segments: RouteSegment[], activeKeys?: string[]) => void;
 

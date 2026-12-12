@@ -1,3 +1,4 @@
+import { keysToPrune } from '../../shared/segmentCachePolicy';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { reverseWaypoints } from '../lib/routeReverse';
 import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
@@ -824,18 +825,7 @@ export function LocalRoomShell({
         }
       }
       if (!changed) return prev;
-      const keys = Object.keys(next);
-      if (keys.length > 140) {
-        const activeSet = new Set(activeKeys ?? []);
-        let size = keys.length;
-        for (const k of keys) {
-          if (size <= 100) break;
-          if (!activeSet.has(k)) {
-            delete next[k];
-            size--;
-          }
-        }
-      }
+      for (const k of keysToPrune(Object.keys(next), activeKeys ?? [])) delete next[k];
       return next;
     });
     channelRef.current?.postMessage({
@@ -846,6 +836,9 @@ export function LocalRoomShell({
   }, []);
 
   const waypoints = activeVariant ? activeVariant.waypoints : doc.waypoints;
+
+  // Route history lives in the Cloudflare room; this transport has none to restore from.
+  const restoreRouteVersion = useCallback(() => {}, []);
 
   const docValue: RoomDocumentContextValue = useMemo(
     () => ({
@@ -906,6 +899,7 @@ export function LocalRoomShell({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -941,6 +935,7 @@ export function LocalRoomShell({
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,

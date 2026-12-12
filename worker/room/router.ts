@@ -11,6 +11,7 @@ import { rateLimitSubject } from '../../api/_guard';
 import { identityFor, type RoomIdentity } from './identity';
 import {
   handleAccess,
+  handleHistory,
   handleOwnerAction,
   handleTicket,
   handleViewLink,
@@ -143,13 +144,21 @@ export async function handleRoomRequest(
     const roomId = route[1] ?? '';
     const segment = route[2] ?? '';
     const ownerAction = ownerActionFromPath(segment);
-    if (segment === 'ticket' || segment === 'access' || segment === 'voting' || segment === 'viewlink' || ownerAction) {
+    if (
+      segment === 'ticket' ||
+      segment === 'access' ||
+      segment === 'voting' ||
+      segment === 'viewlink' ||
+      segment === 'history' ||
+      ownerAction
+    ) {
       if (!isValidRoomId(roomId)) {
         return Response.json({ error: 'Invalid room identifier' }, { status: 400 });
       }
       const ref = await resolveRoomRef(roomEnv, roomId);
       const stub = roomStub(roomEnv, ref.roomId);
       if (segment === 'viewlink') return handleViewLink(request, ref.roomId, stub, ref.viaViewLink ? ref.ref : null);
+      if (segment === 'history') return handleHistory(request, ref.roomId, stub, ref.viaViewLink);
       const who = identity ?? identityFor(request, roomEnv);
       if (segment === 'ticket') {
         return handleTicket(request, roomEnv, ref.roomId, stub, who, ref.viaViewLink ? { viewId: ref.ref } : null);

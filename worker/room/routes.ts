@@ -316,3 +316,44 @@ export async function handleVoting(
 export function ownerActionFromPath(segment: string): OwnerAction | null {
   return isOwnerAction(segment) ? segment : null;
 }
+
+/**
+ * GET  /api/rooms/:id/history             the room's versions, newest first
+ * GET  /api/rooms/:id/history?version=N   one version's snapshot
+ * POST /api/rooms/:id/history {restore:N} keep the current route as a version and mark the next
+ *                                         edit session as a restore of N (the client then writes it)
+ * Reading needs nothing beyond the room (or view) id, like opening the room read-only does.
+ */
+export async function handleHistory(
+  request: Request,
+  roomId: string,
+  room: DurableObjectStub,
+  viaViewLink: boolean
+): Promise<Response> {
+  if (request.method === 'GET') {
+    const denied = await guard(request, 'room-history', 60);
+    if (denied) return denied;
+    const raw = new URL(request.url).searchParams.get('version');
+    if (raw === null) {
+      const res = await askRoom<Record<string, unknown>>(room, 'history', roomId, { action: 'list' });
+      return json(res.body, res.status);
+    }
+    const id = Number(raw);
+    if (!Number.isSafeInteger(id) || id <= 0) return json({ error: 'Invalid version' }, 400);
+    const res = await askRoom<Record<string, unknown>>(room, 'history', roomId, { action: 'get', id });
+    return json(res.body, res.status);
+  }
+  if (request.method === 'POST') {
+    if (viaViewLink) return json({ error: 'This is a view-only link.', code: 'not_owner' }, 403);
+    const denied = await guard(request, 'room-history-restore', 10);
+    if (denied) return denied;
+    const body = await readJsonObject(request);
+    const id = body?.restore;
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+      return json({ error: 'Invalid restore request' }, 400);
+    }
+    const res = await askRoom<Record<string, unknown>>(room, 'history', roomId, { action: 'before-restore', id });
+    return json(res.body, res.status);
+  }
+  return methodNotAllowed('GET, POST');
+}

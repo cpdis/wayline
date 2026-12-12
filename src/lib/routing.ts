@@ -1,3 +1,4 @@
+import { buildSignatureIndex, findBySignature } from '../../shared/segmentCachePolicy';
 import type {
   ApiKeysConfig,
   RouteManeuver,
@@ -1462,6 +1463,17 @@ export interface ImmediateSegmentsResult {
  * - `stale`: endpoint key hit only (display known snapped geometry while re-fetching for break_through continuity)
  * - `missing`: neither hit (display temporary dashed placeholder while fetching)
  */
+const signatureIndexes = new WeakMap<object, Map<string, string>>();
+/** Built once per shared-cache object (a new object arrives whenever the cache changes). */
+function signatureIndexFor(cache: Record<string, RouteSegment>): Map<string, string> {
+  let index = signatureIndexes.get(cache);
+  if (!index) {
+    index = buildSignatureIndex(Object.keys(cache));
+    signatureIndexes.set(cache, index);
+  }
+  return index;
+}
+
 export function getImmediateSegments(
   waypoints: Waypoint[],
   sport: Sport,
@@ -1504,6 +1516,18 @@ export function getImmediateSegments(
       segments[i] = committed.displaySegment;
       statuses[i] = 'fresh';
       continue;
+    }
+
+    // Same leg cached under an older neighbour context (a neighbour moved, or the cache was
+    // written before this key existed): keep that geometry instead of re-routing the leg.
+    if (sharedCache) {
+      const sameLeg = findBySignature(sharedCache, contextKey, signatureIndexFor(sharedCache));
+      if (sameLeg && !sameLeg.elevationPending) {
+        const committed = commitLocalSegment(sameLeg, endpointKey, contextKey);
+        segments[i] = committed.displaySegment;
+        statuses[i] = 'fresh';
+        continue;
+      }
     }
 
     const staleHit = lruGet(endpointCache, endpointKey);
