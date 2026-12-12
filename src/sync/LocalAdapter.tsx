@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { keepWaypointRange } from '../lib/routeTrim';
+import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
 import type {
   Collaborator,
   MapComment,
@@ -636,8 +636,8 @@ export function LocalRoomShell({
   );
 
   const keepRouteSection = useCallback(
-    (fromId: string, toId: string) => {
-      updateTargetWaypoints((list) => keepWaypointRange(list, fromId, toId) ?? list);
+    (from: TrimEnd, to: TrimEnd) => {
+      updateTargetWaypoints((list) => keepRouteRange(list, from, to, () => createId('wp')) ?? list);
     },
     [updateTargetWaypoints]
   );

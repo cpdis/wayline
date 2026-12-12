@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { keepWaypointRange } from '../../lib/routeTrim';
+import { keepRouteRange, type TrimEnd } from '../../lib/routeTrim';
 import {
   getRoomRoots,
   readMainWaypoints,
@@ -438,22 +438,28 @@ export class RoomDocController {
     });
   }
 
-  /** Keeps the points from `fromId` to `toId` (inclusive) and drops the rest, as one undo step. */
-  keepRouteSection(variantId: string, fromId: string, toId: string): void {
+  /**
+   * Keeps the route between two ends and drops the rest, as one undo step. An end is a point id,
+   * or a cut inside a leg that becomes a new point (routeTrim.keepRouteRange).
+   */
+  keepRouteSection(variantId: string, from: TrimEnd, to: TrimEnd): void {
     this.edit(() => {
       if (variantId === MAIN_VARIANT_ID) {
         const { waypointOrder, waypointsById } = this.roots;
         const ids = orderedIds(waypointOrder);
-        const kept = keepWaypointRange(ids.map((wpId) => ({ id: wpId })), fromId, toId);
+        const list = ids.map((wpId) => waypointsById.get(wpId)).filter((w): w is Waypoint => Boolean(w));
+        if (list.length !== ids.length) return;
+        const kept = keepRouteRange(list, from, to, () => createId('wp'));
         if (!kept) return;
         const keep = new Set(kept.map((w) => w.id));
         for (const wpId of ids) if (!keep.has(wpId)) waypointsById.delete(wpId);
+        for (const wp of kept) if (!waypointsById.has(wp.id)) waypointsById.set(wp.id, wp);
         waypointOrder.delete(0, waypointOrder.length);
         waypointOrder.push(kept.map((w) => w.id));
         return;
       }
       this.updateVariant(variantId, (v) => {
-        const kept = keepWaypointRange(v.waypoints, fromId, toId);
+        const kept = keepRouteRange(v.waypoints, from, to, () => createId('wp'));
         return kept ? { ...v, waypoints: kept } : null;
       });
     });

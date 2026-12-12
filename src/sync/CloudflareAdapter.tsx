@@ -17,6 +17,7 @@ import type {
   UserProfile,
   Waypoint,
 } from '../types/route';
+import type { TrimEnd } from '../lib/routeTrim';
 import { createId } from '../lib/config';
 import { serializeSegment } from '../lib/routing';
 import { useEntitlements } from '../lib/entitlements';
@@ -334,8 +335,7 @@ function CloudflareBridge({
     [controller]
   );
   const keepRouteSection = useCallback(
-    (fromId: string, toId: string) =>
-      controller.keepRouteSection(activeVariantIdRef.current, fromId, toId),
+    (from: TrimEnd, to: TrimEnd) => controller.keepRouteSection(activeVariantIdRef.current, from, to),
     [controller]
   );
   const setWaypointMode = useCallback(
