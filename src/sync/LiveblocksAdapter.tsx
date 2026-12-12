@@ -19,7 +19,8 @@ import {
 } from '@liveblocks/react/suspense';
 import '../liveblocks.config';
 import { RouteLockProvider } from './RouteLockProvider';
-import { keepWaypointRange } from '../lib/routeTrim';
+import { reverseWaypoints } from '../lib/routeReverse';
+import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
 import type {
   Collaborator,
   MapComment,
@@ -634,34 +635,34 @@ function LiveblocksBridge({
   );
 
   const keepRouteSectionMut = useMutation(
-    ({ storage }, variantId: string, fromId: string, toId: string) => {
+    ({ storage }, variantId: string, from: TrimEnd, to: TrimEnd) => {
       if (variantId === MAIN_VARIANT_ID) {
         const order = ensureWaypointOrderList(storage);
+        const byId = storage.get('waypointsById');
         const ids = Array.from({ length: order.length }, (_, i) => order.get(i)).filter((v): v is string => typeof v === 'string');
-        const kept = keepWaypointRange(ids.map((id) => ({ id })), fromId, toId);
+        const list = ids.map((id) => byId.get(id)).filter((w): w is Waypoint => Boolean(w));
+        if (list.length !== ids.length) return;
+        const kept = keepRouteRange(list, from, to, () => createId('wp'));
         if (!kept) return;
         const keep = new Set(kept.map((w) => w.id));
-        const byId = storage.get('waypointsById');
-        for (let i = order.length - 1; i >= 0; i--) {
-          const id = order.get(i);
-          if (typeof id === 'string' && keep.has(id)) continue;
-          if (typeof id === 'string') byId.delete(id);
-          order.delete(i);
-        }
+        for (const id of ids) if (!keep.has(id)) byId.delete(id);
+        for (const wp of kept) if (!byId.has(wp.id)) byId.set(wp.id, wp);
+        for (let i = order.length - 1; i >= 0; i--) order.delete(i);
+        for (const wp of kept) order.push(wp.id);
         return;
       }
       const varMap = ensureVariantsMap(storage);
       const existing = varMap.get(variantId);
       if (!existing) return;
-      const kept = keepWaypointRange(existing.waypoints, fromId, toId);
+      const kept = keepRouteRange(existing.waypoints, from, to, () => createId('wp'));
       if (kept) varMap.set(variantId, { ...existing, waypoints: kept });
     },
     []
   );
 
   const keepRouteSection = useCallback(
-    (fromId: string, toId: string) => {
-      keepRouteSectionMut(activeVariantIdRef.current, fromId, toId);
+    (from: TrimEnd, to: TrimEnd) => {
+      keepRouteSectionMut(activeVariantIdRef.current, from, to);
     },
     [keepRouteSectionMut]
   );
@@ -700,6 +701,14 @@ function LiveblocksBridge({
     if (variantId === MAIN_VARIANT_ID) {
       const order = ensureWaypointOrderList(storage);
       if (order.length < 2) return;
+      const map = storage.get('waypointsById');
+      const ids = Array.from({ length: order.length }, (_, i) => order.get(i)).filter((v): v is string => typeof v === 'string');
+      const list = ids.map((id) => map.get(id)).filter((w): w is Waypoint => Boolean(w));
+      if (list.length === order.length) {
+        for (const wp of reverseWaypoints(list)) {
+          if (map.get(wp.id)?.modeFromPrev !== wp.modeFromPrev) map.set(wp.id, wp);
+        }
+      }
       for (let i = 0; i < order.length - 1; i++) {
         order.move(order.length - 1, i);
       }
@@ -711,7 +720,7 @@ function LiveblocksBridge({
     if (!existing || existing.waypoints.length < 2) return;
     varMap.set(variantId, {
       ...existing,
-      waypoints: [...existing.waypoints].reverse(),
+      waypoints: reverseWaypoints(existing.waypoints),
     });
   }, []);
 

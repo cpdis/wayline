@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { keepWaypointRange } from '../../lib/routeTrim';
+import { keepRouteRange, type TrimEnd } from '../../lib/routeTrim';
 import {
   getRoomRoots,
   readMainWaypoints,
@@ -19,6 +19,7 @@ import type {
 } from '../../types/route';
 import { isValidComment, isValidSegment, isValidVariant } from '../../../shared/roomRecords';
 import { createId } from '../../lib/config';
+import { reverseWaypoints } from '../../lib/routeReverse';
 import { deserializeSegment } from '../../lib/routing';
 import { MAIN_VARIANT_ID } from '../RoomContext';
 
@@ -438,22 +439,28 @@ export class RoomDocController {
     });
   }
 
-  /** Keeps the points from `fromId` to `toId` (inclusive) and drops the rest, as one undo step. */
-  keepRouteSection(variantId: string, fromId: string, toId: string): void {
+  /**
+   * Keeps the route between two ends and drops the rest, as one undo step. An end is a point id,
+   * or a cut inside a leg that becomes a new point (routeTrim.keepRouteRange).
+   */
+  keepRouteSection(variantId: string, from: TrimEnd, to: TrimEnd): void {
     this.edit(() => {
       if (variantId === MAIN_VARIANT_ID) {
         const { waypointOrder, waypointsById } = this.roots;
         const ids = orderedIds(waypointOrder);
-        const kept = keepWaypointRange(ids.map((wpId) => ({ id: wpId })), fromId, toId);
+        const list = ids.map((wpId) => waypointsById.get(wpId)).filter((w): w is Waypoint => Boolean(w));
+        if (list.length !== ids.length) return;
+        const kept = keepRouteRange(list, from, to, () => createId('wp'));
         if (!kept) return;
         const keep = new Set(kept.map((w) => w.id));
         for (const wpId of ids) if (!keep.has(wpId)) waypointsById.delete(wpId);
+        for (const wp of kept) if (!waypointsById.has(wp.id)) waypointsById.set(wp.id, wp);
         waypointOrder.delete(0, waypointOrder.length);
         waypointOrder.push(kept.map((w) => w.id));
         return;
       }
       this.updateVariant(variantId, (v) => {
-        const kept = keepWaypointRange(v.waypoints, fromId, toId);
+        const kept = keepRouteRange(v.waypoints, from, to, () => createId('wp'));
         return kept ? { ...v, waypoints: kept } : null;
       });
     });
@@ -478,15 +485,21 @@ export class RoomDocController {
     this.edit(() => {
       if (variantId === MAIN_VARIANT_ID) {
         // Y.Array has no move: delete and reinsert in one transaction (readers de-duplicate ids).
-        const order = this.roots.waypointOrder;
+        const { waypointOrder: order, waypointsById } = this.roots;
         const ids = orderedIds(order);
         if (ids.length < 2) return;
+        const list = ids.map((wpId) => waypointsById.get(wpId)).filter((w): w is Waypoint => Boolean(w));
+        if (list.length !== ids.length) return;
+        // Legs keep their routing mode, so each point's modeFromPrev moves with its leg.
+        for (const wp of reverseWaypoints(list)) {
+          if (waypointsById.get(wp.id)?.modeFromPrev !== wp.modeFromPrev) waypointsById.set(wp.id, wp);
+        }
         order.delete(0, order.length);
         order.push(ids.reverse());
         return;
       }
       this.updateVariant(variantId, (v) =>
-        v.waypoints.length < 2 ? null : { ...v, waypoints: [...v.waypoints].reverse() }
+        v.waypoints.length < 2 ? null : { ...v, waypoints: reverseWaypoints(v.waypoints) }
       );
     });
   }

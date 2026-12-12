@@ -22,11 +22,12 @@ import { openUpgrade, useBilling } from '../lib/entitlements';
 import { describePlan } from '../lib/planCopy';
 import { AvatarFace } from './AvatarFace';
 import { RouteRowMenu } from './RouteRowMenu';
+import { DUPLICATE_IS_PRO } from './RoutesModal';
 import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
 import { setHeatmapPanelOpen } from '../lib/heatmap/store';
 import { OPEN_PACE_CARD_EVENT } from './PaceCardLauncher';
 
-/** How many routes the sheet lists before "See all". */
+/** How many recent routes the sheet lists; "More routes" opens the rest. */
 const RECENT_LIMIT = 5;
 
 /** DOM id of the panel, for the menu button's aria-controls. */
@@ -51,6 +52,8 @@ interface AppMenuSheetProps {
   /** Removes a route from the saved list (the row's ⋯ menu). */
   onRemoveRoute?: (roomId: string) => void;
   onNotify?: (message: string) => void;
+  /** Duplicates the open route (shown on the current row's ⋯ menu). */
+  onDuplicateCurrent?: () => void;
   onCreateNewRoom: () => void;
   /** Full route library dialog (filters, folders, import, sign-in). */
   onOpenRoutes: () => void;
@@ -83,6 +86,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
   onSelectRoom,
   onRemoveRoute,
   onNotify,
+  onDuplicateCurrent,
   onCreateNewRoom,
   onOpenRoutes,
   onOpenSettings,
@@ -156,6 +160,16 @@ export const AppMenuSheet = memo(function AppMenuSheet({
     : plan.title.startsWith(PRO_PREFIX)
       ? `${plan.title.slice(PRO_PREFIX.length)}${plan.badge === 'Active' ? '' : ` (${plan.badge})`}`
       : 'Free plan';
+  const showDuplicate =
+    Boolean(onDuplicateCurrent) && (!DUPLICATE_IS_PRO || billing.isPro || billing.billingAvailable);
+  const duplicateLocked = DUPLICATE_IS_PRO && !billing.isPro;
+  const handleDuplicate = () => {
+    if (!onDuplicateCurrent) return;
+    onClose();
+    if (duplicateLocked) openUpgrade('route-library');
+    else onDuplicateCurrent();
+  };
+
   const then = (fn: () => void) => () => {
     onClose();
     fn();
@@ -178,17 +192,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
         }
       >
         <div className="app-menu-section-head">
-          {/* The heading opens the full library (folders, tags, filters, sync). */}
-          <button
-            id="menu-library-btn"
-            type="button"
-            className="app-menu-head-link"
-            onClick={then(onOpenRoutes)}
-            title="Open the full route library"
-          >
-            <span>My routes{routes.length > 0 ? ` · ${routes.length}` : ''}</span>
-            <ChevronRight size={14} />
-          </button>
+          <span id="menu-recent-head">Recent runs</span>
           <span className="app-menu-head-actions">
           {onImportFile && (
             <>
@@ -289,6 +293,8 @@ export const AppMenuSheet = memo(function AppMenuSheet({
                       title={r.title}
                       onRemove={onRemoveRoute}
                       onNotify={onNotify ?? (() => {})}
+                      onDuplicate={isCurrent && showDuplicate ? handleDuplicate : undefined}
+                      duplicateLocked={duplicateLocked}
                     />
                   )}
                 </div>
@@ -297,10 +303,16 @@ export const AppMenuSheet = memo(function AppMenuSheet({
           )}
         </div>
 
-        {/* Only when the list above is cut short: with five or fewer, every route is already here. */}
-        {routes.length > RECENT_LIMIT && (
-          <button id="menu-all-routes-btn" type="button" className="app-menu-link" onClick={then(onOpenRoutes)}>
-            <span>See all {routes.length} routes</span>
+        {/* The way into the full library (folders, tags, filters, sync), with every route counted. */}
+        {routes.length > 0 && (
+          <button
+            id="menu-all-routes-btn"
+            type="button"
+            className="app-menu-link"
+            onClick={then(onOpenRoutes)}
+            title="Open the full route library"
+          >
+            <span>More routes ({routes.length})</span>
             <ChevronRight size={15} />
           </button>
         )}

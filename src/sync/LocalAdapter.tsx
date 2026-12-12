@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { keepWaypointRange } from '../lib/routeTrim';
+import { reverseWaypoints } from '../lib/routeReverse';
+import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
 import type {
   Collaborator,
   MapComment,
@@ -636,8 +637,8 @@ export function LocalRoomShell({
   );
 
   const keepRouteSection = useCallback(
-    (fromId: string, toId: string) => {
-      updateTargetWaypoints((list) => keepWaypointRange(list, fromId, toId) ?? list);
+    (from: TrimEnd, to: TrimEnd) => {
+      updateTargetWaypoints((list) => keepRouteRange(list, from, to, () => createId('wp')) ?? list);
     },
     [updateTargetWaypoints]
   );
@@ -652,7 +653,7 @@ export function LocalRoomShell({
   );
 
   const reverseRoute = useCallback(() => {
-    updateTargetWaypoints((list) => (list.length < 2 ? list : [...list].reverse()));
+    updateTargetWaypoints((list) => (list.length < 2 ? list : reverseWaypoints(list)));
   }, [updateTargetWaypoints]);
 
   const makeOutAndBack = useCallback(() => {

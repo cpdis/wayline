@@ -1846,6 +1846,13 @@ a,
 .share-wrap {
   position: relative;
   display: inline-flex;
+  /* iOS Safari squeezed this wrapper to zero width on phones, leaving the button hidden under
+     Export. Nothing in the right-hand pill may shrink; the title gives way instead. */
+  flex-shrink: 0;
+  min-width: max-content;
+}
+.hud-right > * {
+  flex-shrink: 0;
 }
 
 .share-popover {
@@ -2085,7 +2092,7 @@ a,
 
 @media (max-width: 960px) {
   .top-hud {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) max-content;
     grid-template-rows: auto auto;
     gap: 8px;
   }
@@ -5349,31 +5356,6 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 }
 .settings-account .signin-form {
   gap: 6px;
-}
-
-.app-menu-head-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 4px;
-  margin-left: -4px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-.app-menu-head-link svg {
-  color: var(--ink-400);
-}
-.app-menu-head-link:hover {
-  background: var(--ink-50);
-  color: var(--ink-950);
-}
-.app-menu-head-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 /* iPad portrait and other wide touch layouts: the first-run hint sits in the same row as the

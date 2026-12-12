@@ -1160,6 +1160,7 @@ function RouteStudioWorkspace({
         onSelectRoom={onSelectRoom}
         onRemoveRoute={savedRoutes.removeRoute}
         onNotify={showToast}
+        onDuplicateCurrent={canEditRoom ? handleDuplicateRoom : undefined}
         onCreateNewRoom={onCreateNewRoom}
         onOpenRoutes={handleOpenRoutes}
         onOpenSettings={handleOpenSetup}

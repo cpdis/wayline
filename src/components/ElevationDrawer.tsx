@@ -1,4 +1,5 @@
 import React, { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { TrimEnd } from '../lib/routeTrim';
 import { pointVerb } from '../lib/pointer';
 import { ChevronDown, ChevronUp, Clock, Mountain, Scissors, TrendingDown, TrendingUp } from 'lucide-react';
 import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
@@ -39,7 +40,7 @@ interface ElevationDrawerProps {
    * Trim: keep the points from `fromId` to `toId` and drop the rest. Omitted where the route
    * can't be edited (view-only or locked), which hides the Trim button.
    */
-  onKeepSection?: (fromId: string, toId: string) => void;
+  onKeepSection?: (from: TrimEnd, to: TrimEnd) => void;
   /** The active route's points, in order (for Trim). */
   trimPoints?: readonly TrimPoint[];
 }
@@ -66,7 +67,7 @@ function formatRange(fromM: number, toM: number, unit: DistanceUnit): string {
  * line where it isn't yet (still routing, or a leg that was never cached).
  */
 function pointStations(segments: RouteSegment[], points: readonly TrimPoint[]) {
-  if (points.length < 3) return null;
+  if (points.length < 2) return null;
   const legByEnds = new Map(segments.map((sg) => [`${sg.fromId}>${sg.toId}`, sg]));
   const first = points[0];
   if (!first) return null;
@@ -81,6 +82,12 @@ function pointStations(segments: RouteSegment[], points: readonly TrimPoint[]) {
     out.push({ id: cur.id, dist: cum });
   }
   return out;
+}
+
+/** Trim handles move in steps of 0.1 km (0.1 mi in miles) and snap to a point this close to a step. */
+const TRIM_SNAP_TO_POINT_M = 20;
+function trimStepMeters(unit: DistanceUnit): number {
+  return unit === 'mi' ? 160.9344 : 100;
 }
 
 /** "4.49 km" → large number, small unit. */
@@ -144,7 +151,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     };
   }, []);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  // Trim mode: indexes (into `stations`) of the first and last point to keep.
+  // Trim mode: the start and end of the stretch to keep, in metres along the route.
   const [trim, setTrim] = useState<{ a: number; b: number } | null>(null);
   const dragHandleRef = useRef<'a' | 'b' | null>(null);
   const trimLayerRef = useRef<HTMLDivElement | null>(null);
@@ -331,58 +338,51 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     onHoverPoint(null);
   };
 
-  const stationAtClientX = (clientX: number): number => {
+  const trimStep = trimStepMeters(unit);
+
+  /** The 0.1 km step nearest the pointer, or a route point when one sits right there. */
+  const distanceAtClientX = (clientX: number): number => {
     const layer = trimLayerRef.current;
     if (!layer || !stations) return 0;
     const rect = layer.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    const target = frac * trimTotal;
-    let best = 0;
-    for (let i = 1; i < stations.length; i++) {
-      const st = stations[i];
-      const cur = stations[best];
-      if (st && cur && Math.abs(st.dist - target) < Math.abs(cur.dist - target)) best = i;
-    }
-    return best;
+    let d = Math.round((frac * trimTotal) / trimStep) * trimStep;
+    if (trimTotal - frac * trimTotal < trimStep / 2) d = trimTotal;
+    d = Math.max(0, Math.min(trimTotal, d));
+    for (const st of stations) if (Math.abs(st.dist - d) <= TRIM_SNAP_TO_POINT_M) return st.dist;
+    return d;
   };
 
-  const showStationOnMap = (idx: number) => {
-    const st = stations?.[idx];
-    if (!st) return;
-    const pt = interpolatePointAtDistance(segments, st.dist);
+  const showDistanceOnMap = (d: number) => {
+    const pt = interpolatePointAtDistance(segments, d);
     if (pt) onHoverPoint(pt);
   };
 
-  const moveTrimHandle = (handle: 'a' | 'b', idx: number) => {
-    if (!trim || !stations) return;
-    const last = stations.length - 1;
-    // Keep at least one leg between the handles.
+  const moveTrimHandle = (handle: 'a' | 'b', d: number) => {
+    if (!trim) return;
+    // Keep at least one step between the handles.
+    const minGap = Math.min(trimStep, trimTotal);
     const next =
       handle === 'a'
-        ? { a: Math.min(idx, trim.b - 1), b: trim.b }
-        : { a: trim.a, b: Math.max(idx, trim.a + 1) };
-    next.a = Math.max(0, next.a);
-    next.b = Math.min(last, next.b);
+        ? { a: Math.max(0, Math.min(d, trim.b - minGap)), b: trim.b }
+        : { a: trim.a, b: Math.min(trimTotal, Math.max(d, trim.a + minGap)) };
     if (next.a !== trim.a || next.b !== trim.b) setTrim(next);
-    showStationOnMap(handle === 'a' ? next.a : next.b);
+    showDistanceOnMap(handle === 'a' ? next.a : next.b);
   };
 
   const handleTrimPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!trim || !stations) return;
-    const idx = stationAtClientX(e.clientX);
-    const aDist = stations[trim.a]?.dist ?? 0;
-    const bDist = stations[trim.b]?.dist ?? 0;
-    const target = stations[idx]?.dist ?? 0;
-    const handle = Math.abs(target - aDist) <= Math.abs(target - bDist) ? 'a' : 'b';
+    const d = distanceAtClientX(e.clientX);
+    const handle = Math.abs(d - trim.a) <= Math.abs(d - trim.b) ? 'a' : 'b';
     dragHandleRef.current = handle;
     e.currentTarget.setPointerCapture(e.pointerId);
-    moveTrimHandle(handle, idx);
+    moveTrimHandle(handle, d);
   };
 
   const handleTrimPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const handle = dragHandleRef.current;
     if (!handle) return;
-    moveTrimHandle(handle, stationAtClientX(e.clientX));
+    moveTrimHandle(handle, distanceAtClientX(e.clientX));
   };
 
   const handleTrimPointerUp = () => {
@@ -390,14 +390,26 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     onHoverPoint(null);
   };
 
+  /** A point id where `d` is a point, else a cut in the leg it falls in (a new point there). */
+  const trimEndAt = (d: number): TrimEnd | null => {
+    if (!stations) return null;
+    for (const st of stations) if (Math.abs(st.dist - d) < 1) return st.id;
+    const i = stations.findIndex((st) => st.dist > d);
+    const into = stations[i];
+    if (i <= 0 || !into) return null;
+    const pt = interpolatePointAtDistance(segments, d);
+    return pt ? { beforeId: into.id, lng: pt[0], lat: pt[1] } : null;
+  };
+
   const keepTrimmed = () => {
-    if (!trim || !stations || !onKeepSection) return;
-    const from = stations[trim.a];
-    const to = stations[trim.b];
-    if (from && to) onKeepSection(from.id, to.id);
+    if (!trim || !onKeepSection) return;
+    const from = trimEndAt(trim.a);
+    const to = trimEndAt(trim.b);
+    if (from && to) onKeepSection(from, to);
     setTrim(null);
     onHoverPoint(null);
   };
+
 
   const hoveredPoint =
     hoverIdx !== null && svgData && svgData.points[hoverIdx] ? svgData.points[hoverIdx] : null;
@@ -475,7 +487,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                   setTrim(null);
                   onHoverPoint(null);
                 } else if (stations) {
-                  setTrim({ a: 0, b: stations.length - 1 });
+                  setTrim({ a: 0, b: trimTotal });
                   if (!expanded) onToggleExpanded();
                 }
               }}
@@ -663,8 +675,8 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                   onPointerCancel={handleTrimPointerUp}
                 >
                   {(() => {
-                    const aFrac = (stations[trim.a]?.dist ?? 0) / trimTotal;
-                    const bFrac = (stations[trim.b]?.dist ?? trimTotal) / trimTotal;
+                    const aFrac = trim.a / trimTotal;
+                    const bFrac = trim.b / trimTotal;
                     return (
                       <>
                         <div className="trim-shade" style={{ left: 0, width: `${aFrac * 100}%` }} />
@@ -699,7 +711,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
       {trimActive && trim && stations && (
         <div className="trim-bar" role="group" aria-label="Trim route">
           <span className="trim-bar-range mono">
-            Keep {formatRange(stations[trim.a]?.dist ?? 0, stations[trim.b]?.dist ?? 0, unit)}
+            Keep {formatRange(trim.a, trim.b, unit)}
           </span>
           <button
             type="button"
@@ -715,7 +727,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
             id="trim-keep-btn"
             type="button"
             className="hud-btn primary"
-            disabled={trim.a === 0 && trim.b === stations.length - 1}
+            disabled={trim.a <= 0 && trim.b >= trimTotal}
             onClick={keepTrimmed}
           >
             Keep section
