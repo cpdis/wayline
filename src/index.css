@@ -703,7 +703,7 @@ a,
   bottom: 14px;
   transform: translateX(-50%);
   /* Leaves room for the basemap pill (bottom right) so the two never overlap. */
-  width: min(640px, calc(100vw - 600px));
+  width: min(760px, calc(100vw - 600px));
   z-index: 20;
   background: var(--surface-glass-strong);
   backdrop-filter: blur(20px) saturate(180%);
@@ -740,9 +740,7 @@ a,
 
 /* Four equal stat cells: small caps label above a large tabular value. */
 .drawer-stats {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  display: flex;
   gap: 4px 14px;
   flex: 1 1 auto;
   min-width: 0;
@@ -751,9 +749,23 @@ a,
 
 .drawer-stat {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
+}
+
+/* Time never truncates: it keeps room for "~99h 59m" and the other numbers give way first. */
+.drawer-stat-time {
+  flex: 0 0 auto;
+}
+.drawer-stat-time .drawer-stat-val {
+  overflow: visible;
+}
+@media (min-width: 901px) {
+  .drawer-stat-time .drawer-stat-val {
+    min-width: 8.2ch;
+  }
 }
 
 .drawer-stat + .drawer-stat {
@@ -4576,7 +4588,7 @@ a,
   width: 16px;
   height: 16px;
   border-radius: 999px;
-  border: 1.5px solid var(--ink-300);
+  border: 1.5px solid var(--ink-400);
   flex-shrink: 0;
 }
 .layer-radio-row.selected .layer-radio-dot {
@@ -5766,4 +5778,13 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 }
 .wp-menu-distance {
   font-weight: 500;
+}
+
+/* Narrow desktops (the drawer is 580–720px wide here): the actions shorten so the numbers keep
+   their room. */
+@media (min-width: 1181px) and (max-width: 1320px) {
+  .drawer-actions .pace-launch-card-word,
+  .drawer-actions .hide-sm {
+    display: none;
+  }
 }

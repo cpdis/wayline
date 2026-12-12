@@ -465,7 +465,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
             </dt>
             <StatValue text={formatElevation(stats.descent, unit)} />
           </div>
-          <div className="drawer-stat" title={`Estimated moving time across ${waypointCount} ${waypointCount === 1 ? 'point' : 'points'}`}>
+          <div className="drawer-stat drawer-stat-time" title={`Estimated moving time across ${waypointCount} ${waypointCount === 1 ? 'point' : 'points'}`}>
             <dt>
               <Clock size={11} />
               Time

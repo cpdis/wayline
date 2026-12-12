@@ -44,6 +44,19 @@ import {
 import { isProOverlayHit, MapProLayers } from './MapProLayers';
 import { HeatmapLayers } from './heatmapLayer';
 
+
+/** Menus and popovers that float over the map and close on a tap outside them. */
+const OPEN_MENU_SELECTOR = [
+  '.spice-popover',
+  '.mobile-tool-popover',
+  '.map-display-popover',
+  '.route-row-menu',
+  '.app-menu-sheet',
+  '.comment-more-menu',
+  // The waypoint menu; not the place popover, which stays open until its close button.
+  '.wp-menu:not(.poi-popover)',
+].join(', ');
+
 export interface MapCanvasHandle {
   zoomIn: () => void;
   zoomOut: () => void;
@@ -1159,9 +1172,25 @@ export const MapCanvas = memo(
         }
       });
 
+      // A tap on the map while a menu or popover is open only closes it (each closes itself on an
+      // outside pointerdown); it must not also add a waypoint. Captured before those close.
+      map.getCanvasContainer().addEventListener(
+        'pointerdown',
+        () => {
+          if (document.querySelector(OPEN_MENU_SELECTOR)) {
+            suppressNextMapClickUntilRef.current = performance.now() + 1500;
+          }
+        },
+        { capture: true }
+      );
+
       // Main map click handler: draw waypoint, insert on route line (20px box), switch variant, or drop comment pin
       map.on('click', (e) => {
-        if (performance.now() < suppressNextMapClickUntilRef.current) return;
+        if (performance.now() < suppressNextMapClickUntilRef.current) {
+          suppressNextMapClickUntilRef.current = 0;
+          setSelectedWpId(null);
+          return;
+        }
         // Pro overlay features (water/toilets/cafes) handle their own clicks in MapProLayers.
         if (isProOverlayHit(map, e.point)) return;
         // Placing a heatmap privacy zone takes the click instead of the active tool.
