@@ -50,3 +50,19 @@ ROOM_TICKET_SECRET=
 # the Heatmap panel). Leave empty until Garmin has approved Activity API access for the app and
 # the Garmin app description and privacy policy mention it; while empty the endpoints answer 404.
 GARMIN_ACTIVITY_SYNC_ENABLED=
+
+# Strava runs layer (worker/strava). Off unless STRAVA_ENABLED is "1" and the client id, client
+# secret and token secret are set; while off every /api/strava/* path answers 404.
+STRAVA_ENABLED=
+# From https://www.strava.com/settings/api (Authorization Callback Domain: wayline.run).
+STRAVA_CLIENT_ID=
+STRAVA_CLIENT_SECRET=
+# Random 32+ byte secret sealing stored tokens and the OAuth state cookie (`openssl rand -base64 32`).
+STRAVA_TOKEN_SECRET=
+# Random string; the same value goes in the webhook subscription request.
+STRAVA_WEBHOOK_VERIFY_TOKEN=
+# Optional; defaults to https://wayline.run/api/strava/callback.
+STRAVA_REDIRECT_URI=
+# Comma-separated Wayline user ids allowed to use it. Set to the owner's id until Strava approves
+# the app for more athletes; empty opens it to every signed-in account.
+STRAVA_ALLOWED_USER_IDS=

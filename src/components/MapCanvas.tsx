@@ -43,6 +43,7 @@ import {
 } from './distanceMarkerLayers';
 import { isProOverlayHit, MapProLayers } from './MapProLayers';
 import { HeatmapLayers } from './heatmapLayer';
+import { StravaLayers } from './stravaLayer';
 
 
 /** Menus and popovers that float over the map and close on a tap outside them. */
@@ -491,6 +492,7 @@ export const MapCanvas = memo(
     const mapRef = useRef<maplibregl.Map | null>(null);
     const overlayRef = useRef<MapOverlay | null>(null);
     const heatmapLayersRef = useRef<HeatmapLayers | null>(null);
+    const stravaLayersRef = useRef<StravaLayers | null>(null);
     const styleLoadedRef = useRef(false);
     // Map instance for <MapProLayers> (child effects run before this component's init effect).
     const [proLayersMap, setProLayersMap] = useState<maplibregl.Map | null>(null);
@@ -1055,6 +1057,8 @@ export const MapCanvas = memo(
       map.on('style.load', onStyleReady);
       // Heatmap layers (Pro): after onStyleReady, so they are inserted beneath the route layers.
       heatmapLayersRef.current = new HeatmapLayers(map, isDarkMapRef.current || basemap === 'satellite');
+      // The athlete's own Strava runs (free, owner-only view): same placement as the heatmap.
+      stravaLayersRef.current = new StravaLayers(map, isDarkMapRef.current || basemap === 'satellite');
 
       // MapLibre's AttributionControl adds `maplibregl-compact-show` when the first source metadata
       // arrives (`sourcedata`); collapse it once automatically so it starts minimized to (i).
@@ -1263,6 +1267,8 @@ export const MapCanvas = memo(
         overlayRef.current = null;
         heatmapLayersRef.current?.dispose();
         heatmapLayersRef.current = null;
+        stravaLayersRef.current?.dispose();
+        stravaLayersRef.current = null;
         map.remove();
         mapRef.current = null;
         setProLayersMap(null);
@@ -1314,6 +1320,7 @@ export const MapCanvas = memo(
 
     useEffect(() => {
       heatmapLayersRef.current?.setBright(isDarkMap || basemap === 'satellite');
+      stravaLayersRef.current?.setBright(isDarkMap || basemap === 'satellite');
     }, [isDarkMap, basemap]);
 
     // Split MapLibre sync effects (Phase 2a):

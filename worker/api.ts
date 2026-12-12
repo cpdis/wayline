@@ -9,6 +9,7 @@ import { handleMcpRequest } from './agents/mcp';
 import { handleAvatarRequest } from './avatar/routes';
 import { handleBillingRequest } from './billing/routes';
 import { handleHeatmapRequest } from './heatmap/routes';
+import { handleStravaRequest } from './strava/routes';
 import type { Env } from './env';
 import { crawlerRoomId } from './lib/crawler';
 import { withSecurityHeaders } from './lib/headers';
@@ -101,6 +102,10 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
   if (pathname.startsWith('/api/')) {
     const exact = ENDPOINTS[pathname.replace(/\/+$/, '')];
     if (exact) return dispatch(exact, request);
+
+    // /api/strava/* (worker/strava/routes.ts): the Strava runs layer.
+    const strava = await handleStravaRequest(request, env, ctx);
+    if (strava) return strava;
 
     // /api/rooms-heatmap/:roomId, /api/heatmap/* and /api/garmin/activity (worker/heatmap/routes.ts).
     // Before the Garmin rewrite below, which would otherwise claim /api/garmin/activity.

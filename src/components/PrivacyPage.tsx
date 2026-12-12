@@ -31,7 +31,7 @@ export function PrivacyPage() {
             <ShieldCheck size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
               <h1>Privacy Policy</h1>
-              <p className="privacy-updated">Last updated: December 10, 2026 · wayline.run</p>
+              <p className="privacy-updated">Last updated: December 12, 2026 · wayline.run</p>
             </div>
           </div>
 
@@ -156,6 +156,9 @@ export function PrivacyPage() {
               <li>
                 <strong>Garmin</strong> — only if you connect your Garmin account (see section 4).
               </li>
+              <li>
+                <strong>Strava</strong> — only if you connect your Strava account (see section 6).
+              </li>
             </ul>
           </section>
 
@@ -273,18 +276,59 @@ export function PrivacyPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>6. Access, Correction, Export &amp; Deletion</h2>
+            <h2>6. Strava</h2>
+            <p>
+              If you connect your Strava account, Wayline can draw the activities you recorded on
+              Strava as a layer on your map, so you can see where you have already run while you
+              plan. It is optional, free, and off until you connect.
+            </p>
+            <ul>
+              <li>
+                <strong>What Wayline asks Strava for:</strong> read access to your profile and to
+                activities you can see on Strava (the <em>read</em> and <em>activity:read</em>{' '}
+                permissions). That excludes activities set to <em>Only You</em> and the parts of
+                an activity inside your Strava privacy zones.
+              </li>
+              <li>
+                <strong>What is stored:</strong> Only your Strava login tokens, encrypted before
+                they are stored, in your Wayline account at <strong>Supabase</strong>. Your
+                activities are not stored by Wayline. When the layer is on, your browser fetches
+                each activity&apos;s map line, sport and start time from Strava through
+                Wayline&apos;s server, and keeps that copy on your device for at most six days.
+              </li>
+              <li>
+                <strong>Who can see it:</strong> Only you, signed in to your own account. Strava
+                activities are never added to your heatmap, never shared in a room or a view
+                link, and never shown to anyone else.
+              </li>
+              <li>
+                <strong>No AI processing:</strong> Wayline does not send Strava data to AI
+                systems, including Wayline&apos;s own agent interface, and never uses it to train
+                or evaluate any model.
+              </li>
+              <li>
+                <strong>Disconnecting:</strong> Disconnect from the Strava section of the heatmap
+                panel, or in Strava under <em>Settings → My Apps</em>. Wayline then revokes its
+                access, deletes the stored tokens and clears the copy on your device. Activities
+                you delete or make private on Strava disappear from the layer the next time it
+                loads.
+              </li>
+            </ul>
+          </section>
+
+          <section className="privacy-section">
+            <h2>7. Access, Correction, Export &amp; Deletion</h2>
             <p>
               You can access, edit, or delete your saved routes at any time from the{' '}
               <em>My routes</em> menu, export any route in standard GPX or TCX formats directly from
               the workspace, delete your heatmap data from the heatmap panel, clear local browser
               preferences via your browser settings, and withdraw
-              Garmin consent at any time as described above. You can cancel a Pro subscription at
+              Garmin or Strava consent at any time as described above. You can cancel a Pro subscription at
               any time from the billing portal (see our <a href="/terms">Terms of Service</a>).
               For privacy questions, a copy of your data, or full account deletion, email{' '}
               <a href="mailto:hello@wayline.run">hello@wayline.run</a> from the address on your
               account. Deleting your account removes your saved route list, subscription record,
-              stored Garmin tokens, heatmap data and profile photo. Shared rooms are not tied to
+              stored Garmin and Strava tokens, heatmap data and profile photo. Shared rooms are not tied to
               one account and stay available to the people who have the link; tell us which rooms
               you want removed. Payment and invoice records are held by Polar, which keeps them
               for as long as tax law requires.
@@ -292,7 +336,7 @@ export function PrivacyPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>7. Where Data Is Kept, and For How Long</h2>
+            <h2>8. Where Data Is Kept, and For How Long</h2>
             <p>
               Account data (saved routes, subscription status, heatmaps) is stored by Supabase in
               Australia. Rooms and profile photos are stored on Cloudflare&apos;s network, which
@@ -305,7 +349,7 @@ export function PrivacyPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>8. Changes to This Policy</h2>
+            <h2>9. Changes to This Policy</h2>
             <p>
               If we change how Wayline handles personal information, we will update this page and
               the date at the top.
