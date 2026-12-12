@@ -41,6 +41,7 @@ import { queueRoomSeed } from './lib/roomSeed';
 import { RoomSeedApplier } from './components/RoomSeedApplier';
 import { TrackDropOverlay, useTrackFileDrop } from './components/TrackFileDrop';
 import { useAvatarService, withAccountAvatar } from './lib/avatar';
+import { applyAccountProfile, fetchAccountProfile, saveAccountProfile } from './lib/accountProfile';
 import { useBilling } from './lib/entitlements';
 import type { ImportDoneInfo } from './components/ImportRouteDialog';
 import {
@@ -351,6 +352,7 @@ function RouteStudioWorkspace({
   );
   const mainShape = useMemo(() => routeShapeFromSegments(mainSegments), [mainSegments]);
   const upsertSavedRoute = savedRoutes.upsertRoute;
+  const savedRouteScope = savedRoutes.user?.id ?? null;
 
   useEffect(() => {
     if (!roomId) return;
@@ -381,6 +383,10 @@ function RouteStudioWorkspace({
     mainWaypoints.length,
     mainShape,
     upsertSavedRoute,
+    // Signing in switches to the account's list, which may not hold this room yet (or may have
+    // dropped it), so the open route is saved again into whichever list is now showing.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+    savedRouteScope,
   ]);
 
   // Enable edge-to-edge full-bleed map mode on mobile Safari (status bar + bottom Liquid Glass bar)
@@ -1018,6 +1024,7 @@ function RouteStudioWorkspace({
 
       <MapCanvas
         ref={mapRef}
+        roomId={roomId}
         activeTool={loopOpen && loopPicking ? 'select' : activeTool}
         basemap={basemap}
         isDark={theme.isDark}
@@ -1366,10 +1373,51 @@ export default function App() {
     handleSelectRoom(freshId);
   }, [handleSelectRoom]);
 
+  const signedInUserId = savedRoutes.user?.id ?? null;
+  const signedInUserIdRef = useRef(signedInUserId);
+  useEffect(() => {
+    signedInUserIdRef.current = signedInUserId;
+  }, [signedInUserId]);
+
   const handleSaveProfile = useCallback((next: UserProfile) => {
     saveUserProfile(next);
     setStoredProfile(next);
+    if (signedInUserIdRef.current) void saveAccountProfile(next);
   }, []);
+
+  // The name and colour belong to the account: on sign-in the account's name replaces this
+  // browser's (often a random one). An account with no name yet takes the name chosen here, if
+  // the person picked one, so the next browser gets it.
+  const onboardingRef = useRef(onboarding);
+  useEffect(() => {
+    onboardingRef.current = onboarding;
+  }, [onboarding]);
+  useEffect(() => {
+    if (!signedInUserId) return;
+    let live = true;
+    void fetchAccountProfile().then((account) => {
+      if (!live || account === undefined) return;
+      if (account) {
+        setStoredProfile((prev) => {
+          const next = applyAccountProfile(prev, account);
+          if (next !== prev) saveUserProfile(next);
+          return next;
+        });
+        if (!onboardingRef.current.profileCompleted) {
+          setOnboarding((prev) => {
+            const next = { ...prev, profileCompleted: true };
+            saveOnboardingState(next);
+            return next;
+          });
+        }
+      } else if (onboardingRef.current.profileCompleted) {
+        void saveAccountProfile(loadUserProfile());
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [signedInUserId]);
 
   // The profile photo belongs to the signed-in account: what the server says wins over the stored
   // copy (which only bridges the moment before the answer arrives), and sign-out drops it. The

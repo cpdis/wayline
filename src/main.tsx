@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { startHudDebug } from './lib/hudDebug';
 import * as maplibregl from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -33,6 +34,8 @@ document.addEventListener('focusout', (event) => {
     });
   }, 300);
 });
+
+startHudDebug();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
