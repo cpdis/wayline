@@ -268,8 +268,13 @@
 
 .pace-inputs {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  align-items: start;
   gap: 12px;
+}
+
+.pace-inputs > .field-group {
+  min-width: 0;
 }
 
 .pace-input-row {
@@ -290,6 +295,21 @@
   font-family: var(--font-mono);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+/* iOS draws type=time as a native control (taller, centred, wider than its box). Flatten it
+   so it matches the text fields beside it. */
+.pace-input-row input[type='time'] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  text-align: left;
+}
+.pace-input-row input[type='time']::-webkit-date-and-time-value {
+  text-align: left;
+  margin: 0;
 }
 
 .pace-text-input:focus {
