@@ -244,11 +244,20 @@ function StravaSection() {
             See every run you have recorded on Strava on the map you plan on, to find new routes near the ones you know.
             Free, and only you can see it.
           </div>
+          {strava.full ? (
+            <div className="heatmap-note" id="strava-full">
+              <span>
+                All Strava places are taken for now. Strava limits new apps to a handful of accounts until it approves
+                them for more; Wayline will open it to everyone once that happens.
+              </span>
+            </div>
+          ) : (
           <div className="heatmap-row-actions">
             <button type="button" className="hud-btn strava-connect" id="strava-connect" disabled={strava.busy} onClick={() => void connectStrava()}>
               {strava.busy ? 'Opening Strava…' : 'Connect with Strava'}
             </button>
           </div>
+          )}
         </>
       )}
       {strava.notice && (

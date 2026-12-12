@@ -18,6 +18,8 @@ export interface StravaState {
   /** False until the server answers that the feature exists for this account. */
   available: boolean;
   connected: boolean;
+  /** Not connected, and every Strava place is taken for now. */
+  full: boolean;
   /** When Strava last told Wayline about a change (ISO); a cache older than this is dropped. */
   dataChangedAt: string | null;
   show: boolean;
@@ -58,6 +60,7 @@ function initial(userId: string | null): StravaState {
     userId,
     available: false,
     connected: false,
+    full: false,
     dataChangedAt: null,
     show: loadShow(),
     loadState: 'idle',
@@ -104,6 +107,7 @@ const RESULT_NOTICES: Record<string, { text: string; error: boolean }> = {
 const REASON_NOTICES: Record<string, string> = {
   scope: 'Could not connect Strava: allow Wayline to view your activities on the Strava screen.',
   not_available: 'Strava is not available for this account yet.',
+  full: 'Could not connect Strava: all places are taken for now.',
 };
 
 /** Reads and removes ?strava= from the address bar after the OAuth round trip. */
@@ -186,6 +190,7 @@ export async function loadStravaStatus(): Promise<void> {
     set({
       available: true,
       connected,
+      full: !connected && body.full === true,
       dataChangedAt: typeof body.dataChangedAt === 'string' ? body.dataChangedAt : null,
     });
     if (!connected) {
@@ -270,6 +275,10 @@ export async function connectStrava(): Promise<void> {
     const body = res ? await readJson(res) : null;
     if (res?.ok && body && typeof body.url === 'string' && body.url.startsWith('https://www.strava.com/')) {
       window.location.assign(body.url);
+      return;
+    }
+    if (res?.status === 409 && body?.code === 'STRAVA_FULL') {
+      set({ busy: false, full: true });
       return;
     }
     set({ busy: false, notice: 'Could not start the Strava connection. Please try again.', error: true });
