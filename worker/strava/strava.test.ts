@@ -52,6 +52,9 @@ function memoryStore(): StravaStore & { rows: Map<string, StravaRow>; touched: n
     async touch(athleteId) {
       touched.push(athleteId);
     },
+    async count() {
+      return rows.size;
+    },
   };
 }
 
@@ -270,6 +273,49 @@ describe('strava routes', () => {
     });
     await Promise.all(h.waits);
     expect(h.store.rows.size).toBe(0);
+  });
+});
+
+describe('strava first-come cap', () => {
+  const CAPPED = { STRAVA_MAX_ATHLETES: '2' };
+
+  it('reads the cap', () => {
+    expect(getStravaConfig({ ...ENV, ...CAPPED })!.maxAthletes).toBe(2);
+    for (const bad of ['', '0', '-1', 'ten', '1.5']) {
+      expect(getStravaConfig({ ...ENV, STRAVA_MAX_ATHLETES: bad })!.maxAthletes).toBeNull();
+    }
+  });
+
+  it('lets anyone signed in connect until the cap, then reports full, while listed and connected accounts keep access', async () => {
+    const h = harness(undefined, CAPPED);
+    const third = '33333333-2222-4333-8444-555555555555';
+    expect(await (await h.call('/api/strava/status', { user: OTHER }))!.json()).toEqual({ connected: false });
+    expect((await h.call('/api/strava/auth', { method: 'POST', user: OTHER }))!.status).toBe(200);
+
+    await connect(h.store, {}, USER, 1);
+    await connect(h.store, {}, OTHER, 2);
+    expect(await (await h.call('/api/strava/status', { user: third }))!.json()).toEqual({ connected: false, full: true });
+    const refused = await h.call('/api/strava/auth', { method: 'POST', user: third });
+    expect(refused!.status).toBe(409);
+    expect(await refused!.json()).toMatchObject({ code: 'STRAVA_FULL' });
+
+    // Already connected: still fine (reconnect). On the list: always fine.
+    expect((await h.call('/api/strava/auth', { method: 'POST', user: OTHER }))!.status).toBe(200);
+    h.store.rows.delete(USER);
+    await connect(h.store, {}, third, 3);
+    expect((await h.call('/api/strava/auth', { method: 'POST', user: USER }))!.status).toBe(200);
+  });
+
+  it('refuses a callback once the cap filled during the flow', async () => {
+    const h = harness(() => new Response('unexpected', { status: 500 }), { ...CAPPED, STRAVA_ALLOWED_USER_IDS: '' });
+    await connect(h.store, {}, USER, 1);
+    await connect(h.store, {}, '33333333-2222-4333-8444-555555555555', 3);
+    const cookie = await sealStravaState({ state: 'S1', uid: OTHER, returnTo: '/', createdAt: NOW }, SECRET);
+    const res = await h.call('/api/strava/callback?code=C&state=S1&scope=read,activity:read', {
+      headers: { cookie: `wayline_strava_state=${cookie}` },
+    });
+    expect(res!.headers.get('location')).toBe('/?strava=error&strava_reason=full');
+    expect(h.calls).toHaveLength(0);
   });
 });
 

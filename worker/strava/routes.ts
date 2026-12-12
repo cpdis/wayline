@@ -12,7 +12,7 @@ import {
   type FetchLike,
   type StravaTokens,
 } from './api';
-import { getStravaConfig, userAllowed, type StravaConfig } from './config';
+import { getStravaConfig, mayConnect, userAllowed, type StravaConfig } from './config';
 import { openStravaState, openStravaTokens, randomToken, safeEqual, sealStravaState, sealStravaTokens } from './crypto';
 import { createStravaStore, type StravaStore } from './store';
 import { getAccessToken } from './tokens';
@@ -21,7 +21,8 @@ import { handleWebhookEvent, parseWebhookEvent } from './webhook';
 /**
  * Strava endpoints (Worker only), all answering 404 unless the feature is configured (config.ts):
  *
- *   GET  /api/strava/status       { connected, dataChangedAt }; 404 for accounts not allowed yet
+ *   GET  /api/strava/status       { connected, dataChangedAt } or { connected: false, full? };
+ *                                 404 for accounts that cannot see the feature
  *   POST /api/strava/auth         { returnTo } → { url } and a sealed state cookie
  *   GET  /api/strava/callback     Strava's redirect: exchanges the code, stores the tokens
  *   POST /api/strava/disconnect   revokes at Strava and deletes the row
@@ -140,7 +141,9 @@ async function handleStatus(request: Request, deps: StravaDeps): Promise<Respons
   if (typeof user !== 'string') return user;
   try {
     const row = await deps.store.get(user);
-    return json(row ? { connected: true, dataChangedAt: row.dataChangedAt } : { connected: false });
+    if (row) return json({ connected: true, dataChangedAt: row.dataChangedAt });
+    const open = await mayConnect(deps.config, user, false, () => deps.store.count());
+    return json(open ? { connected: false } : { connected: false, full: true });
   } catch {
     return json({ error: 'Could not reach Wayline storage. Try again shortly.' }, 503);
   }
@@ -149,6 +152,14 @@ async function handleStatus(request: Request, deps: StravaDeps): Promise<Respons
 async function handleAuthStart(request: Request, deps: StravaDeps): Promise<Response> {
   const user = await allowedUser(request, deps);
   if (typeof user !== 'string') return user;
+  try {
+    const connected = (await deps.store.get(user)) !== null;
+    if (!(await mayConnect(deps.config, user, connected, () => deps.store.count()))) {
+      return json({ error: 'Strava connections are full for now.', code: 'STRAVA_FULL' }, 409);
+    }
+  } catch {
+    return json({ error: 'Could not reach Wayline storage. Try again shortly.' }, 503);
+  }
   let returnTo = '/';
   try {
     const body = (await request.json()) as { returnTo?: unknown } | null;
@@ -212,6 +223,16 @@ async function handleCallback(request: Request, deps: StravaDeps): Promise<Respo
   const granted = (url.searchParams.get('scope') ?? '').split(',').map((s) => s.trim());
   if (!granted.includes('activity:read') && !granted.includes('activity:read_all')) {
     return redirect(withResult(returnTo, 'error', 'scope'), [clear]);
+  }
+
+  // Check the cap again: others may have connected since this flow started.
+  try {
+    const connected = (await deps.store.get(cookie.uid)) !== null;
+    if (!(await mayConnect(deps.config, cookie.uid, connected, () => deps.store.count()))) {
+      return redirect(withResult(returnTo, 'error', 'full'), [clear]);
+    }
+  } catch {
+    return redirect(withResult(returnTo, 'error', 'storage'), [clear]);
   }
 
   try {

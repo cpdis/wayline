@@ -5,10 +5,12 @@ import type { Env } from '../env';
  * the SPA shows nothing) unless STRAVA_ENABLED is "1" or "true" and the client id, client secret
  * and token secret are all set.
  *
- * STRAVA_ALLOWED_USER_IDS (comma-separated Wayline user ids) limits it to those accounts. That is
- * how it ships first: a new Strava app connects only its owner, then 10 athletes after a
- * self-service upgrade, and more only after Strava's review. Leave it empty to open the feature
- * to every signed-in account once Strava has approved the app.
+ * Who may connect (a new Strava app connects only its owner, then 10 athletes after a
+ * self-service upgrade, and more only after Strava's review):
+ *   - STRAVA_ALLOWED_USER_IDS (comma-separated Wayline user ids): these accounts always may.
+ *   - STRAVA_MAX_ATHLETES (a number): any other signed-in account may too, first come, while
+ *     fewer than that many accounts are connected. Set it to the app's Strava capacity.
+ *   - Only the list set: nobody else sees the feature. Neither set: everyone may connect.
  */
 export interface StravaConfig {
   clientId: string;
@@ -17,8 +19,10 @@ export interface StravaConfig {
   redirectUri: string;
   /** Empty: webhook subscription validation is refused. */
   verifyToken: string;
-  /** Null: everyone. */
+  /** Null: no list (everyone, or first come when maxAthletes is set). */
   allowedUserIds: ReadonlySet<string> | null;
+  /** Null: no cap. Otherwise accounts outside the list connect only while fewer are connected. */
+  maxAthletes: number | null;
 }
 
 export const DEFAULT_REDIRECT_URI = 'https://wayline.run/api/strava/callback';
@@ -33,6 +37,7 @@ type StravaEnv = Pick<
   | 'STRAVA_REDIRECT_URI'
   | 'STRAVA_WEBHOOK_VERIFY_TOKEN'
   | 'STRAVA_ALLOWED_USER_IDS'
+  | 'STRAVA_MAX_ATHLETES'
 >;
 
 export function stravaEnabled(env: Pick<Env, 'STRAVA_ENABLED'>): boolean {
@@ -61,9 +66,37 @@ export function getStravaConfig(env: StravaEnv): StravaConfig | null {
     redirectUri: (env.STRAVA_REDIRECT_URI ?? '').trim() || DEFAULT_REDIRECT_URI,
     verifyToken: (env.STRAVA_WEBHOOK_VERIFY_TOKEN ?? '').trim(),
     allowedUserIds: listSet ? new Set(ids) : null,
+    maxAthletes: parseMax(env.STRAVA_MAX_ATHLETES),
   };
 }
 
+function parseMax(raw: string | undefined): number | null {
+  const text = (raw ?? '').trim();
+  if (!/^\d{1,6}$/.test(text)) return null;
+  const n = Number(text);
+  return n >= 1 ? n : null;
+}
+
+export function onAllowList(config: StravaConfig, userId: string): boolean {
+  return config.allowedUserIds?.has(userId.toLowerCase()) ?? false;
+}
+
+/** Whether this account sees the feature at all (it may still be full: see capacityLeft). */
 export function userAllowed(config: StravaConfig, userId: string): boolean {
-  return config.allowedUserIds === null || config.allowedUserIds.has(userId.toLowerCase());
+  return config.allowedUserIds === null || config.maxAthletes !== null || onAllowList(config, userId);
+}
+
+/**
+ * True when this account may start a new connection: it is on the list, there is no cap, or
+ * fewer than the cap are connected. `connectedCount` is only called when the cap matters.
+ */
+export async function mayConnect(
+  config: StravaConfig,
+  userId: string,
+  alreadyConnected: boolean,
+  connectedCount: () => Promise<number>
+): Promise<boolean> {
+  if (alreadyConnected || onAllowList(config, userId)) return true;
+  if (config.maxAthletes === null) return config.allowedUserIds === null;
+  return (await connectedCount()) < config.maxAthletes;
 }

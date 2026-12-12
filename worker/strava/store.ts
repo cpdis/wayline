@@ -27,6 +27,8 @@ export interface StravaStore {
   /** Compare-and-swap on token_version; false when another refresh won. */
   swapTokens(userId: string, expectedVersion: number, sealedTokens: string): Promise<boolean>;
   remove(userId: string): Promise<void>;
+  /** Number of connected accounts. */
+  count(): Promise<number>;
   /** Marks the athlete's activities as changed (webhook). No-op for an unknown athlete. */
   touch(athleteId: number, at: Date): Promise<void>;
 }
@@ -120,6 +122,15 @@ export function createStravaStore(rest: AdminRest): StravaStore {
       });
       const body = (await res.json().catch(() => [])) as unknown;
       return Array.isArray(body) && body.length === 1;
+    },
+
+    async count() {
+      const res = await call(`${TABLE}?select=user_id&limit=1`, { headers: { Prefer: 'count=exact' } });
+      await res.body?.cancel();
+      // Content-Range: 0-0/7, or */0 when empty.
+      const total = Number((res.headers.get('content-range') ?? '').split('/')[1]);
+      if (!Number.isSafeInteger(total) || total < 0) throw new Error('strava_connections count unreadable');
+      return total;
     },
 
     async remove(userId) {

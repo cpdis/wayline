@@ -37,6 +37,8 @@ export interface Env {
   STRAVA_CLIENT_SECRET?: string;
   /** "1" or "true" turns on the Strava runs layer (worker/strava). Default off. */
   STRAVA_ENABLED?: string;
+  /** First-come cap on connected accounts outside STRAVA_ALLOWED_USER_IDS (worker/strava/config.ts). */
+  STRAVA_MAX_ATHLETES?: string;
   STRAVA_REDIRECT_URI?: string;
   STRAVA_TOKEN_SECRET?: string;
   STRAVA_WEBHOOK_VERIFY_TOKEN?: string;
