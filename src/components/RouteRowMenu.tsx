@@ -15,6 +15,9 @@ interface RouteRowMenuProps {
  * (tap twice). The menu is portalled to <body> and fixed to the viewport, so neither the scrolling
  * list nor a row's :active transform can move it under the finger mid-tap.
  */
+/** Menu edge distance from the ⋯ button's centre: just clear of the dots, so it reads as theirs. */
+const MENU_OFFSET = 12;
+
 export function RouteRowMenu({ roomId, title, onRemove, onNotify }: RouteRowMenuProps) {
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -72,8 +75,8 @@ export function RouteRowMenu({ roomId, title, onRemove, onNotify }: RouteRowMenu
           const right = Math.max(8, window.innerWidth - rect.right);
           setPos(
             window.innerHeight - rect.bottom < 140
-              ? { right, bottom: window.innerHeight - rect.top + 4 }
-              : { right, top: rect.bottom + 4 }
+              ? { right, bottom: window.innerHeight - (rect.top + rect.height / 2) + MENU_OFFSET }
+              : { right, top: rect.top + rect.height / 2 + MENU_OFFSET }
           );
         }}
       >

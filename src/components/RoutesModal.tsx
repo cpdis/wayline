@@ -43,6 +43,9 @@ import { RouteThumb } from './RouteThumb';
 /** Per the plan's tier table, Duplicate is part of the Pro route library. Flip to make it free. */
 const DUPLICATE_IS_PRO = true;
 
+/** Menu edge distance from the ⋯ button's centre: just clear of the dots, so it reads as theirs. */
+const MENU_OFFSET = 12;
+
 interface RoutesModalProps {
   open: boolean;
   onClose: () => void;
@@ -532,8 +535,8 @@ export function RoutesModal({
                                 const right = Math.max(8, window.innerWidth - rect.right);
                                 setMenuPos(
                                   window.innerHeight - rect.bottom < 230
-                                    ? { right, bottom: window.innerHeight - rect.top + 4 }
-                                    : { right, top: rect.bottom + 4 }
+                                    ? { right, bottom: window.innerHeight - (rect.top + rect.height / 2) + MENU_OFFSET }
+                                    : { right, top: rect.top + rect.height / 2 + MENU_OFFSET }
                                 );
                                 setMenuRoomId(r.roomId);
                               }}
