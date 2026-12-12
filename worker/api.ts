@@ -16,6 +16,7 @@ import { handleOgRequest } from './lib/og';
 import { configureWorkerPlatform } from './lib/platform';
 import { handlePoisRequest, productionDeps } from './pois/handler';
 import { handlePreviewWrite } from './room/preview';
+import { isViewIdShape, resolveRoomRef, resolveViewId } from './room/viewLinks';
 
 type Handler = (request: Request) => Promise<Response>;
 interface EndpointModule {
@@ -60,6 +61,17 @@ function assetsIndexLoader(env: Env, request: Request): () => Promise<string | n
       return null;
     }
   };
+}
+
+/** `/api/og?room=<viewId>` draws the room the view id stands for (the image shows no ids). */
+async function withViewIdResolved(request: Request, env: Env): Promise<Request> {
+  const url = new URL(request.url);
+  const id = (url.searchParams.get('room') || '').trim();
+  if (!isViewIdShape(id)) return request;
+  const roomId = await resolveViewId(env, id).catch(() => null);
+  if (!roomId) return request;
+  url.searchParams.set('room', roomId);
+  return new Request(url, request);
 }
 
 function roomMetaRequest(request: Request, roomId: string): Request {
@@ -126,7 +138,7 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
     }
     if (pathname === '/api/og') {
       return request.method === 'GET'
-        ? handleOgRequest(request, ctx)
+        ? handleOgRequest(await withViewIdResolved(request, env), ctx)
         : json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
     }
     if (pathname === '/api/pois') {
@@ -150,7 +162,14 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
 
   const roomId = crawlerRoomId(url, request.headers);
   if (roomId !== null) {
-    return renderRoomMeta(roomMetaRequest(request, roomId), assetsIndexLoader(env, request));
+    // A read-only link unfurls like its room, but the page names only the view id.
+    const ref = await resolveRoomRef(env, roomId).catch(() => null);
+    const target = ref?.viaViewLink ? ref.roomId : roomId;
+    return renderRoomMeta(
+      roomMetaRequest(request, target),
+      assetsIndexLoader(env, request),
+      ref?.viaViewLink ? roomId : undefined
+    );
   }
 
   if (pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')) {

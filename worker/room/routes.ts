@@ -63,6 +63,8 @@ export interface TicketResponse extends RoomAccessView {
   roomIsNew: boolean;
   /** An edit token was presented but is not (or no longer) the room's invite: forget it. */
   editTokenRejected: boolean;
+  /** Opened through a read-only link: view only, whatever the room's lock state. */
+  viewLink: boolean;
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -122,7 +124,12 @@ export async function handleTicket(
   env: RoomEnv,
   roomId: string,
   room: DurableObjectStub,
-  identity: RoomIdentity
+  identity: RoomIdentity,
+  /**
+   * Opened through a read-only link (viewLinks.ts): the ticket is bound to the view id, not the
+   * room id, the role is always view, and nothing from the room's own id or owner state leaks.
+   */
+  viewLink: { viewId: string } | null = null
 ): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST');
   const denied = await guard(request, 'room-ticket', 120);
@@ -146,15 +153,17 @@ export async function handleTicket(
   const facts = {
     userId: user ? user.userId : anonymousUserId(body.uid),
     verified: user !== null,
-    tokenGen,
-    viewOnly: body.mode === 'view',
+    tokenGen: viewLink ? null : tokenGen,
+    viewOnly: viewLink !== null || body.mode === 'view',
   };
-  const grant = decideSocketRole(state, facts);
+  const decided = decideSocketRole(state, facts);
+  const grant = viewLink ? { role: 'view' as const, isOwner: false } : decided;
 
   let ticket: string | null = null;
   if (secret) {
-    const creatorHash = !initialized && creatorSecret ? await sha256Hex(creatorSecret) : null;
-    ticket = await signTicket(newTicketClaims({ roomId, ...facts, ...grant, creatorHash }), secret);
+    const creatorHash = !viewLink && !initialized && creatorSecret ? await sha256Hex(creatorSecret) : null;
+    const ticketRoomId = viewLink ? viewLink.viewId : roomId;
+    ticket = await signTicket(newTicketClaims({ roomId: ticketRoomId, ...facts, ...grant, creatorHash }), secret);
   }
 
   const response: TicketResponse = {
@@ -164,10 +173,32 @@ export async function handleTicket(
     userId: facts.userId,
     role: grant.role,
     signedIn: user !== null,
-    roomIsNew: !initialized,
-    editTokenRejected: editToken !== null && tokenGen === null && secret !== '',
+    roomIsNew: !viewLink && !initialized,
+    editTokenRejected: !viewLink && editToken !== null && tokenGen === null && secret !== '',
+    viewLink: viewLink !== null,
   };
   return json(response);
+}
+
+/**
+ * POST /api/rooms/:id/viewlink → `{ viewId }`: the room's read-only link id, minted on first use.
+ * Anyone who can open the room may ask, as anyone could copy the old `?mode=view` link: a view id
+ * grants less than the room id it is asked with. Asked through a view id, it answers that id.
+ */
+export async function handleViewLink(
+  request: Request,
+  roomId: string,
+  room: DurableObjectStub,
+  viaViewId: string | null
+): Promise<Response> {
+  if (request.method !== 'POST') return methodNotAllowed('POST');
+  const denied = await guard(request, 'room-viewlink', 30);
+  if (denied) return denied;
+  if (viaViewId) return json({ viewId: viaViewId });
+  const res = await askRoom<{ viewId?: string; error?: string; code?: string }>(room, 'viewlink', roomId, {});
+  if (res.status === 200 && typeof res.body.viewId === 'string') return json({ viewId: res.body.viewId });
+  if (res.status === 404) return json({ error: 'Room not found', code: 'room_not_found' }, 404);
+  return json({ error: 'Could not create a view link' }, 503, { 'Retry-After': '5' });
 }
 
 export async function handleAccess(

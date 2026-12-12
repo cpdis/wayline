@@ -195,8 +195,8 @@ export interface RoomAccessActions {
   /** Makes the room view-only for guests. Claims ownership when the caller is entitled to. */
   lockRoom: () => Promise<RoomAccessOutcome>;
   unlockRoom: () => Promise<RoomAccessOutcome>;
-  /** `/r/<id>?mode=view`: opens the room read-only by choice. Null when unsupported. */
-  getViewLink: () => string | null;
+  /** `/r/<viewId>`: a read-only link that does not reveal the room id. Null when unsupported or unavailable. */
+  getViewLink: () => Promise<string | null>;
   /** The co-edit invite (`/r/<id>#edit=<token>`). `reset` replaces it and cuts off the old link. */
   getEditInviteLink: (options?: { reset?: boolean }) => Promise<RoomAccessOutcome<{ url: string }>>;
   /** Gives the room up: unlocked, no owner, invite revoked. */
@@ -221,7 +221,7 @@ const unsupported = async (): Promise<RoomAccessOutcome<never>> => ({
 export const INERT_ROOM_ACCESS_ACTIONS: RoomAccessActions = {
   lockRoom: unsupported,
   unlockRoom: unsupported,
-  getViewLink: () => null,
+  getViewLink: async () => null,
   getEditInviteLink: unsupported,
   releaseRoomOwnership: unsupported,
 };
