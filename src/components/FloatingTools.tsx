@@ -4,6 +4,7 @@ import {
   Compass,
   History,
   Layers,
+  Locate,
   LocateFixed,
   Lock,
   LockOpen,
@@ -31,6 +32,8 @@ interface FloatingToolsProps {
   isDark?: boolean;
   drawerExpanded: boolean;
   isLocating?: boolean;
+  /** Live location: off, following the dot, or on but panned away. */
+  liveLocationMode?: 'off' | 'follow' | 'free';
   onZoomIn: () => void;
   onZoomOut: () => void;
   onLocateMe: () => void;
@@ -54,6 +57,7 @@ export const FloatingTools = memo(function FloatingTools({
   isDark = false,
   drawerExpanded,
   isLocating = false,
+  liveLocationMode = 'off',
   onZoomIn,
   onZoomOut,
   onLocateMe,
@@ -420,11 +424,28 @@ export const FloatingTools = memo(function FloatingTools({
           <button
             id="locate-me-btn"
             type="button"
-            className={`hud-btn icon-only ${isLocating ? 'locating' : ''}`}
-            onClick={onLocateMe}
-            title="Zoom to my current location"
+            className={`hud-btn icon-only live-loc-btn ${liveLocationMode} ${isLocating ? 'locating' : ''}`}
+            onClick={(e) => {
+              onLocateMe();
+              e.currentTarget.blur();
+            }}
+            aria-pressed={liveLocationMode !== 'off'}
+            aria-label={
+              liveLocationMode === 'off'
+                ? 'Show my location'
+                : liveLocationMode === 'free'
+                  ? 'Center on my location'
+                  : 'Hide my location'
+            }
+            title={
+              liveLocationMode === 'off'
+                ? 'Show my location'
+                : liveLocationMode === 'free'
+                  ? 'Center on my location'
+                  : 'Hide my location'
+            }
           >
-            <LocateFixed size={15.5} />
+            {liveLocationMode === 'follow' ? <LocateFixed size={15.5} /> : <Locate size={15.5} />}
           </button>
           <button
             id="reset-north-btn"

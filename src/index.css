@@ -318,6 +318,57 @@ a,
   50% { opacity: 0.6; transform: scale(0.92); }
 }
 
+/* Live location: the button only changes colour (blue while on), the map shows the dot. */
+.right-map-controls .hud-btn.live-loc-btn.follow,
+.right-map-controls .hud-btn.live-loc-btn.free {
+  /* Beats the :hover colour, which sticks after a tap on iOS. */
+  color: #2563eb;
+}
+
+.live-loc-marker {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  pointer-events: none;
+}
+
+.live-loc-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 3px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.35);
+  box-sizing: border-box;
+  transition: background-color 0.3s ease;
+}
+
+.live-loc-marker.stale .live-loc-dot {
+  background: #94a3b8;
+}
+
+.live-loc-cone {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, rgba(37, 99, 235, 0.7) 0%, rgba(37, 99, 235, 0.38) 30%, rgba(37, 99, 235, 0) 50%);
+  clip-path: polygon(50% 50%, 18% 0%, 82% 0%);
+  transform-origin: 50% 50%;
+  transition: transform 0.18s linear, opacity 0.25s ease;
+}
+
+.live-loc-cone.visible {
+  opacity: 1;
+}
+
+.live-loc-marker.stale .live-loc-cone {
+  opacity: 0;
+}
+
 /* ---------- Frosted Glass HUD Primitives ---------- */
 
 .hud-pill {

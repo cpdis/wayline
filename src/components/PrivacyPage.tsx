@@ -92,8 +92,10 @@ export function PrivacyPage() {
               </li>
               <li>
                 <strong>Optional location access:</strong> If you grant browser geolocation
-                permission, your coordinates are used solely to center the map on your current
-                location. Wayline does not track or store background location history.
+                permission, your coordinates are used only on your device: to center the map
+                and, when you turn on Show my location, to draw your position and direction on the
+                map. They are never sent to Wayline&apos;s server or to other people in the room,
+                and Wayline does not track or store location history.
               </li>
               <li>
                 <strong>Map and routing requests:</strong> Drawing a route sends its coordinates
