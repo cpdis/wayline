@@ -1,3 +1,4 @@
+import { keysToPrune } from '../../../shared/segmentCachePolicy';
 import * as Y from 'yjs';
 import { keepRouteRange, type TrimEnd } from '../../lib/routeTrim';
 import {
@@ -23,8 +24,6 @@ import { reverseWaypoints } from '../../lib/routeReverse';
 import { deserializeSegment } from '../../lib/routing';
 import { MAIN_VARIANT_ID } from '../RoomContext';
 
-const MAX_SYNCED_SEGMENTS = 120;
-const PRUNE_TARGET_SEGMENTS = 85;
 /** Keeps one cacheSegments transaction (= one wire frame) far below the server's 1 MB frame cap. */
 const SEGMENT_BATCH_CHARS = 200_000;
 
@@ -624,19 +623,10 @@ export class RoomDocController {
     }
     flush();
 
-    if (cache.size > MAX_SYNCED_SEGMENTS) {
-      this.background(() => {
-        const activeSet = new Set(activeKeys ?? []);
-        let size = cache.size;
-        for (const key of Array.from(cache.keys())) {
-          if (size <= PRUNE_TARGET_SEGMENTS) break;
-          if (!activeSet.has(key)) {
-            cache.delete(key);
-            size -= 1;
-          }
-        }
-      });
-    }
+    // Runs after the batches above, so the count includes what they add.
+    this.background(() => {
+      for (const key of keysToPrune(Array.from(cache.keys()), activeKeys ?? [])) cache.delete(key);
+    });
   }
 
   // ---- Comments ------------------------------------------------------------------------------
