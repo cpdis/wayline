@@ -99,10 +99,13 @@ export async function GET(request: Request): Promise<Response> {
 /** Crawler-facing room page with route-specific Open Graph tags; the index.html source is injected. */
 export async function renderRoomMeta(
   request: Request,
-  loadIndexHtml: IndexHtmlLoader
+  loadIndexHtml: IndexHtmlLoader,
+  /** The id the link was shared with, when it differs from the room's (a read-only view id). */
+  publicId?: string
 ): Promise<Response> {
   const reqUrl = new URL(request.url);
   const roomId = (reqUrl.searchParams.get('room') || '').trim();
+  const linkId = publicId ?? roomId;
   const origin =
     reqUrl.hostname === 'wayline.run' || reqUrl.hostname.endsWith('.vercel.app')
       ? reqUrl.origin
@@ -114,7 +117,7 @@ export async function renderRoomMeta(
   ]);
 
   const canonicalUrl = ROOM_ID_RE.test(roomId)
-    ? `${CANONICAL_ORIGIN}/r/${encodeURIComponent(roomId)}`
+    ? `${CANONICAL_ORIGIN}/r/${encodeURIComponent(linkId)}`
     : `${CANONICAL_ORIGIN}/`;
 
   let pageTitle = 'Wayline — Multiplayer Running & Cycling Route Studio';
@@ -138,7 +141,7 @@ export async function renderRoomMeta(
     pageTitle = `${cleanTitle} — Wayline`;
     ogTitle = `${cleanTitle} (${dist}) — Wayline`;
     description = `${dist} · ${ascent} climb${duration} · ${sportNoun}${variantSuffix} — Open & collaborate live on Wayline.`;
-    image = `${CANONICAL_ORIGIN}/api/og?room=${encodeURIComponent(roomId)}&v=${version}`;
+    image = `${CANONICAL_ORIGIN}/api/og?room=${encodeURIComponent(linkId)}&v=${version}`;
     imageType = 'image/png';
     imageAlt = `${cleanTitle}: ${dist} ${sportNoun.toLowerCase()} route with ${ascent} elevation gain mapped on Wayline.`;
   }

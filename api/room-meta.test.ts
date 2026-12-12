@@ -52,3 +52,19 @@ describe('renderRoomMeta replacement patterns', () => {
     }
   );
 });
+
+describe('renderRoomMeta for a read-only link', () => {
+  it('describes the room but names only the id the link was shared with', async () => {
+    vi.mocked(fetchRoutePreview).mockResolvedValueOnce(previewWithTitle('FCTC Marathon'));
+    const res = await renderRoomMeta(
+      new Request('https://wayline.run/api/room-meta?room=room-abc123'),
+      async () => BASE,
+      'abcd-efgh-jkmn-pqrs'
+    );
+    const html = await res.text();
+    expect(fetchRoutePreview).toHaveBeenLastCalledWith('room-abc123');
+    expect(html).toContain('FCTC Marathon');
+    expect(html).toContain('/api/og?room=abcd-efgh-jkmn-pqrs');
+    expect(html).not.toContain('room-abc123');
+  });
+});

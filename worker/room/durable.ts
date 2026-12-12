@@ -50,6 +50,7 @@ import { randomToken } from './ticket';
 import { classifyInboundFrame } from './inbound';
 import { fetchLiveblocksStorage } from './liveblocksBridge';
 import { PersistedRoomDoc, RoomPersistence } from './persistence';
+import { generateViewId, viewIndexStub } from './viewLinks';
 import {
   initializeFromLiveblocks,
   initializeNewRoom,
@@ -117,7 +118,12 @@ const VOTING_DENIALS: Record<VotingDenial, string> = {
 const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
-/** One instance per room (`env.ROUTE_ROOMS.idFromName(roomId)`). */
+/** Key under which a room keeps its read-only link id (viewLinks.ts). */
+const VIEW_ID_KEY = 'viewLinkId';
+/** Key under which a `view:<viewId>` index object keeps the room it stands for. */
+const VIEW_TARGET_KEY = 'viewTarget';
+
+/** One instance per room (`env.ROUTE_ROOMS.idFromName(roomId)`), plus `view:<viewId>` index objects. */
 export class RouteRoomDO extends DurableObject<RoomEnv> {
   /** In-memory only: rebuilt lazily from SQLite after every wake from hibernation. */
   private room: PersistedRoomDoc | null = null;
@@ -148,9 +154,86 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         return this.handleImport(request);
       case '/export':
         return this.handleExport();
+      case '/viewlink':
+        return this.handleViewLink(url);
+      case '/view-target':
+        return this.handleViewTarget(request);
       default:
         return Response.json({ error: 'Not found' }, { status: 404 });
     }
+  }
+
+  /**
+   * POST /viewlink?room=<id>: this room's read-only link id, minted on first use (viewLinks.ts).
+   * Concurrent first requests share one mint, because the index write yields to other events.
+   */
+  private async handleViewLink(url: URL): Promise<Response> {
+    const roomId = url.searchParams.get('room') ?? '';
+    if (!isValidRoomId(roomId)) return Response.json({ error: 'Invalid room identifier' }, { status: 400 });
+    if (!this.isInitialized()) {
+      return Response.json({ error: 'Room not found', code: 'room_not_found' }, { status: 404, headers: NO_STORE });
+    }
+    const existing = await this.ctx.storage.get<string>(VIEW_ID_KEY);
+    if (typeof existing === 'string') return Response.json({ viewId: existing }, { headers: NO_STORE });
+    this.viewMint ??= this.mintViewId(roomId).finally(() => {
+      this.viewMint = null;
+    });
+    try {
+      return Response.json({ viewId: await this.viewMint }, { headers: NO_STORE });
+    } catch (err) {
+      console.error('Could not mint a view link', err);
+      return Response.json({ error: 'Could not create a view link' }, { status: 503, headers: NO_STORE });
+    }
+  }
+
+  private viewMint: Promise<string> | null = null;
+
+  private async mintViewId(roomId: string): Promise<string> {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const viewId = generateViewId();
+      // The index first: a view id the room hands out must already resolve.
+      const res = await viewIndexStub(this.env, viewId).fetch(
+        new Request('https://room.internal/view-target', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomId }),
+        })
+      );
+      await res.body?.cancel();
+      if (res.status === 409) continue;
+      if (!res.ok) throw new Error(`View index answered ${res.status}`);
+      await this.ctx.storage.put(VIEW_ID_KEY, viewId);
+      return viewId;
+    }
+    throw new Error('No free view id');
+  }
+
+  /**
+   * On an index object (`view:<viewId>`, never a room): GET answers the room the view id stands
+   * for (404 when none), POST records it once. Never touches the room document.
+   */
+  private async handleViewTarget(request: Request): Promise<Response> {
+    const current = await this.ctx.storage.get<string>(VIEW_TARGET_KEY);
+    if (request.method === 'GET') {
+      return typeof current === 'string'
+        ? Response.json({ roomId: current }, { headers: NO_STORE })
+        : Response.json({ error: 'Not found' }, { status: 404, headers: NO_STORE });
+    }
+    if (request.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405 });
+    let body: { roomId?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return Response.json({ error: 'Malformed JSON body' }, { status: 400 });
+    }
+    if (!isValidRoomId(body.roomId)) return Response.json({ error: 'Invalid room identifier' }, { status: 400 });
+    if (typeof current === 'string') {
+      return current === body.roomId
+        ? Response.json({ roomId: current }, { headers: NO_STORE })
+        : Response.json({ error: 'View id taken' }, { status: 409, headers: NO_STORE });
+    }
+    await this.ctx.storage.put(VIEW_TARGET_KEY, body.roomId);
+    return Response.json({ roomId: body.roomId }, { headers: NO_STORE });
   }
 
   /** Synchronous lazy hydration: SQLite reads never yield, so no other event can interleave. */

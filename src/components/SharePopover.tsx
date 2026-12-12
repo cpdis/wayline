@@ -63,6 +63,21 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
   // cannot open, so the popover is skipped (one click copies the link, as on Liveblocks) unless
   // the room is locked or owned: an owner can always unlock, and guests see why they cannot edit.
   const withPopover = accessControl && (billingAvailable || locked || isOwner);
+  const showViewLink = canManage && !lockedBySomeoneElse && !locked;
+
+  // Keyed by the action that fetched it, which changes with the room, so a link never outlives its room.
+  const [fetchedViewLink, setFetchedViewLink] = useState<{ from: typeof getViewLink; link: string } | null>(null);
+  const viewLink = fetchedViewLink?.from === getViewLink ? fetchedViewLink.link : null;
+  useEffect(() => {
+    if (!open || !showViewLink || viewLink) return;
+    let live = true;
+    void getViewLink().then((link) => {
+      if (live && link) setFetchedViewLink({ from: getViewLink, link });
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, showViewLink, viewLink, getViewLink]);
 
   const reportFailure = (outcome: Extract<RoomAccessOutcome, { ok: false }>) => {
     if (outcome.code === 'pro_required') {
@@ -98,10 +113,12 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
   };
 
   const handleCopyViewLink = async () => {
-    const link = getViewLink();
-    if (!link) return;
+    if (busy) return;
     setBusy('view');
-    await copy(link, 'View link copied — opens the route read-only.');
+    // Usually fetched when the popover opened, so the copy stays inside the tap (Safari needs that).
+    const link = viewLink ?? (await getViewLink());
+    if (link) await copy(link, 'View link copied — opens the route read-only.');
+    else notify('Could not create a view link. Please try again.');
     setBusy(null);
   };
 
@@ -219,7 +236,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
             </span>
           </button>
 
-          {canManage && !lockedBySomeoneElse && !locked && (
+          {showViewLink && (
             <button
               id="share-copy-view-btn"
               type="button"

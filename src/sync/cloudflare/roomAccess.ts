@@ -93,14 +93,11 @@ export function consumeInviteFromLocation(roomId: string): boolean {
   return true;
 }
 
-/** `?mode=view` is a UI hint: an otherwise-editor joins read-only by choice. */
+/** `?mode=view` (the old view link, still honoured): an otherwise-editor joins read-only by choice. */
 export function wantsViewMode(search: string = window.location.search): boolean {
   return new URLSearchParams(search).get('mode') === 'view';
 }
 
-export function viewLinkFor(roomId: string): string {
-  return `${window.location.origin}/r/${encodeURIComponent(roomId)}?mode=view`;
-}
 
 export interface RoomTicket {
   /** Null when the server runs without tickets (local dev): connect with `?uid=` as in Phase 1. */
@@ -279,6 +276,30 @@ export async function setRoomVoting(
 ): Promise<{ enabled: boolean; cleared: number }> {
   const token = await requireToken(deps);
   return call<{ enabled: boolean; cleared: number }>(deps, roomId, 'voting', { method: 'POST', token, body: change });
+}
+
+const viewLinks = new Map<string, Promise<string | null>>();
+
+/**
+ * The read-only link `/r/<viewId>`: a second id for the room that the server only ever opens
+ * view-only, so the link carries no `?mode=view` and does not reveal the room's own id. The server
+ * mints it once per room and always answers the same id, so one request per page load is enough.
+ * Null when it cannot be had right now (the next call tries again).
+ */
+export function viewLinkFor(roomId: string, deps: RoomAccessDeps = defaultDeps): Promise<string | null> {
+  const cached = viewLinks.get(roomId);
+  if (cached) return cached;
+  const pending = call<{ viewId?: unknown }>(deps, roomId, 'viewlink', { method: 'POST', token: null, body: {} })
+    .then((body) =>
+      typeof body.viewId === 'string' ? `${window.location.origin}/r/${encodeURIComponent(body.viewId)}` : null
+    )
+    .catch(() => null)
+    .then((url) => {
+      if (url === null) viewLinks.delete(roomId);
+      return url;
+    });
+  viewLinks.set(roomId, pending);
+  return pending;
 }
 
 /**
