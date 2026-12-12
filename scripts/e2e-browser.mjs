@@ -154,10 +154,10 @@ async function accessSection(browser, alice, bob) {
   });
   // This build has no Supabase client, so the host has no billing: Pro controls must be hidden
   // rather than shown and dead. Share stays the one-click copy it is on Liveblocks.
-  check('without billing, Share is a plain copy button (no popover, no Pro lock row)', (await bob.page.locator('#share-link-btn').getAttribute('aria-haspopup')) === null);
-  await bob.page.locator('#share-link-btn').click();
+  check('without billing, Share is a plain copy button (no popover, no Pro lock row)', (await bob.page.locator('#collab-link-btn').getAttribute('aria-haspopup')) === null);
+  await bob.page.locator('#collab-link-btn').click();
   await new Promise((resolve) => setTimeout(resolve, 300));
-  check('…clicking it opens no popover and asks nobody to upgrade', (await bob.page.locator('.share-popover, #lock-room-toggle').count()) === 0 && JSON.stringify(await bob.page.evaluate(() => window.waylineUpgradeEvents)) === '[]');
+  check('…clicking it opens no popover and asks nobody to upgrade', (await bob.page.locator('.collab-popover, #lock-room-toggle').count()) === 0 && JSON.stringify(await bob.page.evaluate(() => window.waylineUpgradeEvents)) === '[]');
   check('…and does not lock the room', await isEditUi(bob));
   if (SHOT_DIR) await bob.page.screenshot({ path: `${SHOT_DIR}/share-guest-no-billing.png` });
 
@@ -200,8 +200,8 @@ async function accessSection(browser, alice, bob) {
   await bob.page.keyboard.press('Escape');
   if ((await bob.page.locator('.modal-backdrop').count()) > 0) await bob.page.locator('.modal-backdrop').click({ position: { x: 5, y: 5 } });
 
-  await bob.page.locator('#share-link-btn').click();
-  check('Share for a locked-out guest: copy link plus a "locked by the owner" note, no lock toggle', (await bob.page.locator('#share-copy-link-btn').count()) === 1 && (await bob.page.locator('#share-locked-note').count()) === 1 && (await bob.page.locator('#lock-room-toggle').count()) === 0);
+  await bob.page.locator('#collab-link-btn').click();
+  check('Share for a locked-out guest: copy link plus a "locked by the owner" note, no lock toggle', (await bob.page.locator('#collab-copy-link-btn').count()) === 1 && (await bob.page.locator('#collab-locked-note').count()) === 1 && (await bob.page.locator('#lock-room-toggle').count()) === 0);
   await bob.page.keyboard.press('Escape');
 
   const carol = await openUser(browser, 'Carol', '#16A34A');
@@ -295,8 +295,8 @@ async function votingSection(alice, bob) {
   await bob.page.waitForSelector('#course-title-input');
   check('after a reload Bob still sees the tallies and his own vote', await eventually(async () => (await bob.page.locator('.vote-pill').count()) === 2 && (await pillCount(bob, MAIN_PILL)) === '2' && (await pillPressed(bob, MAIN_PILL)) === 'true', 'votes after reload'));
 
-  await bob.page.locator('#share-link-btn').click();
-  await bob.page.waitForSelector('.share-popover');
+  await bob.page.locator('#collab-link-btn').click();
+  await bob.page.waitForSelector('.collab-popover');
   check('no Voting mode toggle where billing is unavailable (this local Worker has none)', (await bob.page.locator('#voting-mode-toggle, #clear-votes-btn').count()) === 0);
   await bob.page.keyboard.press('Escape');
 
