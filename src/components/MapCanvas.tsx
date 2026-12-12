@@ -66,6 +66,8 @@ export interface BackgroundVariantOverlay {
 }
 
 interface MapCanvasProps {
+  /** The open room: switching rooms frames the new route once it arrives. */
+  roomId?: string;
   activeTool: ActiveTool;
   basemap: BasemapId;
   isDark?: boolean;
@@ -424,6 +426,7 @@ function shortestBearingDelta(fromDeg: number, toDeg: number): number {
 export const MapCanvas = memo(
   forwardRef<MapCanvasHandle, MapCanvasProps>(function MapCanvas(
     {
+      roomId,
       activeTool: requestedTool,
       basemap,
       isDark = false,
@@ -535,6 +538,12 @@ export const MapCanvas = memo(
     const [selectedWpId, setSelectedWpId] = useState<string | null>(null);
     const [projectionTick, setProjectionTick] = useState(0);
     const hasOpenPopoverRef = useRef(false);
+    /** A room's route usually arrives after the map loads: frame it once when it does, unless the person moved the map first. */
+    const awaitingRouteFitRef = useRef(true);
+    const prevWaypointCountRef = useRef(waypoints.length);
+    const prevRoomIdRef = useRef(roomId);
+    const lastWaypointsRef = useRef(waypoints);
+    const staleWaypointsRef = useRef<typeof waypoints | null>(null);
 
     useEffect(() => {
       activeToolRef.current = activeTool;
@@ -557,6 +566,38 @@ export const MapCanvas = memo(
       hasOpenPopoverRef.current =
         selectedCommentId !== null || draftCommentCoord !== null || selectedWpId !== null;
     });
+
+    // Opening a route: the map loads before the room's points sync, so it started wherever the
+    // last view was. When the points arrive all at once (none to two or more, which drawing never
+    // does), frame the whole route. Drawing the first point, or moving the map, cancels this.
+    useEffect(() => {
+      // Where the map stays mounted across rooms, a new room counts as starting from nothing; the
+      // previous room's points can still be showing for a render, so wait for a different list.
+      const previousList = lastWaypointsRef.current;
+      lastWaypointsRef.current = waypoints;
+      if (prevRoomIdRef.current !== roomId) {
+        prevRoomIdRef.current = roomId;
+        awaitingRouteFitRef.current = true;
+        staleWaypointsRef.current = previousList;
+        prevWaypointCountRef.current = 0;
+      }
+      if (waypoints === staleWaypointsRef.current) return;
+      staleWaypointsRef.current = null;
+      const prev = prevWaypointCountRef.current;
+      prevWaypointCountRef.current = waypoints.length;
+      if (!awaitingRouteFitRef.current || prev !== 0 || waypoints.length === 0) return;
+      awaitingRouteFitRef.current = false;
+      const map = mapRef.current;
+      const first = waypoints[0];
+      if (!map || !styleLoadedRef.current || waypoints.length < 2 || !first) return;
+      const bounds = new maplibregl.LngLatBounds([first.lng, first.lat], [first.lng, first.lat]);
+      for (const w of waypoints) bounds.extend([w.lng, w.lat]);
+      programmaticMoveDepthRef.current += 1;
+      map.once('moveend', () => {
+        programmaticMoveDepthRef.current = Math.max(0, programmaticMoveDepthRef.current - 1);
+      });
+      map.fitBounds(bounds, { padding: unobscuredPadding(), duration: 0, maxZoom: 15.5 });
+    }, [waypoints, roomId]);
 
     // Paint properties sync (only runs when activeColor or isDarkMap changes)
     const syncPaintToMap = useCallback(() => {
@@ -952,6 +993,7 @@ export const MapCanvas = memo(
           initialViewportResolved = true;
           const wps = waypointsRef.current;
           const firstWp = wps[0];
+          if (wps.length > 0) awaitingRouteFitRef.current = false;
           if (wps.length >= 2 && firstWp) {
             const bounds = new maplibregl.LngLatBounds(
               [firstWp.lng, firstWp.lat],
@@ -1110,6 +1152,7 @@ export const MapCanvas = memo(
       map.on('movestart', (e) => {
         if (e.originalEvent) {
           userHasInteracted = true;
+          awaitingRouteFitRef.current = false;
           if (followingIdRef.current !== null && programmaticMoveDepthRef.current === 0) {
             onStopFollowingRef.current();
           }
