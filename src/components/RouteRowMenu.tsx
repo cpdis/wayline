@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { Link2, MoreHorizontal, Trash2 } from 'lucide-react';
+import { Copy, Link2, MoreHorizontal, Trash2 } from 'lucide-react';
 import { pointVerb } from '../lib/pointer';
 
 interface RouteRowMenuProps {
@@ -8,17 +8,21 @@ interface RouteRowMenuProps {
   title: string;
   onRemove: (roomId: string) => void;
   onNotify: (message: string) => void;
+  /** Only on the current route's row: Duplicate copies the open document. */
+  onDuplicate?: () => void;
+  /** Shows the Pro badge on Duplicate. */
+  duplicateLocked?: boolean;
 }
 
 /**
- * The ⋯ button and menu on a route row in the side menu: copy the link, remove from the list
- * (tap twice). The menu is portalled to <body> and fixed to the viewport, so neither the scrolling
+ * The ⋯ button and menu on a route row in the side menu: duplicate (current route only), copy
+ * the link, remove from the list (tap twice). The menu is portalled to <body> and fixed to the viewport, so neither the scrolling
  * list nor a row's :active transform can move it under the finger mid-tap.
  */
 /** Menu edge distance from the ⋯ button's centre: just clear of the dots, so it reads as theirs. */
 const MENU_OFFSET = 12;
 
-export function RouteRowMenu({ roomId, title, onRemove, onNotify }: RouteRowMenuProps) {
+export function RouteRowMenu({ roomId, title, onRemove, onNotify, onDuplicate, duplicateLocked }: RouteRowMenuProps) {
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const [confirm, setConfirm] = useState(false);
 
@@ -85,6 +89,20 @@ export function RouteRowMenu({ roomId, title, onRemove, onNotify }: RouteRowMenu
       {pos &&
         createPortal(
           <div className="route-row-menu" role="menu" style={pos}>
+            {onDuplicate && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setPos(null);
+                  onDuplicate();
+                }}
+              >
+                <Copy size={14} />
+                <span>Duplicate</span>
+                {duplicateLocked && <span className="pro-badge">PRO</span>}
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"

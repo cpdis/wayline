@@ -41,7 +41,7 @@ import { SignInForm } from './SignInForm';
 import { RouteThumb } from './RouteThumb';
 
 /** Per the plan's tier table, Duplicate is part of the Pro route library. Flip to make it free. */
-const DUPLICATE_IS_PRO = true;
+export const DUPLICATE_IS_PRO = true;
 
 /** Menu edge distance from the ⋯ button's centre: just clear of the dots, so it reads as theirs. */
 const MENU_OFFSET = 12;
