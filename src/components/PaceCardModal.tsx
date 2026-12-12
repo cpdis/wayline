@@ -249,28 +249,31 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
             ) : (
               <label className="field-group">
                 <span className="field-label">Finish time</span>
-                <input
-                  id="pace-finish-input"
-                  className="text-input mono"
-                  inputMode="numeric"
-                  placeholder="1:45:00"
-                  value={inputs.finishText}
-                  aria-invalid={invalid === 'finish'}
-                  onChange={(e) => set({ finishText: e.target.value })}
-                />
+                <span className="pace-input-row">
+                  <input
+                    id="pace-finish-input"
+                    className="text-input mono"
+                    inputMode="numeric"
+                    placeholder="1:45:00"
+                    value={inputs.finishText}
+                    aria-invalid={invalid === 'finish'}
+                    onChange={(e) => set({ finishText: e.target.value })}
+                  />
+                </span>
               </label>
             )}
             <label className="field-group">
-              <span className="field-label">
-                Start time <span className="field-hint">optional, adds clock times</span>
+              <span className="field-label">Start time</span>
+              <span className="pace-input-row">
+                <input
+                  id="pace-start-input"
+                  className="text-input mono"
+                  type="time"
+                  value={inputs.startText}
+                  onChange={(e) => set({ startText: e.target.value })}
+                />
               </span>
-              <input
-                id="pace-start-input"
-                className="text-input mono"
-                type="time"
-                value={inputs.startText}
-                onChange={(e) => set({ startText: e.target.value })}
-              />
+              <span className="field-hint">Optional, adds clock times</span>
             </label>
           </div>
 

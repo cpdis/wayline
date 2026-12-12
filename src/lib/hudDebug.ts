@@ -24,7 +24,7 @@ export function startHudDebug(): void {
       `left ${rect(document.querySelector('.hud-left'))}`,
       `right ${rect(right)}`,
       ...(right ? [...right.children].map((c) => `  ${(c.className || c.tagName).toString().slice(0, 24)}: ${rect(c)}`) : []),
-      `share ${rect(document.querySelector('#share-link-btn'))}`,
+      `share ${rect(document.querySelector('#collab-link-btn'))}`,
       `imgs ${[...document.querySelectorAll('.hud-right .avatar-img')].map((i) => rect(i)).join(' | ') || 'none'}`,
     ];
     box.textContent = lines.join('\n');

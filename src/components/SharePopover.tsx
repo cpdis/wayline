@@ -142,7 +142,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
 
   const button = (
     <button
-      id="share-link-btn"
+      id="collab-link-btn"
       type="button"
       className={`hud-btn ${open ? 'active' : ''}`}
       aria-haspopup={withPopover ? 'menu' : undefined}
@@ -158,15 +158,15 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
   if (!withPopover) return button;
 
   return (
-    <div className="share-wrap" ref={wrapRef}>
+    <div className="collab-wrap" ref={wrapRef}>
       {button}
       {open && (
-        <div className="spice-popover share-popover" role="menu" aria-label="Share this room">
+        <div className="spice-popover collab-popover" role="menu" aria-label="Share this room">
           <div className="spice-section-head">
             <span>Who can edit</span>
           </div>
           {lockedBySomeoneElse ? (
-            <div className="share-note" id="share-locked-note">
+            <div className="collab-note" id="collab-locked-note">
               <Lock size={13} />
               <span>
                 {role === 'edit'
@@ -175,7 +175,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
               </span>
             </div>
           ) : (
-            <div role="radiogroup" aria-label="Who can edit" className="share-access-group" id="lock-room-toggle">
+            <div role="radiogroup" aria-label="Who can edit" className="collab-access-group" id="lock-room-toggle">
               {(
                 [
                   { value: false, title: 'Anyone with the link', sub: 'Everyone who opens it can edit' },
@@ -186,11 +186,11 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
                 return (
                   <button
                     key={String(opt.value)}
-                    id={opt.value ? 'share-access-invited' : 'share-access-anyone'}
+                    id={opt.value ? 'collab-access-invited' : 'collab-access-anyone'}
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    className={`layer-radio-row share-access-row ${selected ? 'selected' : ''}`}
+                    className={`layer-radio-row collab-access-row ${selected ? 'selected' : ''}`}
                     disabled={busy === 'lock'}
                     onClick={() => {
                       if (!selected) void handleToggleLock();
@@ -201,12 +201,12 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
                     ) : (
                       <span className="layer-radio-dot" aria-hidden="true" />
                     )}
-                    <span className="share-access-copy">
-                      <span className="share-access-title">
+                    <span className="collab-access-copy">
+                      <span className="collab-access-title">
                         {opt.title}
                         {opt.value && !canManage && <span className="pro-badge">Pro</span>}
                       </span>
-                      <span className="share-access-sub">{opt.sub}</span>
+                      <span className="collab-access-sub">{opt.sub}</span>
                     </span>
                   </button>
                 );
@@ -217,7 +217,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
           <div className="spice-divider" />
 
           <button
-            id="share-copy-link-btn"
+            id="collab-copy-link-btn"
             type="button"
             className="spice-option-btn"
             onClick={() => {
@@ -225,7 +225,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
               onCopyShareLink();
             }}
           >
-            <span className="spice-option-icon share-icon">
+            <span className="spice-option-icon collab-icon">
               <Link2 size={14} />
             </span>
             <span className="spice-option-copy">
@@ -238,13 +238,13 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
 
           {showViewLink && (
             <button
-              id="share-copy-view-btn"
+              id="collab-copy-view-btn"
               type="button"
               className="spice-option-btn"
               disabled={busy === 'view'}
               onClick={handleCopyViewLink}
             >
-              <span className="spice-option-icon share-icon">
+              <span className="spice-option-icon collab-icon">
                 <Eye size={14} />
               </span>
               <span className="spice-option-copy">
@@ -257,13 +257,13 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
           {canManage && isOwner && locked && (
             <>
               <button
-                id="share-copy-invite-btn"
+                id="collab-copy-invite-btn"
                 type="button"
                 className="spice-option-btn"
                 disabled={!isPro || busy !== null}
                 onClick={() => handleCopyInvite(false)}
               >
-                <span className="spice-option-icon share-icon">
+                <span className="spice-option-icon collab-icon">
                   {busy === 'invite' ? <Loader2 size={14} className="spin-icon" /> : <UserPlus size={14} />}
                 </span>
                 <span className="spice-option-copy">
@@ -272,13 +272,13 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
                 </span>
               </button>
               <button
-                id="share-reset-invite-btn"
+                id="collab-reset-invite-btn"
                 type="button"
                 className="spice-option-btn"
                 disabled={!isPro || busy !== null}
                 onClick={() => handleCopyInvite(true)}
               >
-                <span className="spice-option-icon share-icon">
+                <span className="spice-option-icon collab-icon">
                   {busy === 'reset' ? <Loader2 size={14} className="spin-icon" /> : <RefreshCw size={14} />}
                 </span>
                 <span className="spice-option-copy">
