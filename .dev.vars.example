@@ -63,6 +63,9 @@ STRAVA_TOKEN_SECRET=
 STRAVA_WEBHOOK_VERIFY_TOKEN=
 # Optional; defaults to https://wayline.run/api/strava/callback.
 STRAVA_REDIRECT_URI=
-# Comma-separated Wayline user ids allowed to use it. Set to the owner's id until Strava approves
-# the app for more athletes; empty opens it to every signed-in account.
+# Comma-separated Wayline user ids that may always connect (the owner).
 STRAVA_ALLOWED_USER_IDS=
+# Optional first-come cap: other signed-in accounts may connect while fewer than this many are
+# connected. Set it to the Strava app's athlete capacity (10 after the self-service upgrade).
+# Only the list set: nobody else sees the feature. Neither set: everyone may connect.
+STRAVA_MAX_ATHLETES=
