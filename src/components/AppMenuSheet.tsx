@@ -53,7 +53,8 @@ interface AppMenuSheetProps {
   onRemoveRoute?: (roomId: string) => void;
   onNotify?: (message: string) => void;
   /** Duplicates the open route (shown on the current row's ⋯ menu). */
-  onDuplicateCurrent?: () => void;
+  /** Copies the given route (opening it first if it isn't open). */
+  onDuplicateRoute?: (roomId: string) => void;
   onCreateNewRoom: () => void;
   /** Full route library dialog (filters, folders, import, sign-in). */
   onOpenRoutes: () => void;
@@ -86,7 +87,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
   onSelectRoom,
   onRemoveRoute,
   onNotify,
-  onDuplicateCurrent,
+  onDuplicateRoute,
   onCreateNewRoom,
   onOpenRoutes,
   onOpenSettings,
@@ -161,13 +162,13 @@ export const AppMenuSheet = memo(function AppMenuSheet({
       ? `${plan.title.slice(PRO_PREFIX.length)}${plan.badge === 'Active' ? '' : ` (${plan.badge})`}`
       : 'Free plan';
   const showDuplicate =
-    Boolean(onDuplicateCurrent) && (!DUPLICATE_IS_PRO || billing.isPro || billing.billingAvailable);
+    Boolean(onDuplicateRoute) && (!DUPLICATE_IS_PRO || billing.isPro || billing.billingAvailable);
   const duplicateLocked = DUPLICATE_IS_PRO && !billing.isPro;
-  const handleDuplicate = () => {
-    if (!onDuplicateCurrent) return;
+  const handleDuplicate = (roomId: string) => {
+    if (!onDuplicateRoute) return;
     onClose();
     if (duplicateLocked) openUpgrade('route-library');
-    else onDuplicateCurrent();
+    else onDuplicateRoute(roomId);
   };
 
   const then = (fn: () => void) => () => {
@@ -293,7 +294,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
                       title={r.title}
                       onRemove={onRemoveRoute}
                       onNotify={onNotify ?? (() => {})}
-                      onDuplicate={isCurrent && showDuplicate ? handleDuplicate : undefined}
+                      onDuplicate={showDuplicate ? () => handleDuplicate(r.roomId) : undefined}
                       duplicateLocked={duplicateLocked}
                     />
                   )}
