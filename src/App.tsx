@@ -77,6 +77,7 @@ import { ElevationDrawer, type ComparisonVariantSeries } from './components/Elev
 import { BillingHost } from './components/BillingHost';
 import { HeatmapHost } from './components/HeatmapHost';
 import { CoachmarkPopover } from './components/CoachmarkPopover';
+import { useLiveLocation } from './lib/useLiveLocation';
 import {
   MapCanvas,
   type BackgroundVariantOverlay,
@@ -316,7 +317,6 @@ function RouteStudioWorkspace({
   const [routesOpen, setRoutesOpen] = useState(() => reopenModal === 'routes');
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeHint, setActiveHint] = useState<'routes' | 'export' | null>(null);
-  const [isLocating, setIsLocating] = useState(false);
   const [toast, setToast] = useState<string | null>(() => initialGarminReturn.toast);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importGhost, setImportGhost] = useState<{
@@ -1094,28 +1094,23 @@ function RouteStudioWorkspace({
     mapRef.current?.setHoverPoint(lngLat);
   }, []);
 
+  const getMapInstance = useCallback(() => mapRef.current?.getMap() ?? null, []);
+  const centerMapOn = useCallback(
+    (lng: number, lat: number, opts: { zoom?: number; duration: number }) =>
+      mapRef.current?.centerOn(lng, lat, opts),
+    []
+  );
+  const liveLocation = useLiveLocation({
+    getMap: getMapInstance,
+    centerOn: centerMapOn,
+    showToast,
+  });
+  const toggleLiveLocation = liveLocation.toggle;
   const handleLocateMe = useCallback(() => {
-    if (!('geolocation' in navigator)) {
-      showToast('Location is not supported in this browser.');
-      return;
-    }
-    setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsLocating(false);
-        mapRef.current?.flyToLocation(pos.coords.longitude, pos.coords.latitude);
-      },
-      (err) => {
-        setIsLocating(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          showToast('Location permission denied — enable it in browser settings.');
-        } else {
-          showToast('Could not determine your current location.');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
-    );
-  }, [showToast]);
+    // The live dot replaces the one-shot "you are here" dot from page load.
+    mapRef.current?.clearUserLocation();
+    toggleLiveLocation();
+  }, [toggleLiveLocation]);
 
   const handleSaveProfileWithToast = useCallback(
     (p: UserProfile) => {
@@ -1254,7 +1249,8 @@ function RouteStudioWorkspace({
         apiKeys={apiKeys}
         isDark={theme.isDark}
         drawerExpanded={drawerOpen}
-        isLocating={isLocating}
+        isLocating={liveLocation.locating}
+        liveLocationMode={liveLocation.mode}
         onZoomIn={handleZoomIn}
         onZoomOut={handleZoomOut}
         onLocateMe={handleLocateMe}

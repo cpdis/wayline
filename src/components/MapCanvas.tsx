@@ -63,7 +63,13 @@ export interface MapCanvasHandle {
   zoomOut: () => void;
   resetNorth: () => void;
   fitRoute: () => void;
-  flyToLocation: (lng: number, lat: number) => void;
+  /**
+   * Centres the map on a point inside the unobscured area (clear of the HUD and drawer), without
+   * changing the map's persistent padding. Used by live location follow mode.
+   */
+  centerOn: (lng: number, lat: number, opts: { zoom?: number; duration: number }) => void;
+  /** Hides the one-shot "you are here" dot (live location draws its own). */
+  clearUserLocation: () => void;
   setHoverPoint: (lngLat: [number, number] | null) => void;
   /** Frames arbitrary [lng, lat] coordinates (e.g. an imported track preview). */
   fitCoords: (coords: [number, number][]) => void;
@@ -887,15 +893,20 @@ export const MapCanvas = memo(
         setHoverPoint: (lngLat: [number, number] | null) => {
           overlayRef.current?.setDot(lngLat, activeColorRef.current);
         },
-        flyToLocation: (lng: number, lat: number) => {
-          userLocationRef.current = [lng, lat];
-          saveLastLocation(lng, lat);
-          syncUserLocationToMap();
-          mapRef.current?.flyTo({
+        centerOn: (lng: number, lat: number, opts: { zoom?: number; duration: number }) => {
+          const map = mapRef.current;
+          if (!map) return;
+          const pad = unobscuredPadding();
+          map.easeTo({
             center: [lng, lat],
-            zoom: Math.max(mapRef.current.getZoom(), 14.2),
-            duration: 650,
+            zoom: opts.zoom,
+            duration: opts.duration,
+            offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2],
           });
+        },
+        clearUserLocation: () => {
+          userLocationRef.current = null;
+          syncUserLocationToMap();
         },
         fitCoords: (coords: [number, number][]) => {
           const map = mapRef.current;
