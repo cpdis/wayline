@@ -330,6 +330,8 @@ export interface RoomActionsContextValue extends RoomAccessActions, RoomVotingAc
   insertWaypointAt: (index: number, lng: number, lat: number, mode?: RoutingMode) => void;
   moveWaypoint: (id: string, lng: number, lat: number) => void;
   removeWaypoint: (id: string) => void;
+  /** Trim the active route to the points from `fromId` to `toId` (inclusive), as one undo step. */
+  keepRouteSection: (fromId: string, toId: string) => void;
   setWaypointMode: (id: string, mode: RoutingMode) => void;
   reverseRoute: () => void;
   makeOutAndBack: () => void;

@@ -94,7 +94,7 @@ describe('guardMutations', () => {
       updatePresence: true, setTitle: true, setSport: true, setDefaultMode: true, setChaosMode: true,
       setPreferLaneways: true, setPreferRoads: true, setRouteLocked: true, setActiveVariantId: true, createVariant: true,
       renameVariant: true, deleteVariant: true, adoptVariantAsMain: true, addWaypoint: true,
-      appendWaypoints: true, insertWaypointAt: true, moveWaypoint: true, removeWaypoint: true, setWaypointMode: true,
+      appendWaypoints: true, insertWaypointAt: true, moveWaypoint: true, removeWaypoint: true, keepRouteSection: true, setWaypointMode: true,
       reverseRoute: true, makeOutAndBack: true, closeLoop: true, clearRoute: true, cacheSegments: true,
       addComment: true, replyComment: true, toggleResolveComment: true, deleteComment: true, undo: true,
       redo: true, lockRoom: true, unlockRoom: true, getViewLink: true, getEditInviteLink: true,

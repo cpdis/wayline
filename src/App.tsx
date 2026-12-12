@@ -233,7 +233,7 @@ function RouteStudioWorkspace({
     transportMode,
     role,
   } = useRoomDocument();
-  const { updatePresence, cacheSegments, undo, redo } = useRoomActions();
+  const { updatePresence, cacheSegments, undo, redo, keepRouteSection } = useRoomActions();
   // VIEW-ONLY HOOK: when the room context gains `role: 'edit' | 'view'`, set this to
   // `role === 'edit'`. It hides Import + Duplicate in My Routes and disables file drop.
   const canEditRoom = role === 'edit';
@@ -1178,6 +1178,7 @@ function RouteStudioWorkspace({
         expanded={drawerOpen}
         onToggleExpanded={handleToggleDrawer}
         onHoverPoint={handleHoverPoint}
+        onKeepSection={canEditRoom && !meta.routeLocked ? keepRouteSection : undefined}
       />
 
       {/* Contextual onboarding coachmarks pointing at top-left Routes and top-right GPX/Garmin */}
