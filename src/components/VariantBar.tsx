@@ -4,6 +4,7 @@ import {
   Bike,
   Check,
   ChevronDown,
+  Pencil,
   Compass,
   Footprints,
   GitBranch,
@@ -50,6 +51,17 @@ interface VariantBarProps {
   onChangeTool: (tool: ActiveTool) => void;
   isRouting: boolean;
   onNotify: (message: string) => void;
+  /**
+   * View-first on touch (lib/viewFirst.ts): an Edit button while only looking, Done while editing.
+   * Null when the room didn't open view-first.
+   */
+  viewFirst?: {
+    viewing: boolean;
+    /** A blocked tap just happened: draw the eye to Edit. */
+    nudge: boolean;
+    onEdit: () => void;
+    onDone: () => void;
+  } | null;
 }
 
 function summarizeSegments(segments: RouteSegment[] | undefined): {
@@ -81,6 +93,7 @@ export const VariantBar = memo(function VariantBar({
   onChangeTool,
   isRouting,
   onNotify,
+  viewFirst = null,
 }: VariantBarProps) {
   const { meta, waypoints, mainWaypoints, variants, activeVariantId, activeVariant, role, voting } =
     useRoomDocument();
@@ -331,7 +344,36 @@ export const VariantBar = memo(function VariantBar({
   return (
     <div className="variant-bar-wrap" ref={wrapRef}>
       <div className="hud-pill variant-bar" role="tablist" aria-label="Route tools and variants">
-        {canEdit && (
+        {canEdit && viewFirst && (
+          <>
+            {viewFirst.viewing ? (
+              <button
+                id="view-edit-btn"
+                type="button"
+                className={`hud-btn view-first-chip edit ${viewFirst.nudge ? 'nudge' : ''}`}
+                onClick={viewFirst.onEdit}
+                title="Edit the route: add, move or remove points"
+              >
+                <Pencil size={13} />
+                <span>Edit</span>
+              </button>
+            ) : (
+              <button
+                id="view-done-btn"
+                type="button"
+                className="hud-btn view-first-chip done"
+                onClick={viewFirst.onDone}
+                title="Done editing: taps on the map no longer change the route"
+              >
+                <Check size={13} />
+                <span>Done</span>
+              </button>
+            )}
+            {viewFirst.viewing && <div className="hud-divider" />}
+          </>
+        )}
+
+        {canEdit && !viewFirst?.viewing && (
           <>
             {/* Mobile-only unified mode & tool chip (replaces stacked Row 2 toolbar on phones) */}
             <button
