@@ -2003,6 +2003,40 @@ a,
   color: #ffffff;
 }
 
+.view-first-chip {
+  height: 28px;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  border-radius: 8px;
+  flex-shrink: 0;
+  transition: box-shadow 200ms var(--ease);
+}
+
+.view-first-chip.edit,
+.view-first-chip.edit:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.view-first-chip.done,
+.view-first-chip.done:hover {
+  background: var(--ink-900);
+  color: var(--surface-solid);
+}
+
+/* A tap on the map was ignored: a soft ring points at Edit. */
+.view-first-chip.nudge {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-first-chip {
+    transition: none;
+  }
+}
+
 .mobile-mode-popover {
   display: flex;
   flex-direction: column;

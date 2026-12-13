@@ -12,6 +12,8 @@ export interface OnboardingState {
   profileCompleted: boolean;
   routesHintDismissed: boolean;
   exportHintDismissed: boolean;
+  /** The one-time "You're viewing this route" tip (view-first on touch). */
+  viewFirstHintDismissed: boolean;
 }
 
 export const COLLABORATOR_COLORS = [
@@ -215,6 +217,7 @@ export function loadOnboardingState(hadStoredProfile: boolean): OnboardingState 
         profileCompleted: Boolean(parsed.profileCompleted),
         routesHintDismissed: Boolean(parsed.routesHintDismissed),
         exportHintDismissed: Boolean(parsed.exportHintDismissed),
+        viewFirstHintDismissed: Boolean(parsed.viewFirstHintDismissed),
       };
     }
   } catch {
@@ -225,6 +228,7 @@ export function loadOnboardingState(hadStoredProfile: boolean): OnboardingState 
     profileCompleted: hadStoredProfile,
     routesHintDismissed: false,
     exportHintDismissed: false,
+    viewFirstHintDismissed: false,
   };
   saveOnboardingState(initial);
   return initial;

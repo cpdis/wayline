@@ -11,7 +11,7 @@ import {
 import { useViewLinkAliases } from './lib/useViewLinkAliases';
 import { dismissOpenRoute, isDismissedOpenRoute, routeFingerprint } from './lib/dismissedOpenRoute';
 import { hasPendingDuplicate, queueDuplicateOnOpen, takePendingDuplicate } from './lib/pendingDuplicate';
-import { AlertTriangle, Eye, Route, Sparkles, Watch, X } from 'lucide-react';
+import { AlertTriangle, Eye, Pencil, Route, Sparkles, Watch, X } from 'lucide-react';
 import { RoomLoadingScreen } from './components/RoomLoadingScreen';
 import type {
   ActiveTool,
@@ -67,6 +67,13 @@ import {
   useRoomDocument,
 } from './sync/RoomContext';
 import { ROUTE_LOCKED_EVENT } from './sync/routeLock';
+import { loadRoomAccess } from './sync/cloudflare/roomAccess';
+import {
+  VIEW_FIRST_BLOCKED_EVENT,
+  hasEditedThisLoad,
+  setEditedThisLoad,
+  shouldOpenViewFirst,
+} from './lib/viewFirst';
 import { LocalRoomShell } from './sync/LocalAdapter';
 import { TopHud } from './components/TopHud';
 import { AppMenuSheet } from './components/AppMenuSheet';
@@ -240,6 +247,7 @@ function RouteStudioWorkspace({
     sharedSegments,
     transportMode,
     role,
+    isOwner,
   } = useRoomDocument();
   const { updatePresence, cacheSegments, undo, redo, keepRouteSection } = useRoomActions();
   // VIEW-ONLY HOOK: when the room context gains `role: 'edit' | 'view'`, set this to
@@ -253,6 +261,24 @@ function RouteStudioWorkspace({
   const mapRef = useRef<MapCanvasHandle | null>(null);
 
   const [activeTool, setActiveTool] = useState<ActiveTool>('draw');
+  // View-first on touch (see lib/viewFirst.ts): decided once, when the synced room first renders.
+  const [viewFirstApplies] = useState(() =>
+    shouldOpenViewFirst({
+      coarsePointer:
+        typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches),
+      canEdit: canEditRoom,
+      routeLocked: meta.routeLocked,
+      hasRoute:
+        mainWaypoints.length > 0 || variants.some((v) => v.waypoints.length > 0),
+      createdHere: Boolean(roomId && loadRoomAccess(roomId).creatorSecret),
+      isOwner,
+      editedThisLoad: Boolean(roomId && hasEditedThisLoad(roomId)),
+    })
+  );
+  const [viewing, setViewing] = useState(viewFirstApplies);
+  const [editNudge, setEditNudge] = useState(false);
+  // Only someone who can edit has anything to unlock; a view-only role keeps its own badge.
+  const viewFirstActive = viewing && canEditRoom;
   const [basemap, setBasemap] = useState<BasemapId>('outdoors');
   const [unit, setUnit] = useState<DistanceUnit>(() => loadDistanceUnit());
   const [distanceMarkers, setDistanceMarkers] = useState(() => loadDistanceMarkersEnabled());
@@ -316,7 +342,7 @@ function RouteStudioWorkspace({
   );
   const [routesOpen, setRoutesOpen] = useState(() => reopenModal === 'routes');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [activeHint, setActiveHint] = useState<'routes' | 'export' | null>(null);
+  const [activeHint, setActiveHint] = useState<'edit' | 'routes' | 'export' | null>(null);
   const [toast, setToast] = useState<string | null>(() => initialGarminReturn.toast);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importGhost, setImportGhost] = useState<{
@@ -576,6 +602,58 @@ function RouteStudioWorkspace({
     },
     [updatePresence]
   );
+
+  // View-first: Edit unlocks the route on this device until the page reloads; Done looks again.
+  const handleStartEditing = useCallback(
+    (tool: ActiveTool = 'draw') => {
+      setViewing(false);
+      setEditNudge(false);
+      if (roomId) setEditedThisLoad(roomId, true);
+      setActiveHint((prev) => (prev === 'edit' ? null : prev));
+      if (!onboarding.viewFirstHintDismissed) onUpdateOnboarding({ viewFirstHintDismissed: true });
+      handleToolChange(tool);
+    },
+    [roomId, onboarding.viewFirstHintDismissed, onUpdateOnboarding, handleToolChange]
+  );
+  const handleStopEditing = useCallback(() => {
+    setViewing(true);
+    if (roomId) setEditedThisLoad(roomId, false);
+    handleToolChange('draw');
+  }, [roomId, handleToolChange]);
+  // Picking a tool or routing mode in the toolbars is a clear wish to edit: it ends view-first.
+  const handleToolbarToolChange = useCallback(
+    (tool: ActiveTool) => {
+      if (viewFirstActive && tool !== 'select') handleStartEditing(tool);
+      else handleToolChange(tool);
+    },
+    [viewFirstActive, handleStartEditing, handleToolChange]
+  );
+  const viewFirstBar = useMemo(
+    () =>
+      viewFirstApplies && canEditRoom
+        ? {
+            viewing: viewFirstActive,
+            nudge: editNudge,
+            onEdit: () => handleStartEditing(),
+            onDone: handleStopEditing,
+          }
+        : null,
+    [viewFirstApplies, canEditRoom, viewFirstActive, editNudge, handleStartEditing, handleStopEditing]
+  );
+  useEffect(() => {
+    let nudgeTimer = 0;
+    const onBlocked = () => {
+      showToast('Just looking. Tap Edit to change the route.');
+      setEditNudge(true);
+      window.clearTimeout(nudgeTimer);
+      nudgeTimer = window.setTimeout(() => setEditNudge(false), 1600);
+    };
+    window.addEventListener(VIEW_FIRST_BLOCKED_EVENT, onBlocked);
+    return () => {
+      window.removeEventListener(VIEW_FIRST_BLOCKED_EVENT, onBlocked);
+      window.clearTimeout(nudgeTimer);
+    };
+  }, [showToast]);
 
   // Keyboard shortcuts (Figma & Strava inspired)
   useEffect(() => {
@@ -938,7 +1016,9 @@ function RouteStudioWorkspace({
   );
 
   const handleDismissHint = useCallback(() => {
-    if (activeHint === 'routes') {
+    if (activeHint === 'edit') {
+      onUpdateOnboarding({ viewFirstHintDismissed: true });
+    } else if (activeHint === 'routes') {
       onUpdateOnboarding({ routesHintDismissed: true });
     } else if (activeHint === 'export') {
       onUpdateOnboarding({ exportHintDismissed: true });
@@ -1056,9 +1136,21 @@ function RouteStudioWorkspace({
     meta,
   ]);
 
+  // View-first: once the Welcome card is gone, explain the Edit button (once per browser).
+  useEffect(() => {
+    if (!viewFirstActive || onboarding.viewFirstHintDismissed) return;
+    if (anyModalOpen || activeHint !== null) return;
+    const timer = window.setTimeout(() => setActiveHint('edit'), 600);
+    return () => window.clearTimeout(timer);
+  }, [viewFirstActive, onboarding.viewFirstHintDismissed, anyModalOpen, activeHint]);
+
   // Sequentially surface contextual tips for My Routes (top-left) and Garmin/GPX export (top-right)
   useEffect(() => {
-    if (anyModalOpen || !onboarding.profileCompleted || activeHint !== null) return;
+    // An Edit tip left over after view-first ended (say, the role became view-only) is not showing.
+    const hintShowing = activeHint !== null && !(activeHint === 'edit' && !viewFirstActive);
+    if (anyModalOpen || !onboarding.profileCompleted || hintShowing) return;
+    // The view-first tip goes first; the others wait until it has been seen.
+    if (viewFirstActive && !onboarding.viewFirstHintDismissed) return;
 
     if (!onboarding.routesHintDismissed) {
       const delayMs = waypoints.length >= 1 ? 2200 : 5000;
@@ -1081,6 +1173,8 @@ function RouteStudioWorkspace({
     onboarding.profileCompleted,
     onboarding.routesHintDismissed,
     onboarding.exportHintDismissed,
+    onboarding.viewFirstHintDismissed,
+    viewFirstActive,
     waypoints.length,
   ]);
 
@@ -1150,13 +1244,14 @@ function RouteStudioWorkspace({
         importGhost={importGhost?.coords ?? null}
         distanceMarkerUnit={distanceMarkers ? unit : null}
         unit={unit}
+        viewFirst={viewFirstActive}
       />
 
       <RoomSeedApplier onNotify={showToast} />
 
       <TopHud
-        activeTool={activeTool}
-        onChangeTool={handleToolChange}
+        activeTool={viewFirstActive ? 'select' : activeTool}
+        onChangeTool={handleToolbarToolChange}
         followingId={activeFollowingId}
         onToggleFollow={handleToggleFollow}
         onCopyShareLink={handleCopyShareLink}
@@ -1174,9 +1269,10 @@ function RouteStudioWorkspace({
         unit={unit}
         apiKeys={apiKeys}
         activeTool={activeTool}
-        onChangeTool={handleToolChange}
+        onChangeTool={handleToolbarToolChange}
         isRouting={isRouting}
         onNotify={showToast}
+        viewFirst={viewFirstBar}
       />
 
       {/* Remix ghost: the imported original, kept for comparison until dismissed */}
@@ -1307,7 +1403,20 @@ function RouteStudioWorkspace({
         trimPoints={waypoints}
       />
 
-      {/* Contextual onboarding coachmarks pointing at top-left Routes and top-right GPX/Garmin */}
+      {/* Contextual onboarding coachmarks: view-first Edit, top-left Routes, top-right GPX/Garmin */}
+      {!anyModalOpen && activeHint === 'edit' && viewFirstActive && (
+        <CoachmarkPopover
+          targetId="view-edit-btn"
+          align="left"
+          icon={<Pencil size={15} strokeWidth={2.2} />}
+          title="You're viewing this route"
+          description="Pan and zoom freely. Tap Edit when you want to add or move points."
+          actionLabel="Edit route"
+          onAction={() => handleStartEditing()}
+          onDismiss={handleDismissHint}
+        />
+      )}
+
       {!anyModalOpen && activeHint === 'routes' && (
         <CoachmarkPopover
           targetId="open-menu-btn"

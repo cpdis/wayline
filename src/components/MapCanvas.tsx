@@ -33,6 +33,7 @@ import {
   useRoomActions,
   useRoomDocument,
 } from '../sync/RoomContext';
+import { VIEW_FIRST_BLOCKED_EVENT } from '../lib/viewFirst';
 import { ROUTE_LOCKED_EVENT } from '../sync/routeLock';
 import { CommentPopover } from './CommentPopover';
 import { MapOverlay, type OverlayLine } from './MapOverlay';
@@ -104,6 +105,11 @@ interface MapCanvasProps {
   distanceMarkerUnit?: DistanceUnit | null;
   /** Display unit, for labels such as a comment's place along the route. */
   unit?: DistanceUnit;
+  /**
+   * View-first (touch): this device is only looking at the route until the person taps Edit.
+   * Taps and drags can't change the route; a tap that would have added a point says why.
+   */
+  viewFirst?: boolean;
 }
 
 /**
@@ -460,6 +466,7 @@ export const MapCanvas = memo(
       importGhost = null,
       distanceMarkerUnit = null,
       unit = 'km',
+      viewFirst = false,
     },
     ref
   ) {
@@ -468,7 +475,8 @@ export const MapCanvas = memo(
     // cannot be dragged or opened for editing, and comment threads are read-only.
     const canEdit = role === 'edit';
     // Route lock: the route can't be drawn on, dragged or edited, but comments still work.
-    const canEditRoute = canEdit && !meta.routeLocked;
+    // View-first behaves like a lock that only this device sees.
+    const canEditRoute = canEdit && !meta.routeLocked && !viewFirst;
     const activeTool: ActiveTool = canEditRoute
       ? requestedTool
       : canEdit && requestedTool === 'comment'
@@ -533,6 +541,7 @@ export const MapCanvas = memo(
     const activeToolRef = useRef(activeTool);
     const canEditRef = useRef(canEditRoute);
     const routeLockBlocksDrawRef = useRef(false);
+    const viewFirstBlocksDrawRef = useRef(false);
     const isDarkMap = isDark && basemap === 'outdoors';
     const isDarkMapRef = useRef(isDarkMap);
     const waypointsRef = useRef(waypoints);
@@ -570,6 +579,8 @@ export const MapCanvas = memo(
       activeToolRef.current = activeTool;
       canEditRef.current = canEditRoute;
       routeLockBlocksDrawRef.current = canEdit && meta.routeLocked && requestedTool === 'draw';
+      viewFirstBlocksDrawRef.current =
+        canEdit && !meta.routeLocked && viewFirst && requestedTool === 'draw';
       isDarkMapRef.current = isDarkMap;
       waypointsRef.current = waypoints;
       segmentsRef.current = segments;
@@ -1260,6 +1271,9 @@ export const MapCanvas = memo(
         if (activeToolRef.current !== 'draw') {
           // A tap that would have added a point on a locked route: say why nothing happened.
           if (routeLockBlocksDrawRef.current) window.dispatchEvent(new Event(ROUTE_LOCKED_EVENT));
+          else if (viewFirstBlocksDrawRef.current) {
+            window.dispatchEvent(new Event(VIEW_FIRST_BLOCKED_EVENT));
+          }
           return;
         }
 
