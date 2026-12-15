@@ -9,7 +9,7 @@
 export const POSTPASS_ENDPOINT = 'https://postpass.geofabrik.de/api/0.2/interpreter';
 export const OVERPASS_FALLBACK_ENDPOINT = 'https://overpass-api.de/api/interpreter';
 
-/** Identifies Wayline to the OSM services, with a contact address as their usage policies ask. */
+/** Identifies Wayline to the OSM services (Postpass, Overpass, FOSSGIS Valhalla), with a contact address as their usage policies ask. */
 export const OSM_USER_AGENT = 'WaylineRouteStudio/1.0 (+https://wayline.run; hello@wayline.run)';
 
 export const POSTPASS_TIMEOUT_MS = 7500;

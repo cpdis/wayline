@@ -1,5 +1,6 @@
 import { readTextCapped } from './_body.js';
 import { buildSanitizedValhalla400, guardApiRequest } from './_guard.js';
+import { OSM_USER_AGENT } from './_overpass.js';
 
 const STADIA_ELEVATION_URL = 'https://api.stadiamaps.com/elevation/v1';
 const FOSSGIS_ELEVATION_URL = 'https://valhalla1.openstreetmap.de/height';
@@ -75,7 +76,8 @@ export async function POST(request: Request): Promise<Response> {
   }
   targets.push({
     url: FOSSGIS_ELEVATION_URL,
-    headers: { 'Content-Type': 'application/json' },
+    // FOSSGIS's usage policy requires an identifying User-Agent.
+    headers: { 'Content-Type': 'application/json', 'User-Agent': OSM_USER_AGENT },
   });
 
   let lastStatus = 502;
