@@ -69,6 +69,15 @@ Photos are stored in a Cloudflare R2 bucket, one small JPEG per signed-in accoun
 
 Until the cutover, wayline.run on Vercel has no photo storage and shows no photo controls. The buckets stay private (no public bucket URL, no custom domain): the Worker serves the images.
 
+## Automatic production deploys (optional, one-time setup)
+
+Once set up, merging to `main` deploys wayline.run after CI passes. Until then the deploy job skips and production is deployed with `npm run deploy`.
+
+1. Cloudflare dashboard, My Profile, API Tokens, Create Token, template **Edit Cloudflare Workers**, limited to your account and the wayline.run zone. Copy the token.
+2. GitHub, repository Settings, Secrets and variables, Actions. Add **secrets** `CLOUDFLARE_API_TOKEN` (the token) and `CLOUDFLARE_ACCOUNT_ID` (Workers & Pages overview, right-hand side).
+3. Same page, **Variables** tab: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_MAPBOX_TOKEN`, with the values from `.env.local`. These are public values that end up in the browser bundle.
+4. Anything pushed to `main` now goes live, including commits from other tools. Worker secrets and the staging Worker are still managed by hand.
+
 ## Never set on a deployed Worker
 
 `ROOM_TEST_AUTH`, `ROOM_TEST_VIEW_ROLE`, `ROOM_TEST_LIVEBLOCKS_BASE`, `POI_TEST_UPSTREAM_URL`, `POI_TEST_FRESH_SECONDS`, `POLAR_API_URL`, `GARMIN_TEST_BASE`. They are local test hooks and are ignored off loopback, but should not exist in production.
