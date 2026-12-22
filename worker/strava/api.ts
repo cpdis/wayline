@@ -4,8 +4,10 @@ import type { StravaConfig } from './config';
  * Strava HTTP calls: OAuth token exchange and refresh, revoke, and one page of the athlete's
  * activity list. Nothing here stores anything.
  *
- * Base URL: Strava moves the API to https://api-v3.strava.com, available from 2027-01-04 (API
- * changelog, 2026-06-01). Change STRAVA_API_BASE then; nothing else depends on the host.
+ * Base URL: stay on www.strava.com until Strava confirms a date for the new one. It will be
+ * https://v3.api.strava.com, expected in early 2027 (Strava API Team email, 2026-12-21). The
+ * https://api-v3.strava.com address announced in June for 2027-01-04 was dropped, and requests to it
+ * will fail. Change STRAVA_API_BASE once the date is confirmed; nothing else depends on the host.
  */
 export const STRAVA_API_BASE = 'https://www.strava.com/api/v3';
 export const STRAVA_AUTHORIZE_URL = 'https://www.strava.com/oauth/authorize';
