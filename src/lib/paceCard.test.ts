@@ -5,6 +5,7 @@ import {
   computePaceCard,
   condenseSplits,
   DEFAULT_PACE_INPUTS,
+  formatDurationInput,
   layoutPaceCard,
   parseDuration,
   parseStartTime,
@@ -40,6 +41,22 @@ describe('pace card inputs', () => {
     expect(parseStartTime('06:30')).toBe(390);
     expect(parseStartTime('24:00')).toBeNull();
     expect(parseStartTime('')).toBeNull();
+  });
+
+  it('adds colons to durations typed on a digits-only keypad', () => {
+    const type = (keys: string, from = '') => [...keys].reduce((text, key) => formatDurationInput(text + key), from);
+    expect(type('530')).toBe('5:30');
+    expect(type('1030')).toBe('10:30');
+    expect(type('5000')).toBe('50:00');
+    expect(type('14500')).toBe('1:45:00');
+    expect(type('103000')).toBe('10:30:00');
+    // Retyping after a backspace, and typing the colons by hand.
+    expect(type('45', '5:')).toBe('5:45');
+    expect(type('5:30')).toBe('5:30');
+    expect(type('1:45:00')).toBe('1:45:00');
+    expect(formatDurationInput('45')).toBe('45');
+    expect(formatDurationInput('')).toBe('');
+    expect(formatDurationInput('abc')).toBe('abc');
   });
 
   it('resolves run pace per app unit, bike speed, and finish time', () => {
