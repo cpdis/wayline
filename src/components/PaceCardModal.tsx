@@ -8,6 +8,7 @@ import { flattenSegmentCoords } from '../lib/routeProfile';
 import { formatClockDuration, formatPace, formatPaceSummary } from '../lib/paceCalculator';
 import {
   computePaceCard,
+  formatDurationInput,
   layoutPaceCard,
   loadPaceInputs,
   paceModelLabel,
@@ -240,7 +241,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                       placeholder="5:30"
                       value={inputs.paceText}
                       aria-invalid={invalid === 'pace'}
-                      onChange={(e) => set({ paceText: e.target.value })}
+                      onChange={(e) => set({ paceText: formatDurationInput(e.target.value) })}
                     />
                     <span className="pace-unit-suffix">/{unit}</span>
                   </span>
@@ -257,7 +258,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                     placeholder="1:45:00"
                     value={inputs.finishText}
                     aria-invalid={invalid === 'finish'}
-                    onChange={(e) => set({ finishText: e.target.value })}
+                    onChange={(e) => set({ finishText: formatDurationInput(e.target.value) })}
                   />
                 </span>
               </label>
