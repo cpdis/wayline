@@ -513,6 +513,26 @@ describe('undo / redo', () => {
     expect(snap().mainWaypoints).toHaveLength(62);
   });
 
+  it('a batch inserted before a point is one undo step, and re-modes the leg into that point', () => {
+    const { c, snap } = setup();
+    for (const n of [1, 2]) c.addWaypoint(MAIN, n, n);
+    const [first] = snap().mainWaypoints;
+    const batch = [8, 9].map((n) => ({ lng: n, lat: n, mode: 'manual' as const }));
+    c.insertWaypoints(MAIN, first!.id, batch, 'direct');
+    expect(coords(snap().mainWaypoints)).toBe('8,8 9,9 1,1 2,2');
+    expect(snap().mainWaypoints.map((w) => w.modeFromPrev)).toEqual(['manual', 'manual', 'direct', 'trail']);
+    c.undo();
+    expect(coords(snap().mainWaypoints)).toBe('1,1 2,2');
+    expect(snap().mainWaypoints[0]!.modeFromPrev).toBe('trail');
+
+    c.createVariant(variant('var_a', 1));
+    const second = snap().variants[0]!.waypoints[1]!;
+    c.insertWaypoints('var_a', second.id, batch);
+    expect(coords(snap().variants[0]!.waypoints)).toBe('1,1 8,8 9,9 2,2 3,3');
+    c.insertWaypoints('var_a', 'gone', batch);
+    expect(snap().variants[0]!.waypoints).toHaveLength(5);
+  });
+
   it('default mode and segment caching never enter the undo stack', () => {
     const { c, snap } = setup();
     c.setDefaultMode('direct');

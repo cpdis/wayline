@@ -321,6 +321,11 @@ function CloudflareBridge({
     (points: AppendWaypointInput[]) => controller.appendWaypoints(activeVariantIdRef.current, points),
     [controller]
   );
+  const insertWaypoints = useCallback(
+    (beforeId: string, points: AppendWaypointInput[], nextMode?: RoutingMode) =>
+      controller.insertWaypoints(activeVariantIdRef.current, beforeId, points, nextMode),
+    [controller]
+  );
   const insertWaypointAt = useCallback(
     (index: number, lng: number, lat: number, mode?: RoutingMode) =>
       controller.insertWaypointAt(activeVariantIdRef.current, index, lng, lat, mode),
@@ -477,6 +482,7 @@ function CloudflareBridge({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
@@ -516,6 +522,7 @@ function CloudflareBridge({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,

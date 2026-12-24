@@ -17,6 +17,7 @@ export const ROUTE_LOCKED_ACTIONS = [
   'adoptVariantAsMain',
   'addWaypoint',
   'appendWaypoints',
+  'insertWaypoints',
   'insertWaypointAt',
   'moveWaypoint',
   'removeWaypoint',

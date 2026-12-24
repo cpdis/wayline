@@ -3624,6 +3624,66 @@ a,
   color: var(--ink-950);
 }
 
+.import-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-connect-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.import-connect-field .segmented {
+  width: 100%;
+}
+
+.import-search-row {
+  display: flex;
+  gap: 6px;
+}
+
+.import-search-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.import-search-row .hud-btn {
+  border: 1px solid var(--border-hairline);
+}
+
+.import-places {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.import-place {
+  padding: 9px 12px;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  background: var(--surface-solid);
+  color: var(--ink-800);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.import-place:first-child {
+  border-top: 0;
+}
+
+.import-place.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .import-warnings {
   margin: 0;
   padding-left: 18px;

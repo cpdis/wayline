@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiKeysConfig, RouteSegment, Waypoint } from '../types/route';
 import { encodePolyline6 } from './geo';
 import { RouteEngine } from './routeEngine';
-import { clearLocalSegmentCaches } from './routing';
+import { buildLegKey, clearLocalSegmentCaches } from './routing';
 
 const KEYS: ApiKeysConfig = {
   liveblocksPublicKey: '',
@@ -747,6 +747,39 @@ describe('RouteEngine & routing core (Phases 0 & 1)', () => {
     engine.setInputs('run', [{ id: 'main', waypoints: wps, prefs: {} }], {});
     await vi.advanceTimersByTimeAsync(50);
     expect(latestSegs[1]).toBe(seg1);
+    engine.dispose();
+  });
+
+  it('keeps the line of an imported exact leg when it meets a routed leg', async () => {
+    const wp0 = makeWp(0);
+    const wp1 = makeWp(1);
+    const wp2: Waypoint = { ...makeWp(2), modeFromPrev: 'manual' };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const from = JSON.parse(String(init?.body)).locations[0] as { lon: number; lat: number };
+        // The routed leg ends ~20 m short of the waypoint, on the nearest path.
+        const leg = makeValhallaLeg(from, { lon: wp1.lng, lat: wp1.lat + 0.0002 }, true);
+        return Response.json({ trip: { legs: [leg] } });
+      })
+    );
+    const bend: [number, number, number] = [(wp1.lng + wp2.lng) / 2, wp1.lat + 0.01, 30];
+    const key = buildLegKey([wp0, wp1, wp2], 1, 'run');
+    const exact: RouteSegment = {
+      key, fromId: wp1.id, toId: wp2.id, mode: 'manual', sport: 'run',
+      coords: [[wp1.lng, wp1.lat, 10], bend, [wp2.lng, wp2.lat, 10]],
+      distanceMeters: 2500, ascentMeters: 20, descentMeters: 20, durationSeconds: 900,
+      provider: 'manual', maneuvers: [],
+    };
+    let latest: RouteSegment[] = [];
+    const engine = new RouteEngine({ keys: KEYS, onSegments: (_id, segs) => { latest = segs; }, onComputed: () => {} });
+    engine.setInputs('run', [{ id: 'main', waypoints: [wp0, wp1, wp2], prefs: {} }], { [key]: exact });
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(latest[1]!.coords).toContainEqual(bend);
+    expect(latest[1]!.coords[0]!.slice(0, 2)).toEqual(latest[0]!.coords.at(-1)!.slice(0, 2));
+    expect(latest[1]!.distanceMeters).toBeGreaterThan(2500);
+    expect(latest[1]!.distanceMeters).toBeLessThan(2530);
     engine.dispose();
   });
 

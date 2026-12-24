@@ -8,6 +8,7 @@ import { HOME_LINK_HEADER, handleAgentDiscovery, markdownResponse, prefersMarkdo
 import { handleMcpRequest } from './agents/mcp';
 import { handleAvatarRequest } from './avatar/routes';
 import { handleBillingRequest } from './billing/routes';
+import { handleGeocodeRequest } from './geocode/handler';
 import { handleHeatmapRequest } from './heatmap/routes';
 import { handleStravaRequest } from './strava/routes';
 import type { Env } from './env';
@@ -149,6 +150,7 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
     if (pathname === '/api/pois') {
       return handlePoisRequest(request, env, productionDeps(env, ctx, request));
     }
+    if (pathname === '/api/geocode') return handleGeocodeRequest(request, env);
     if (pathname === '/api/room-meta') {
       return renderRoomMeta(request, assetsIndexLoader(env, request));
     }

@@ -88,7 +88,9 @@ export function PrivacyPage() {
                 <strong>Imported files:</strong> GPX, TCX and FIT files you import are read
                 inside your browser. The file itself is not uploaded. Only the route you choose
                 to create from it (waypoints and the track geometry) is saved to the room, like
-                any route you draw.
+                any route you draw. If you search for an address to start it from, that text is sent
+                to our address search provider and is not stored by us; the start you pick becomes a
+                point of the route.
               </li>
               <li>
                 <strong>Optional location access:</strong> If you grant browser geolocation
@@ -148,7 +150,13 @@ export function PrivacyPage() {
               </li>
               <li>
                 <strong>Stadia Maps (Valhalla)</strong> — trail/road snapping and elevation lookups
-                proxied through Wayline&apos;s server functions.
+                proxied through Wayline&apos;s server functions, and address search when you look up a
+                start for an imported route. It receives the text you search for and the area the
+                file is in.
+              </li>
+              <li>
+                <strong>Photon (komoot)</strong> — the same address search, only when Stadia Maps
+                does not answer.
               </li>
               <li>
                 <strong>OpenStreetMap data services (Geofabrik Postpass, Overpass API)</strong> —

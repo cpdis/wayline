@@ -152,7 +152,7 @@ export function describePlan(billing: BillingState): PlanSummary {
 export const FEATURE_PROMPTS: Record<ProFeature, string> = {
   'view-only-links': 'View-only links and room locking are part of Wayline Pro.',
   'route-library': 'Unlimited saved routes with folders, tags and search are part of Wayline Pro.',
-  'route-import': 'Importing GPX, FIT and TCX files (as a variant or onto the end of your route) is part of Wayline Pro.',
+  'route-import': 'Importing GPX, FIT and TCX files (as a variant, joined to your route, or from a new start) is part of Wayline Pro.',
   'garmin-sync': 'Keeping Garmin connected across your devices is part of Wayline Pro. Send to Garmin itself stays free.',
   'poi-overlay': 'The water, toilet and cafe overlay is part of Wayline Pro.',
   'route-coloring': 'Gradient route colouring is part of Wayline Pro.',

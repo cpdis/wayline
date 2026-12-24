@@ -1,14 +1,13 @@
 import type { RoutingMode, Sport } from '../types/route';
-import type { AppendWaypointInput, RoomActionsContextValue } from '../sync/RoomContext';
+import type { AppendWaypointInput } from '../sync/RoomContext';
 import { createId } from './config';
 import { computeElevationGainLoss, haversineMeters } from './geo';
-import { remixRoutingMode, seedExactSegments } from './importToRoom';
+import { remixRoutingMode } from './importToRoom';
 import { buildExactTraceRoute, type ExactTrace, type ExactTraceRoute } from './routeImport';
 
 /**
- * "Add to the end of this route" for imported files: joins an imported track onto the active
- * route instead of creating a variant. Pure planning (gap, reversal, ordering) plus one commit
- * helper that caches exact geometry before writing the waypoints, as the Exact Trace import does.
+ * Running an imported track on from a given point: gap, reversal and ordering, as pure planning.
+ * `connectImport.ts` builds the import dialog's joins (new start, end, start, part-way) on this.
  */
 
 /** Closer than this, the file's start is treated as the route's end: no connector leg, no question. */
@@ -132,7 +131,7 @@ function snapTraceStart(trace: ExactTrace, routeEnd: LngLat, gapMeters: number):
 }
 
 export interface ExactAppendPlan {
-  /** Pass to `appendWaypoints` AFTER seeding `route` (see `commitExactAppend`). */
+  /** Pass to `appendWaypoints` AFTER seeding `route` (see `seedConnectPlan`). */
   points: AppendWaypointInput[];
   /** The exact legs between appended anchors, keyed as the route engine will look them up. */
   route: ExactTraceRoute;
@@ -183,18 +182,4 @@ export function planExactAppend(opts: {
     connector: opts.connector === 'straight' ? 'straight' : 'routed',
     gapMeters,
   };
-}
-
-/**
- * Writes an Exact Trace append: the exact segments are cached FIRST (the shared cache never
- * overwrites an existing key, so a straight placeholder computed first would win), then all
- * anchors are appended as one undoable edit.
- */
-export function commitExactAppend(
-  actions: Pick<RoomActionsContextValue, 'cacheSegments' | 'appendWaypoints'>,
-  plan: ExactAppendPlan,
-  extraActiveKeys: string[] = []
-): void {
-  seedExactSegments(plan.route, actions, extraActiveKeys);
-  actions.appendWaypoints(plan.points);
 }
