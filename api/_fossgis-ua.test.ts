@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { POST as routePOST } from './route';
 import { POST as elevationPOST } from './elevation';
+import { configureFossgisGate, resetFossgisTurns } from './_fossgis';
 import { OSM_USER_AGENT } from './_overpass';
 
 let ip = 0;
@@ -23,6 +24,8 @@ const routeBody = {
 const elevationBody = { encoded_polyline: '_izlhA~rlgdF_{geC~ywl@', shape_format: 'polyline6', range: false };
 
 afterEach(() => {
+  configureFossgisGate(null);
+  resetFossgisTurns();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -61,5 +64,27 @@ describe.each([
     expect(url).toBe(fossgisUrl);
     expect(headersOf(init)['User-Agent']).toBe(OSM_USER_AGENT);
     expect(headersOf(init)).not.toHaveProperty('Authorization');
+  });
+
+  it.each([
+    ['the queue is full', async () => null],
+    ['the site-wide gate fails', async () => Promise.reject(new Error('down'))],
+  ])('stays off FOSSGIS when %s', async (_why, gate) => {
+    configureFossgisGate(gate);
+    vi.stubEnv('STADIA_API_KEY', 'test-key');
+    const fetchMock = vi.fn(async () => new Response('quota', { status: 429 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await POST(req(path, body));
+    expect(res.status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no turn while Stadia answers', async () => {
+    const gate = vi.fn(async () => 0);
+    configureFossgisGate(gate);
+    vi.stubEnv('STADIA_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })));
+    expect((await POST(req(path, body))).status).toBe(200);
+    expect(gate).not.toHaveBeenCalled();
   });
 });

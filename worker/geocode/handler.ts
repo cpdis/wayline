@@ -2,17 +2,19 @@
  * POST /api/geocode { q, near?: { lng, lat } }  (Wayline Pro)
  *
  * Finds an address or place, for "Start from somewhere else" on import. Runs only when the user
- * presses Search, never per keystroke: a Stadia search costs 20 credits, and the public Photon
- * server used as a fallback allows occasional searches only. POST keeps addresses out of URLs and
- * therefore out of request logs; the text is never logged or cached here.
+ * presses Search, never per keystroke. Geoapify's free plan allows 3,000 searches a day, commercial
+ * use and keeping the results, in return for a "Powered by Geoapify" link beside the search. There
+ * is no fallback on purpose: the public OpenStreetMap geocoders are not meant for this.
+ *
+ * POST keeps addresses out of our own URLs and therefore out of request logs. Cloudflare's sampled
+ * traces (wrangler.jsonc) can still hold the outgoing URL; the Privacy page says so.
  */
 import { readTextCapped } from '../../api/_body';
 import { guardApiRequest } from '../../api/_guard';
-import { OSM_USER_AGENT, type FetchLike } from '../../api/_overpass';
+import type { FetchLike } from '../../api/_overpass';
 import { defaultCheckPro, type PoiEnv } from '../pois/handler';
 
-const STADIA_SEARCH_URL = 'https://api.stadiamaps.com/geocoding/v1/search';
-const PHOTON_SEARCH_URL = 'https://photon.komoot.io/api/';
+const GEOAPIFY_SEARCH_URL = 'https://api.geoapify.com/v1/geocode/search';
 const MAX_BODY_BYTES = 2_000;
 const MAX_QUERY_CHARS = 200;
 const MAX_RESULTS = 5;
@@ -67,68 +69,44 @@ function parseQuery(raw: string): GeocodeQuery | null {
   return { q: text, near: isLngLat(at.lng, at.lat) ? { lng: at.lng as number, lat: at.lat as number } : null };
 }
 
-type Props = Record<string, unknown>;
-const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
-
-function stadiaLabel(p: Props): string {
-  return str(p.label) || str(p.name);
-}
-
-function photonLabel(p: Props): string {
-  const street = [str(p.housenumber), str(p.street)].filter(Boolean).join(' ');
-  const parts = [str(p.name), street, str(p.city), str(p.state), str(p.country)].filter(Boolean);
-  return parts.filter((part, i) => parts.indexOf(part) === i).join(', ');
-}
-
-function readFeatures(body: unknown, label: (p: Props) => string): GeocodeResult[] {
-  const features = (body as { features?: unknown } | null)?.features;
-  if (!Array.isArray(features)) throw new Error('unexpected response');
+function readResults(body: unknown): GeocodeResult[] {
+  const results = (body as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) throw new Error('unexpected response');
   const out: GeocodeResult[] = [];
-  for (const f of features as { geometry?: { coordinates?: unknown[] }; properties?: Props }[]) {
-    const [lng, lat] = f?.geometry?.coordinates ?? [];
-    const text = label(f?.properties ?? {}).slice(0, 200);
-    if (!text || !isLngLat(lng, lat)) continue;
-    if (out.some((r) => r.label === text)) continue;
-    out.push({ label: text, lng: lng as number, lat: lat as number });
+  for (const r of results as ({ formatted?: unknown; lon?: unknown; lat?: unknown } | null)[]) {
+    const label = typeof r?.formatted === 'string' ? r.formatted.trim().slice(0, 200) : '';
+    if (!label || !isLngLat(r?.lon, r?.lat)) continue;
+    if (out.some((o) => o.label === label)) continue;
+    out.push({ label, lng: r!.lon as number, lat: r!.lat as number });
   }
   return out.slice(0, MAX_RESULTS);
 }
 
-async function search(query: GeocodeQuery, deps: GeocodeDeps, stadiaKey: string): Promise<GeocodeResult[] | null> {
-  const run = async (url: URL, headers: Record<string, string>, label: (p: Props) => string) => {
+/** Null when the search could not be made. */
+async function search(query: GeocodeQuery, deps: GeocodeDeps, apiKey: string): Promise<GeocodeResult[] | null> {
+  if (!apiKey) {
+    console.warn('[geocode] GEOAPIFY_API_KEY is not set');
+    return null;
+  }
+  const url = new URL(GEOAPIFY_SEARCH_URL);
+  url.searchParams.set('text', query.q);
+  url.searchParams.set('format', 'json');
+  url.searchParams.set('limit', String(MAX_RESULTS));
+  if (query.near) url.searchParams.set('bias', `proximity:${query.near.lng},${query.near.lat}`);
+  url.searchParams.set('apiKey', apiKey);
+  try {
     const res = await deps.fetchImpl(url.toString(), {
-      headers: { Accept: 'application/json', ...headers },
+      headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return readFeatures(await res.json(), label);
-  };
-
-  if (stadiaKey) {
-    const url = new URL(STADIA_SEARCH_URL);
-    url.searchParams.set('text', query.q);
-    url.searchParams.set('size', String(MAX_RESULTS));
-    if (query.near) {
-      url.searchParams.set('focus.point.lat', String(query.near.lat));
-      url.searchParams.set('focus.point.lon', String(query.near.lng));
+    if (!res.ok) {
+      console.warn(`[geocode] geoapify failed: HTTP ${res.status}`);
+      return null;
     }
-    try {
-      return await run(url, { Authorization: `Stadia-Auth ${stadiaKey}` }, stadiaLabel);
-    } catch (err) {
-      console.warn('[geocode] stadia failed:', err instanceof Error ? err.message : err);
-    }
-  }
-  const url = new URL(PHOTON_SEARCH_URL);
-  url.searchParams.set('q', query.q);
-  url.searchParams.set('limit', String(MAX_RESULTS));
-  if (query.near) {
-    url.searchParams.set('lat', String(query.near.lat));
-    url.searchParams.set('lon', String(query.near.lng));
-  }
-  try {
-    return await run(url, { 'User-Agent': OSM_USER_AGENT }, photonLabel);
+    return readResults(await res.json());
   } catch (err) {
-    console.warn('[geocode] photon failed:', err instanceof Error ? err.message : err);
+    // The name only: a message could quote the URL, which holds the key and the address.
+    console.warn('[geocode] geoapify failed:', err instanceof Error ? err.name : 'unknown error');
     return null;
   }
 }
@@ -146,7 +124,7 @@ export async function handleGeocodeRequest(
   const query = parseQuery((await readTextCapped(request, MAX_BODY_BYTES)) ?? '');
   if (!query) return json({ error: 'Type an address or place name.', code: 'invalid_request' }, 400);
 
-  // Before any upstream call: searches cost credits.
+  // Before any upstream call: searches count against a daily quota.
   const denied = await deps.checkPro(request, env);
   if (denied) {
     const headers = new Headers(denied.headers);
@@ -154,7 +132,7 @@ export async function handleGeocodeRequest(
     return new Response(denied.body, { status: denied.status, headers });
   }
 
-  const results = await search(query, deps, (env.STADIA_API_KEY ?? '').trim());
+  const results = await search(query, deps, (env.GEOAPIFY_API_KEY ?? '').trim());
   if (!results) {
     return json({ error: 'Address search is not available right now.', code: 'upstream_unavailable' }, 503);
   }

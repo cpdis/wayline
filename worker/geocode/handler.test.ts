@@ -11,12 +11,9 @@ const request = (body: unknown, init: RequestInit = {}) =>
     body: typeof body === 'string' ? body : JSON.stringify(body),
     ...init,
   });
-const stadiaEnv = { STADIA_API_KEY: 'key' } as PoiEnv;
+const keyed = { GEOAPIFY_API_KEY: 'key' } as PoiEnv;
 const noKey = {} as PoiEnv;
-const feature = (properties: Record<string, unknown>, coordinates: unknown[] = [-121.3, 44.05]) => ({
-  geometry: { type: 'Point', coordinates },
-  properties,
-});
+const place = (formatted?: string, lon: unknown = -121.3, lat: unknown = 44.05) => ({ formatted, lon, lat });
 const deps = (fetchImpl: FetchLike, denied: Response | null = null) => ({
   fetchImpl: vi.fn(fetchImpl),
   checkPro: async () => denied,
@@ -25,66 +22,67 @@ const deps = (fetchImpl: FetchLike, denied: Response | null = null) => ({
 describe('POST /api/geocode', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('searches Stadia near the file, with the key in a header', async () => {
-    const d = deps(async () => Response.json({ features: [feature({ label: '12 Main St, Bend, OR, USA' })] }));
-    const res = await handleGeocodeRequest(request({ q: ' 12  Main St ', near: { lng: -121.3, lat: 44 } }), stadiaEnv, d);
+  it('searches Geoapify near the file', async () => {
+    const d = deps(async () => Response.json({ results: [place('12 Main St, Bend, OR, USA')] }));
+    const res = await handleGeocodeRequest(request({ q: ' 12  Main St ', near: { lng: -121.3, lat: 44 } }), keyed, d);
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toBe('no-store');
     expect(await res.json()).toEqual({ results: [{ label: '12 Main St, Bend, OR, USA', lng: -121.3, lat: 44.05 }] });
-    const [input, init] = d.fetchImpl.mock.calls[0]!;
-    const url = new URL(input);
-    expect(url.host).toBe('api.stadiamaps.com');
-    expect(url.searchParams.get('text')).toBe('12 Main St');
-    expect(url.searchParams.get('focus.point.lat')).toBe('44');
-    expect(url.searchParams.get('focus.point.lon')).toBe('-121.3');
-    expect(input).not.toContain('key');
-    expect((init!.headers as Record<string, string>).Authorization).toBe('Stadia-Auth key');
+    const url = new URL(d.fetchImpl.mock.calls[0]![0]);
+    expect(url.host).toBe('api.geoapify.com');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      text: '12 Main St',
+      format: 'json',
+      limit: '5',
+      bias: 'proximity:-121.3,44',
+      apiKey: 'key',
+    });
   });
 
-  it('falls back to Photon when Stadia fails', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const d = deps(async (input) =>
-      input.includes('stadiamaps')
-        ? new Response('', { status: 429 })
-        : Response.json({
-            features: [feature({ housenumber: '12', street: 'Main St', city: 'Bend', state: 'Oregon', country: 'United States' })],
-          })
-    );
-    const res = await handleGeocodeRequest(request({ q: '12 Main St' }), stadiaEnv, d);
-    expect(await res.json()).toMatchObject({ results: [{ label: '12 Main St, Bend, Oregon, United States' }] });
-    expect(d.fetchImpl).toHaveBeenCalledTimes(2);
-  });
-
-  it('answers 503 when every search service fails, and never logs the address', async () => {
+  it('answers 503 when the search fails, tries nothing else, and logs neither address nor key', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const d = deps(async () => new Response('', { status: 500 }));
-    const res = await handleGeocodeRequest(request({ q: 'Secret Street' }), noKey, d);
-    expect(res.status).toBe(503);
-    expect(JSON.stringify(warn.mock.calls)).not.toContain('Secret');
+    for (const fail of [
+      async () => new Response('', { status: 429 }),
+      async (input: string) => Promise.reject(new TypeError(`could not fetch ${input}`)),
+    ]) {
+      const d = deps(fail);
+      const res = await handleGeocodeRequest(request({ q: 'Secret Street' }), { GEOAPIFY_API_KEY: 'k3y' } as PoiEnv, d);
+      expect(res.status).toBe(503);
+      expect(d.fetchImpl).toHaveBeenCalledTimes(1);
+    }
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/Secret|k3y/);
+  });
+
+  it('answers 503 without calling anyone when no key is set', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const d = deps(async () => Response.json({ results: [] }));
+    expect((await handleGeocodeRequest(request({ q: '12 Main St' }), noKey, d)).status).toBe(503);
+    expect(d.fetchImpl).not.toHaveBeenCalled();
   });
 
   it('refuses free users before spending a search', async () => {
-    const d = deps(async () => Response.json({ features: [] }), Response.json({ error: 'Pro' }, { status: 402 }));
-    const res = await handleGeocodeRequest(request({ q: '12 Main St' }), stadiaEnv, d);
+    const d = deps(async () => Response.json({ results: [] }), Response.json({ error: 'Pro' }, { status: 402 }));
+    const res = await handleGeocodeRequest(request({ q: '12 Main St' }), keyed, d);
     expect(res.status).toBe(402);
     expect(d.fetchImpl).not.toHaveBeenCalled();
   });
 
   it('rejects bad input and other methods', async () => {
-    const d = deps(async () => Response.json({ features: [] }));
+    const d = deps(async () => Response.json({ results: [] }));
     for (const body of ['nope', {}, { q: 'a' }, { q: 'x'.repeat(201) }]) {
-      expect((await handleGeocodeRequest(request(body), stadiaEnv, d)).status).toBe(400);
+      expect((await handleGeocodeRequest(request(body), keyed, d)).status).toBe(400);
     }
     const get = new Request('https://wayline.run/api/geocode', { headers: { Origin: 'https://wayline.run' } });
-    expect((await handleGeocodeRequest(get, stadiaEnv, d)).status).toBe(405);
+    expect((await handleGeocodeRequest(get, keyed, d)).status).toBe(405);
     expect(d.fetchImpl).not.toHaveBeenCalled();
   });
 
   it('drops results without a usable position or name', async () => {
     const d = deps(async () =>
-      Response.json({ features: [feature({ label: 'Bad' }, ['x', 1]), feature({}), feature({ label: 'Good' })] })
+      Response.json({ results: [place('Bad', 'x', 1), place(), null, place('Good')] })
     );
-    const res = await handleGeocodeRequest(request({ q: 'park' }), stadiaEnv, d);
+    const res = await handleGeocodeRequest(request({ q: 'park' }), keyed, d);
     expect(((await res.json()) as { results: unknown[] }).results).toHaveLength(1);
   });
 });

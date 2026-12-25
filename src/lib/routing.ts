@@ -498,7 +498,7 @@ async function postValhallaJson(
         signal,
       });
       signal?.throwIfAborted();
-      if (proxyRes.status === 404 || proxyRes.status === 405) {
+      if (import.meta.env.DEV && (proxyRes.status === 404 || proxyRes.status === 405)) {
         serverProxyUnavailable = true;
       } else {
         const headerProv = proxyRes.headers.get('X-Wayline-Provider');
@@ -508,6 +508,14 @@ async function postValhallaJson(
       }
     } catch (err) {
       if (isAbortError(err) || signal?.aborted) throw err;
+      // Live pages never call the shared public router themselves: only the server can keep the
+      // whole site to the rate it allows. The engine retries this instead.
+      if (!import.meta.env.DEV) {
+        throw new RoutingError(
+          'transient',
+          err instanceof Error ? err.message : 'Network error contacting the routing proxy'
+        );
+      }
       // Network error against local proxy — fall through to direct endpoint
     }
   }

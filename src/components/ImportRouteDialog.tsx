@@ -688,6 +688,12 @@ export function ImportRouteDialog({
                           })}
                         </div>
                       )}
+                      <span className="field-hint import-search-credit">
+                        Address search{' '}
+                        <a href="https://www.geoapify.com/" target="_blank" rel="noopener">
+                          Powered by Geoapify
+                        </a>
+                      </span>
                       {start && search.kind !== 'results' && (
                         <span className="field-hint" data-testid="import-start-label">
                           Start: {start.label}

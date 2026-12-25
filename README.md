@@ -40,7 +40,8 @@ Wayline is moving from Vercel + Liveblocks to a single Cloudflare Worker (static
 
 | Secret | Used by |
 |---|---|
-| `STADIA_API_KEY` | `/api/route`, `/api/elevation` (falls back to public Valhalla) |
+| `STADIA_API_KEY` | `/api/route`, `/api/elevation` (falls back to public Valhalla, at most one call a second across the site) |
+| `GEOAPIFY_API_KEY` | `/api/geocode`, address search when importing a file (Geoapify free plan; unset: search is unavailable) |
 | `MAPBOX_TOKEN` | `/api/og` map background |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | `/api/preview`, `/api/og`, room-meta link previews |
 | `GARMIN_CLIENT_ID`, `GARMIN_CLIENT_SECRET` | `/api/garmin/*` |

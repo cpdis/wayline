@@ -3654,6 +3654,11 @@ a,
   border: 1px solid var(--border-hairline);
 }
 
+.import-search-credit a {
+  color: inherit;
+  text-decoration: underline;
+}
+
 .import-places {
   display: flex;
   flex-direction: column;
