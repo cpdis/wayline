@@ -35,16 +35,17 @@ function isAllowedHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
   if (h === 'wayline.run' || h === 'www.wayline.run') return true;
   if (h === 'localhost' || h === '127.0.0.1') return true;
-  if (h.endsWith('.vercel.app') && h.startsWith('wayline')) return true;
   return false;
 }
 
 /**
- * A `*.workers.dev` page may call the Worker that served it (staging / preview URLs), but only
- * same-origin: other people's `wayline.*.workers.dev` Workers stay forbidden.
+ * A `*.workers.dev` or `*.vercel.app` page may call the deployment that served it (staging and
+ * preview URLs), but only same-origin: anyone can register `wayline-anything.vercel.app` or a
+ * `wayline.*.workers.dev` Worker, so those names prove nothing on their own.
  */
 function isSameOriginWorkersDev(candidate: URL, request: Request): boolean {
-  if (candidate.protocol !== 'https:' || !candidate.hostname.toLowerCase().endsWith('.workers.dev')) {
+  const host = candidate.hostname.toLowerCase();
+  if (candidate.protocol !== 'https:' || !(host.endsWith('.workers.dev') || host.endsWith('.vercel.app'))) {
     return false;
   }
   try {
@@ -102,6 +103,25 @@ export function getClientIp(request: Request): string {
   return request.headers.get('x-real-ip')?.trim() || 'unknown';
 }
 
+/**
+ * The part of a client IP a limit is keyed on. IPv6 users get a whole /64 (one customer line),
+ * so counting per address would let one host rotate through billions of keys.
+ */
+export function rateLimitSubject(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  const [head = '', tail = ''] = ip.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = ip.includes('::')
+    ? [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right]
+    : left;
+  if (groups.length < 4) return ip;
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ''))
+    .join(':')}::/64`;
+}
+
 export async function checkRateLimit(
   request: Request,
   endpointKey: string,
@@ -110,7 +130,7 @@ export async function checkRateLimit(
   const hasBrowserOrigin = Boolean(request.headers.get('origin') || request.headers.get('referer'));
   // Apply a stricter cap to unattributed non-browser scripts
   const effectiveLimit = hasBrowserOrigin ? maxPerMinute : Math.min(maxPerMinute, 20);
-  const ip = getClientIp(request);
+  const ip = rateLimitSubject(getClientIp(request));
   const key = `${endpointKey}:${ip}`;
 
   const limiter = platform.rateLimiters?.[effectiveLimit];

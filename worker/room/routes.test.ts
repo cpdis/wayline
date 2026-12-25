@@ -29,6 +29,11 @@ class FakeRoom {
   /** Verified user ids with a socket open (what the real room reads off its sockets). */
   readonly present = new Set<string>();
 
+  constructor() {
+    // OWNER has already edited this (creator-secret-less) room while signed in, so may claim it.
+    this.store.recordVerifiedEditor(OWNER);
+  }
+
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     const body = (await request.json()) as Record<string, unknown>;

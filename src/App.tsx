@@ -8,7 +8,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, Route, Sparkles, Watch, X } from 'lucide-react';
+import { useViewLinkAliases } from './lib/useViewLinkAliases';
+import { dismissOpenRoute, isDismissedOpenRoute, routeFingerprint } from './lib/dismissedOpenRoute';
+import { hasPendingDuplicate, queueDuplicateOnOpen, takePendingDuplicate } from './lib/pendingDuplicate';
+import { AlertTriangle, Eye, Pencil, Route, Sparkles, Watch, X } from 'lucide-react';
+import { RoomLoadingScreen } from './components/RoomLoadingScreen';
 import type {
   ActiveTool,
   ApiKeysConfig,
@@ -32,7 +36,7 @@ import {
   saveOnboardingState,
   saveUserProfile,
 } from './lib/config';
-import { RouteEngine, type VariantInput } from './lib/routeEngine';
+import { RouteEngine, type RoutingFailure, type VariantInput } from './lib/routeEngine';
 import { getBasemapChromeColor } from './lib/mapStyles';
 import { setBrowserChromeColor, useTheme } from './lib/theme';
 import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
@@ -40,6 +44,7 @@ import { queueRoomSeed } from './lib/roomSeed';
 import { RoomSeedApplier } from './components/RoomSeedApplier';
 import { TrackDropOverlay, useTrackFileDrop } from './components/TrackFileDrop';
 import { useAvatarService, withAccountAvatar } from './lib/avatar';
+import { applyAccountProfile, fetchAccountProfile, saveAccountProfile } from './lib/accountProfile';
 import { useBilling } from './lib/entitlements';
 import type { ImportDoneInfo } from './components/ImportRouteDialog';
 import {
@@ -61,15 +66,25 @@ import {
   useRoomActions,
   useRoomDocument,
 } from './sync/RoomContext';
+import { ROUTE_LOCKED_EVENT } from './sync/routeLock';
+import { loadRoomAccess } from './sync/cloudflare/roomAccess';
+import {
+  VIEW_FIRST_BLOCKED_EVENT,
+  hasEditedThisLoad,
+  setEditedThisLoad,
+  shouldOpenViewFirst,
+} from './lib/viewFirst';
 import { LocalRoomShell } from './sync/LocalAdapter';
 import { TopHud } from './components/TopHud';
 import { AppMenuSheet } from './components/AppMenuSheet';
 import { VariantBar } from './components/VariantBar';
 import { FloatingTools } from './components/FloatingTools';
+import { routeShapeFromSegments } from './lib/routeShape';
 import { ElevationDrawer, type ComparisonVariantSeries } from './components/ElevationDrawer';
 import { BillingHost } from './components/BillingHost';
 import { HeatmapHost } from './components/HeatmapHost';
 import { CoachmarkPopover } from './components/CoachmarkPopover';
+import { useLiveLocation } from './lib/useLiveLocation';
 import {
   MapCanvas,
   type BackgroundVariantOverlay,
@@ -91,6 +106,9 @@ const RoutesModal = lazyWithReload(
 );
 const ImportRouteDialog = lazyWithReload(() =>
   import('./components/ImportRouteDialog').then((m) => ({ default: m.ImportRouteDialog }))
+);
+const HistoryPanel = lazyWithReload(() =>
+  import('./components/HistoryPanel').then((m) => ({ default: m.HistoryPanel }))
 );
 const LoopGeneratorPanel = lazyWithReload(() =>
   import('./components/LoopGeneratorPanel').then((m) => ({ default: m.LoopGeneratorPanel }))
@@ -119,20 +137,6 @@ const LiveblocksRoomShell =
       );
 
 const EMPTY_SEGMENTS: RouteSegment[] = [];
-
-function RoomShellFallback({ roomId, title }: { roomId: string; title: string }) {
-  return (
-    <div className="loading-screen">
-      <div className="loading-card">
-        <div className="spinner" />
-        <div>
-          <div className="loading-title">{title}</div>
-          <div className="loading-sub">Room {roomId}</div>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -174,7 +178,7 @@ class SyncErrorBoundary extends Component<
                 this.props.onResetToLocal();
               }}
             >
-              {chunkErr ? 'Reload Page' : 'Continue in Local Mode'}
+              {chunkErr ? 'Reload page' : 'Continue in Local Mode'}
             </button>
           </div>
         </div>
@@ -242,10 +246,10 @@ function RouteStudioWorkspace({
     comments,
     sharedSegments,
     transportMode,
-    connectionState,
     role,
+    isOwner,
   } = useRoomDocument();
-  const { updatePresence, cacheSegments, undo, redo } = useRoomActions();
+  const { updatePresence, cacheSegments, undo, redo, keepRouteSection } = useRoomActions();
   // VIEW-ONLY HOOK: when the room context gains `role: 'edit' | 'view'`, set this to
   // `role === 'edit'`. It hides Import + Duplicate in My Routes and disables file drop.
   const canEditRoom = role === 'edit';
@@ -257,6 +261,24 @@ function RouteStudioWorkspace({
   const mapRef = useRef<MapCanvasHandle | null>(null);
 
   const [activeTool, setActiveTool] = useState<ActiveTool>('draw');
+  // View-first on touch (see lib/viewFirst.ts): decided once, when the synced room first renders.
+  const [viewFirstApplies] = useState(() =>
+    shouldOpenViewFirst({
+      coarsePointer:
+        typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches),
+      canEdit: canEditRoom,
+      routeLocked: meta.routeLocked,
+      hasRoute:
+        mainWaypoints.length > 0 || variants.some((v) => v.waypoints.length > 0),
+      createdHere: Boolean(roomId && loadRoomAccess(roomId).creatorSecret),
+      isOwner,
+      editedThisLoad: Boolean(roomId && hasEditedThisLoad(roomId)),
+    })
+  );
+  const [viewing, setViewing] = useState(viewFirstApplies);
+  const [editNudge, setEditNudge] = useState(false);
+  // Only someone who can edit has anything to unlock; a view-only role keeps its own badge.
+  const viewFirstActive = viewing && canEditRoom;
   const [basemap, setBasemap] = useState<BasemapId>('outdoors');
   const [unit, setUnit] = useState<DistanceUnit>(() => loadDistanceUnit());
   const [distanceMarkers, setDistanceMarkers] = useState(() => loadDistanceMarkersEnabled());
@@ -320,8 +342,7 @@ function RouteStudioWorkspace({
   );
   const [routesOpen, setRoutesOpen] = useState(() => reopenModal === 'routes');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [activeHint, setActiveHint] = useState<'routes' | 'export' | null>(null);
-  const [isLocating, setIsLocating] = useState(false);
+  const [activeHint, setActiveHint] = useState<'edit' | 'routes' | 'export' | null>(null);
   const [toast, setToast] = useState<string | null>(() => initialGarminReturn.toast);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importGhost, setImportGhost] = useState<{
@@ -333,6 +354,8 @@ function RouteStudioWorkspace({
     {}
   );
   const routingByVariantRef = useRef<Record<string, boolean>>({});
+  const routingFailureByVariantRef = useRef<Record<string, RoutingFailure>>({});
+  const [routingFailure, setRoutingFailure] = useState<RoutingFailure>(null);
   const [isRouting, setIsRouting] = useState(false);
 
   const showToast = useCallback((message: string) => {
@@ -359,15 +382,64 @@ function RouteStudioWorkspace({
     () => mainSegments.reduce((acc, s) => acc + (s.elevationPending ? 0 : s.ascentMeters), 0),
     [mainSegments]
   );
+  const mainShape = useMemo(() => routeShapeFromSegments(mainSegments), [mainSegments]);
   const upsertSavedRoute = savedRoutes.upsertRoute;
+  const savedRouteScope = savedRoutes.user?.id ?? null;
+
+  // A view link whose editable room is already listed shows once, as that room.
+  const viewAliasMap = useViewLinkAliases(
+    savedRoutes.routes,
+    roomId,
+    meta.title,
+    import.meta.env.VITE_SYNC_TRANSPORT === 'cloudflare'
+  );
+  const listedRoomId = viewAliasMap.get(roomId) ?? roomId;
+  const removeSavedRoute = savedRoutes.removeRoute;
+  const listedRoutes = useMemo(
+    () => savedRoutes.routes.filter((r) => !viewAliasMap.has(r.roomId)),
+    [savedRoutes.routes, viewAliasMap]
+  );
+  // Drop the redundant view-link rows for good (other devices then don't show them either).
+  useEffect(() => {
+    for (const r of savedRoutes.routes) if (viewAliasMap.has(r.roomId)) removeSavedRoute(r.roomId);
+  }, [savedRoutes.routes, viewAliasMap, removeSavedRoute]);
+
+  const currentFingerprint = routeFingerprint({
+    title: meta.title,
+    sport: meta.sport,
+    waypointCount: mainWaypoints.length,
+    distanceMeters: mainDistanceMeters,
+  });
+  const handleRemoveRoute = useCallback(
+    (target: string) => {
+      // Removing the open route (or the room its view link opens) keeps it out of the list until edited.
+      if (target === roomId || target === listedRoomId) dismissOpenRoute(roomId, currentFingerprint);
+      removeSavedRoute(target);
+    },
+    [roomId, listedRoomId, currentFingerprint, removeSavedRoute]
+  );
 
   useEffect(() => {
     if (!roomId) return;
+    if (viewAliasMap.has(roomId)) return;
     const hasCustomTitle =
       meta.title.trim().length > 0 && meta.title.trim() !== 'Untitled Course';
     if (mainWaypoints.length === 0 && !hasCustomTitle) return;
 
     const timer = window.setTimeout(() => {
+      if (
+        isDismissedOpenRoute(
+          roomId,
+          routeFingerprint({
+            title: meta.title,
+            sport: meta.sport,
+            waypointCount: mainWaypoints.length,
+            distanceMeters: mainDistanceMeters,
+          })
+        )
+      ) {
+        return;
+      }
       upsertSavedRoute({
         roomId,
         title: meta.title,
@@ -375,6 +447,8 @@ function RouteStudioWorkspace({
         distanceMeters: mainDistanceMeters,
         ascentMeters: mainAscentMeters,
         waypointCount: mainWaypoints.length,
+        // Keep the stored line while segments are still loading; clear it once the route is emptied.
+        shape: mainWaypoints.length < 2 ? null : (mainShape ?? undefined),
       });
     }, 650);
 
@@ -386,7 +460,13 @@ function RouteStudioWorkspace({
     mainDistanceMeters,
     mainAscentMeters,
     mainWaypoints.length,
+    mainShape,
     upsertSavedRoute,
+    viewAliasMap,
+    // Signing in switches to the account's list, which may not hold this room yet (or may have
+    // dropped it), so the open route is saved again into whichever list is now showing.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+    savedRouteScope,
   ]);
 
   // Enable edge-to-edge full-bleed map mode on mobile Safari (status bar + bottom Liquid Glass bar)
@@ -394,21 +474,54 @@ function RouteStudioWorkspace({
     const html = document.documentElement;
     html.classList.add('map-mode');
 
+    // On phones the page is scrolled down by --safari-scroll-offset so the map runs under the
+    // status bar. Anything that scrolls the page back (iOS scrolling a focused field into view,
+    // a zoom reset, back/forward cache) left the top bar 64px low and a plain strip under the
+    // status bar, so the offset is put back whenever it drifts.
+    const isTextField = (el: Element | null) =>
+      !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
     const syncSafariRunway = () => {
-      window.dispatchEvent(new Event('resize'));
-      if (!window.matchMedia('(max-width: 600px)').matches) return;
+      if (!window.matchMedia('(max-width: 900px)').matches) return;
+      if (isTextField(document.activeElement)) return;
       const offset =
         Number.parseFloat(getComputedStyle(html).getPropertyValue('--safari-scroll-offset')) || 0;
-      if (offset > 0 && window.scrollY < offset) {
+      if (offset > 0 && Math.abs(window.scrollY - offset) > 1) {
         window.scrollTo({ top: offset, left: 0, behavior: 'instant' });
       }
     };
+    let pending = 0;
+    const scheduleSync = () => {
+      if (pending) return;
+      pending = window.requestAnimationFrame(() => {
+        pending = 0;
+        syncSafariRunway();
+      });
+    };
+    let blurTimer = 0;
+    const onFocusOut = () => {
+      window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(scheduleSync, 350);
+    };
 
-    const rafId = window.requestAnimationFrame(syncSafariRunway);
-    window.addEventListener('orientationchange', syncSafariRunway);
+    const rafId = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+      syncSafariRunway();
+    });
+    const vv = window.visualViewport;
+    window.addEventListener('orientationchange', scheduleSync);
+    window.addEventListener('scroll', scheduleSync, { passive: true });
+    window.addEventListener('pageshow', scheduleSync);
+    document.addEventListener('focusout', onFocusOut);
+    vv?.addEventListener('resize', scheduleSync);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('orientationchange', syncSafariRunway);
+      window.cancelAnimationFrame(pending);
+      window.clearTimeout(blurTimer);
+      window.removeEventListener('orientationchange', scheduleSync);
+      window.removeEventListener('scroll', scheduleSync);
+      window.removeEventListener('pageshow', scheduleSync);
+      document.removeEventListener('focusout', onFocusOut);
+      vv?.removeEventListener('resize', scheduleSync);
       html.classList.remove('map-mode');
     };
   }, []);
@@ -462,6 +575,19 @@ function RouteStudioWorkspace({
     };
   }, []);
 
+  // Route lock: explain refused edits, and announce a lock or unlock (yours or someone else's).
+  useEffect(() => {
+    const onBlocked = () => showToast('Locked. Tap the lock to edit.');
+    window.addEventListener(ROUTE_LOCKED_EVENT, onBlocked);
+    return () => window.removeEventListener(ROUTE_LOCKED_EVENT, onBlocked);
+  }, [showToast]);
+  const prevRouteLockedRef = useRef(meta.routeLocked);
+  useEffect(() => {
+    if (prevRouteLockedRef.current === meta.routeLocked) return;
+    prevRouteLockedRef.current = meta.routeLocked;
+    showToast(meta.routeLocked ? 'Route locked for everyone' : 'Route unlocked');
+  }, [meta.routeLocked, showToast]);
+
   useEffect(() => {
     if (!toast) return;
     const t = window.setTimeout(() => setToast(null), 2600);
@@ -476,6 +602,58 @@ function RouteStudioWorkspace({
     },
     [updatePresence]
   );
+
+  // View-first: Edit unlocks the route on this device until the page reloads; Done looks again.
+  const handleStartEditing = useCallback(
+    (tool: ActiveTool = 'draw') => {
+      setViewing(false);
+      setEditNudge(false);
+      if (roomId) setEditedThisLoad(roomId, true);
+      setActiveHint((prev) => (prev === 'edit' ? null : prev));
+      if (!onboarding.viewFirstHintDismissed) onUpdateOnboarding({ viewFirstHintDismissed: true });
+      handleToolChange(tool);
+    },
+    [roomId, onboarding.viewFirstHintDismissed, onUpdateOnboarding, handleToolChange]
+  );
+  const handleStopEditing = useCallback(() => {
+    setViewing(true);
+    if (roomId) setEditedThisLoad(roomId, false);
+    handleToolChange('draw');
+  }, [roomId, handleToolChange]);
+  // Picking a tool or routing mode in the toolbars is a clear wish to edit: it ends view-first.
+  const handleToolbarToolChange = useCallback(
+    (tool: ActiveTool) => {
+      if (viewFirstActive && tool !== 'select') handleStartEditing(tool);
+      else handleToolChange(tool);
+    },
+    [viewFirstActive, handleStartEditing, handleToolChange]
+  );
+  const viewFirstBar = useMemo(
+    () =>
+      viewFirstApplies && canEditRoom
+        ? {
+            viewing: viewFirstActive,
+            nudge: editNudge,
+            onEdit: () => handleStartEditing(),
+            onDone: handleStopEditing,
+          }
+        : null,
+    [viewFirstApplies, canEditRoom, viewFirstActive, editNudge, handleStartEditing, handleStopEditing]
+  );
+  useEffect(() => {
+    let nudgeTimer = 0;
+    const onBlocked = () => {
+      showToast('Just looking. Tap Edit to change the route.');
+      setEditNudge(true);
+      window.clearTimeout(nudgeTimer);
+      nudgeTimer = window.setTimeout(() => setEditNudge(false), 1600);
+    };
+    window.addEventListener(VIEW_FIRST_BLOCKED_EVENT, onBlocked);
+    return () => {
+      window.removeEventListener(VIEW_FIRST_BLOCKED_EVENT, onBlocked);
+      window.clearTimeout(nudgeTimer);
+    };
+  }, [showToast]);
 
   // Keyboard shortcuts (Figma & Strava inspired)
   useEffect(() => {
@@ -537,10 +715,19 @@ function RouteStudioWorkspace({
     const routingFlags = routingByVariantRef.current;
     const engine = new RouteEngine({
       keys: apiKeysRef.current,
-      onSegments: (variantId, nextSegments, routing) => {
+      onSegments: (variantId, nextSegments, routing, failure = null) => {
         routingFlags[variantId] = routing;
         const anyRouting = Object.values(routingFlags).some(Boolean);
         setIsRouting((prev) => (prev === anyRouting ? prev : anyRouting));
+        const failures = routingFailureByVariantRef.current;
+        failures[variantId] = failure;
+        const all = Object.values(failures);
+        const worst: RoutingFailure = all.includes('service')
+          ? 'service'
+          : all.includes('unroutable')
+            ? 'unroutable'
+            : null;
+        setRoutingFailure((prev) => (prev === worst ? prev : worst));
         setSegmentsByVariantId((prev) => {
           if (prev[variantId] === nextSegments) return prev;
           return { ...prev, [variantId]: nextSegments };
@@ -549,17 +736,15 @@ function RouteStudioWorkspace({
       onComputed: (computedSegments, activeKeys) => {
         cacheSegmentsRef.current(computedSegments, activeKeys);
       },
-      onTransientFailure: (msg) => {
-        showToast(msg);
-      },
     });
     engineRef.current = engine;
     return () => {
       engine.dispose();
       engineRef.current = null;
       routingByVariantRef.current = {};
+      routingFailureByVariantRef.current = {};
     };
-  }, [showToast]);
+  }, []);
 
   useEffect(() => {
     engineRef.current?.setApiKeys(apiKeys);
@@ -590,6 +775,23 @@ function RouteStudioWorkspace({
   }, [meta.sport, variantInputs, sharedSegments]);
 
   const activeSegments = segmentsByVariantId[activeVariantId] ?? EMPTY_SEGMENTS;
+  const drawerOpen = drawerExpanded && waypoints.length >= 2;
+  const coarsePointer =
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const tapVerb = coarsePointer ? 'Tap' : 'Click';
+  // Legs the router could not snap (no path found) come back as straight lines. Spot them by
+  // comparing each leg with the mode its end waypoint asked for, so the user is told.
+  const hasStraightFallback = useMemo(() => {
+    const byId = new Map(waypoints.map((w) => [w.id, w]));
+    return activeSegments.some(
+      (s) =>
+        s.provider === 'manual' &&
+        !s.elevationPending &&
+        !s.key.startsWith('pending:') &&
+        (byId.get(s.toId)?.modeFromPrev ?? 'manual') !== 'manual'
+    );
+  }, [activeSegments, waypoints]);
+  const shownRoutingFailure: RoutingFailure = routingFailure ?? (hasStraightFallback ? 'unroutable' : null);
   const activeColor = activeVariant ? activeVariant.color : MAIN_ROUTE_COLOR;
 
   // Build background route overlays for inactive variants (hidden when Chaos Mode focuses Main)
@@ -814,7 +1016,9 @@ function RouteStudioWorkspace({
   );
 
   const handleDismissHint = useCallback(() => {
-    if (activeHint === 'routes') {
+    if (activeHint === 'edit') {
+      onUpdateOnboarding({ viewFirstHintDismissed: true });
+    } else if (activeHint === 'routes') {
       onUpdateOnboarding({ routesHintDismissed: true });
     } else if (activeHint === 'export') {
       onUpdateOnboarding({ exportHintDismissed: true });
@@ -844,15 +1048,41 @@ function RouteStudioWorkspace({
     setImportGhost(info.mode === 'remix' ? { coords: info.ghost, label: info.name } : null);
   }, []);
   const handleCloseImport = useCallback(() => setImportFile(null), []);
+  /** The import dialog has stepped aside for a tap that sets the route's start. */
+  const [importPicking, setImportPicking] = useState(false);
 
   // Smart loop generator (Pro): hidden where billing is absent and in view-only rooms.
   const [loopOpenRequested, setLoopOpenRequested] = useState(false);
+  // Route history (Cloudflare rooms only: the history lives in the room's Durable Object).
+  const historyAvailable = transportMode === 'cloudflare';
+  const [historyOpenRequested, setHistoryOpenRequested] = useState(false);
+  const historyOpen = historyOpenRequested && historyAvailable;
+  const handleToggleHistory = useCallback(() => {
+    setHistoryOpenRequested((v) => !v);
+    setLoopOpenRequested(false);
+  }, []);
+  const handleCloseHistory = useCallback(() => setHistoryOpenRequested(false), []);
   const [loopPicking, setLoopPicking] = useState(false);
   const showLoopGenerator = billingAvailable && canEditRoom;
   const loopOpen = loopOpenRequested && showLoopGenerator;
   const getLoopMap = useCallback(() => mapRef.current?.getMap() ?? null, []);
-  const handleToggleLoopGenerator = useCallback(() => setLoopOpenRequested((v) => !v), []);
+  const handleToggleLoopGenerator = useCallback(() => {
+    setLoopOpenRequested((v) => !v);
+    setHistoryOpenRequested(false);
+  }, []);
   const handleCloseLoopGenerator = useCallback(() => setLoopOpenRequested(false), []);
+
+  const historyCurrentLines = useMemo(() => {
+    const coords: [number, number][] = [];
+    for (const seg of mainSegments) {
+      for (const [lng, lat] of seg.coords) {
+        const last = coords[coords.length - 1];
+        if (!last || last[0] !== lng || last[1] !== lat) coords.push([lng, lat]);
+      }
+    }
+    return coords.length >= 2 ? [coords] : [];
+  }, [mainSegments]);
+
 
   // "Duplicate route": snapshot this room, open a fresh room id, replay it there (RoomSeedApplier)
   const handleDuplicateRoom = useCallback(() => {
@@ -869,9 +1099,60 @@ function RouteStudioWorkspace({
     onSelectRoom(freshId);
   }, [roomId, profile.userId, meta, mainWaypoints, variants, comments, sharedSegments, onSelectRoom]);
 
+  // Duplicate from a route's ⋯: the open route is copied now; another route is opened first and
+  // copied once its document is showing (pendingDuplicate.ts).
+  const handleDuplicateRoute = useCallback(
+    (target: string) => {
+      if (target === roomId || target === listedRoomId) {
+        if (canEditRoom) handleDuplicateRoom();
+        else showToast('Only routes you can edit can be duplicated.');
+        return;
+      }
+      queueDuplicateOnOpen(target);
+      onSelectRoom(target);
+    },
+    [roomId, listedRoomId, canEditRoom, handleDuplicateRoom, showToast, onSelectRoom]
+  );
+  const duplicateRoomRef = useRef(handleDuplicateRoom);
+  useEffect(() => {
+    duplicateRoomRef.current = handleDuplicateRoom;
+  }, [handleDuplicateRoom]);
+  useEffect(() => {
+    if (!roomId || !hasPendingDuplicate(roomId)) return;
+    // Waits for the document to settle: on the local build the room id changes a render before
+    // its waypoints arrive.
+    const timer = window.setTimeout(() => {
+      if (!takePendingDuplicate(roomId)) return;
+      if (canEditRoom) duplicateRoomRef.current();
+      else showToast('Only routes you can edit can be duplicated.');
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    roomId,
+    canEditRoom,
+    showToast,
+    // The timer restarts while the opened room's document is still arriving.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+    mainWaypoints,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+    meta,
+  ]);
+
+  // View-first: once the Welcome card is gone, explain the Edit button (once per browser).
+  useEffect(() => {
+    if (!viewFirstActive || onboarding.viewFirstHintDismissed) return;
+    if (anyModalOpen || activeHint !== null) return;
+    const timer = window.setTimeout(() => setActiveHint('edit'), 600);
+    return () => window.clearTimeout(timer);
+  }, [viewFirstActive, onboarding.viewFirstHintDismissed, anyModalOpen, activeHint]);
+
   // Sequentially surface contextual tips for My Routes (top-left) and Garmin/GPX export (top-right)
   useEffect(() => {
-    if (anyModalOpen || !onboarding.profileCompleted || activeHint !== null) return;
+    // An Edit tip left over after view-first ended (say, the role became view-only) is not showing.
+    const hintShowing = activeHint !== null && !(activeHint === 'edit' && !viewFirstActive);
+    if (anyModalOpen || !onboarding.profileCompleted || hintShowing) return;
+    // The view-first tip goes first; the others wait until it has been seen.
+    if (viewFirstActive && !onboarding.viewFirstHintDismissed) return;
 
     if (!onboarding.routesHintDismissed) {
       const delayMs = waypoints.length >= 1 ? 2200 : 5000;
@@ -894,6 +1175,8 @@ function RouteStudioWorkspace({
     onboarding.profileCompleted,
     onboarding.routesHintDismissed,
     onboarding.exportHintDismissed,
+    onboarding.viewFirstHintDismissed,
+    viewFirstActive,
     waypoints.length,
   ]);
 
@@ -907,28 +1190,23 @@ function RouteStudioWorkspace({
     mapRef.current?.setHoverPoint(lngLat);
   }, []);
 
+  const getMapInstance = useCallback(() => mapRef.current?.getMap() ?? null, []);
+  const centerMapOn = useCallback(
+    (lng: number, lat: number, opts: { zoom?: number; duration: number }) =>
+      mapRef.current?.centerOn(lng, lat, opts),
+    []
+  );
+  const liveLocation = useLiveLocation({
+    getMap: getMapInstance,
+    centerOn: centerMapOn,
+    showToast,
+  });
+  const toggleLiveLocation = liveLocation.toggle;
   const handleLocateMe = useCallback(() => {
-    if (!('geolocation' in navigator)) {
-      showToast('Location is not supported in this browser.');
-      return;
-    }
-    setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsLocating(false);
-        mapRef.current?.flyToLocation(pos.coords.longitude, pos.coords.latitude);
-      },
-      (err) => {
-        setIsLocating(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          showToast('Location permission denied — enable it in browser settings.');
-        } else {
-          showToast('Could not determine your current location.');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
-    );
-  }, [showToast]);
+    // The live dot replaces the one-shot "you are here" dot from page load.
+    mapRef.current?.clearUserLocation();
+    toggleLiveLocation();
+  }, [toggleLiveLocation]);
 
   const handleSaveProfileWithToast = useCallback(
     (p: UserProfile) => {
@@ -954,7 +1232,8 @@ function RouteStudioWorkspace({
 
       <MapCanvas
         ref={mapRef}
-        activeTool={loopOpen && loopPicking ? 'select' : activeTool}
+        roomId={roomId}
+        activeTool={(loopOpen && loopPicking) || importPicking ? 'select' : activeTool}
         basemap={basemap}
         isDark={theme.isDark}
         apiKeys={apiKeys}
@@ -966,13 +1245,15 @@ function RouteStudioWorkspace({
         onToolUsed={handleToolUsed}
         importGhost={importGhost?.coords ?? null}
         distanceMarkerUnit={distanceMarkers ? unit : null}
+        unit={unit}
+        viewFirst={viewFirstActive}
       />
 
       <RoomSeedApplier onNotify={showToast} />
 
       <TopHud
-        activeTool={activeTool}
-        onChangeTool={handleToolChange}
+        activeTool={viewFirstActive ? 'select' : activeTool}
+        onChangeTool={handleToolbarToolChange}
         followingId={activeFollowingId}
         onToggleFollow={handleToggleFollow}
         onCopyShareLink={handleCopyShareLink}
@@ -990,9 +1271,10 @@ function RouteStudioWorkspace({
         unit={unit}
         apiKeys={apiKeys}
         activeTool={activeTool}
-        onChangeTool={handleToolChange}
+        onChangeTool={handleToolbarToolChange}
         isRouting={isRouting}
         onNotify={showToast}
+        viewFirst={viewFirstBar}
       />
 
       {/* Remix ghost: the imported original, kept for comparison until dismissed */}
@@ -1003,6 +1285,31 @@ function RouteStudioWorkspace({
             <button type="button" onClick={() => setImportGhost(null)} aria-label="Hide original track">
               <X size={11} style={{ verticalAlign: '-1px' }} /> Hide
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Routing gave up on some legs: say so, and offer a retry, instead of quietly
+          drawing straight lines. */}
+      {shownRoutingFailure && !followedPeer && (
+        <div className="status-banner-wrap routing-failure-wrap">
+          <div className="status-banner routing-failure-banner" role="alert">
+            <AlertTriangle size={14} style={{ color: '#fbbf24', flexShrink: 0 }} />
+            <span>
+              {shownRoutingFailure === 'unroutable'
+                ? "No path found between some points, so they're joined with straight lines. Move those points onto a road or trail to fix it."
+                : "Couldn't reach the routing service, so part of the route is straight lines."}{' '}
+              Distance and climb are estimates.
+            </span>
+            {routingFailure && (
+              <button
+                type="button"
+                id="routing-retry-btn"
+                onClick={() => engineRef.current?.retryFailed()}
+              >
+                Retry
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1021,15 +1328,15 @@ function RouteStudioWorkspace({
       )}
 
       {/* Helpful floating empty hint before first points are placed */}
-      {waypoints.length === 0 && role === 'edit' && (
-        <div className={`empty-hint ${drawerExpanded ? '' : 'drawer-collapsed'}`}>
+      {waypoints.length === 0 && role === 'edit' && !meta.routeLocked && !loopOpen && (
+        <div className={`empty-hint ${drawerOpen ? '' : 'drawer-collapsed'}`}>
           <Sparkles size={14} style={{ color: activeColor }} />
           <span>
             {activeVariant
-              ? `Sketching "${activeVariant.name}" — tap map to plot waypoints`
-              : canImport
-                ? 'Tap the map to start a route, or drop a GPX/TCX/FIT file'
-                : 'Tap anywhere on the map to start a route'}
+              ? `Sketching "${activeVariant.name}": ${tapVerb.toLowerCase()} the map to add points`
+              : canImport && !coarsePointer
+                ? `${tapVerb} the map to start a route, or drop a GPX, TCX or FIT file`
+                : `${tapVerb} the map to start a route`}
           </span>
         </div>
       )}
@@ -1039,8 +1346,9 @@ function RouteStudioWorkspace({
         onChangeBasemap={setBasemap}
         apiKeys={apiKeys}
         isDark={theme.isDark}
-        drawerExpanded={drawerExpanded}
-        isLocating={isLocating}
+        drawerExpanded={drawerOpen}
+        isLocating={liveLocation.locating}
+        liveLocationMode={liveLocation.mode}
         onZoomIn={handleZoomIn}
         onZoomOut={handleZoomOut}
         onLocateMe={handleLocateMe}
@@ -1050,6 +1358,8 @@ function RouteStudioWorkspace({
         onToggleDistanceMarkers={handleToggleDistanceMarkers}
         onOpenLoopGenerator={showLoopGenerator ? handleToggleLoopGenerator : undefined}
         loopGeneratorOpen={loopOpen}
+        onOpenHistory={historyAvailable ? handleToggleHistory : undefined}
+        historyOpen={historyOpen}
       />
 
       <HeatmapHost onRequestSignIn={handleOpenRoutes} />
@@ -1058,8 +1368,8 @@ function RouteStudioWorkspace({
         open={menuOpen}
         onClose={handleCloseMenu}
         anchorId="open-menu-btn"
-        routes={savedRoutes.routes}
-        currentRoomId={roomId}
+        routes={listedRoutes}
+        currentRoomId={listedRoomId}
         unit={unit}
         profileName={profile.name}
         profileColor={profile.color}
@@ -1068,10 +1378,15 @@ function RouteStudioWorkspace({
         isCloudEnabled={savedRoutes.isCloudEnabled}
         authLoading={savedRoutes.authLoading}
         onSelectRoom={onSelectRoom}
+        onRemoveRoute={handleRemoveRoute}
+        onNotify={showToast}
+        onDuplicateRoute={handleDuplicateRoute}
         onCreateNewRoom={onCreateNewRoom}
         onOpenRoutes={handleOpenRoutes}
         onOpenSettings={handleOpenSetup}
         onSignOut={handleMenuSignOut}
+        onImportFile={canImport ? setImportFile : undefined}
+        hasRoute={waypoints.length >= 2}
       />
 
       <ElevationDrawer
@@ -1083,12 +1398,27 @@ function RouteStudioWorkspace({
         sport={meta.sport}
         unit={unit}
         onToggleUnit={handleToggleUnit}
-        expanded={drawerExpanded}
+        expanded={drawerOpen}
         onToggleExpanded={handleToggleDrawer}
         onHoverPoint={handleHoverPoint}
+        onKeepSection={canEditRoom && !meta.routeLocked ? keepRouteSection : undefined}
+        trimPoints={waypoints}
       />
 
-      {/* Contextual onboarding coachmarks pointing at top-left Routes and top-right GPX/Garmin */}
+      {/* Contextual onboarding coachmarks: view-first Edit, top-left Routes, top-right GPX/Garmin */}
+      {!anyModalOpen && activeHint === 'edit' && viewFirstActive && (
+        <CoachmarkPopover
+          targetId="view-edit-btn"
+          align="left"
+          icon={<Pencil size={15} strokeWidth={2.2} />}
+          title="You're viewing this route"
+          description="Pan and zoom freely. Tap Edit when you want to add or move points."
+          actionLabel="Edit route"
+          onAction={() => handleStartEditing()}
+          onDismiss={handleDismissHint}
+        />
+      )}
+
       {!anyModalOpen && activeHint === 'routes' && (
         <CoachmarkPopover
           targetId="open-menu-btn"
@@ -1113,7 +1443,7 @@ function RouteStudioWorkspace({
           icon={<Watch size={15} strokeWidth={2.2} />}
           title="Send straight to Garmin"
           description="Download a GPX file or connect Garmin Connect here to send your course directly to your watch."
-          actionLabel={waypoints.length >= 2 ? 'Open Export' : undefined}
+          actionLabel={waypoints.length >= 2 ? 'Open export' : undefined}
           onAction={waypoints.length >= 2 ? handleOpenExport : undefined}
           onDismiss={handleDismissHint}
         />
@@ -1130,10 +1460,14 @@ function RouteStudioWorkspace({
               themePreference={theme.preference}
               systemTheme={theme.systemTheme}
               onChangeTheme={theme.setPreference}
-              transportMode={transportMode}
-              connectionState={connectionState}
               onSaveProfile={handleSaveProfileWithToast}
               welcomeMode={setupWelcomeMode}
+              userEmail={savedRoutes.user?.email ?? null}
+              isCloudEnabled={savedRoutes.isCloudEnabled}
+              onSendMagicLink={savedRoutes.sendMagicLink}
+              onVerifyEmailCode={savedRoutes.verifyEmailCode}
+              onSignOut={handleMenuSignOut}
+              onNotify={showToast}
             />
           )}
 
@@ -1153,8 +1487,8 @@ function RouteStudioWorkspace({
             <RoutesModal
               open={routesOpen}
               onClose={handleCloseRoutes}
-              currentRoomId={roomId}
-              routes={savedRoutes.routes}
+              currentRoomId={listedRoomId}
+              routes={listedRoutes}
               unit={unit}
               user={savedRoutes.user}
               authLoading={savedRoutes.authLoading}
@@ -1163,11 +1497,11 @@ function RouteStudioWorkspace({
               onSelectRoom={onSelectRoom}
               onCreateNewRoom={onCreateNewRoom}
               onTogglePin={savedRoutes.togglePin}
-              onRemoveRoute={savedRoutes.removeRoute}
+              onRemoveRoute={handleRemoveRoute}
               onSetRouteLibrary={savedRoutes.setRouteLibrary}
               libraryColumns={savedRoutes.libraryColumns}
               onImportFile={canImport ? setImportFile : undefined}
-              onDuplicateCurrent={canEditRoom ? handleDuplicateRoom : undefined}
+              onDuplicateRoute={handleDuplicateRoute}
               onSendMagicLink={savedRoutes.sendMagicLink}
               onVerifyEmailCode={savedRoutes.verifyEmailCode}
               onSignOut={savedRoutes.signOut}
@@ -1185,9 +1519,24 @@ function RouteStudioWorkspace({
               apiKeys={apiKeys}
               unit={unit}
               getActiveSegmentKeys={getActiveSegmentKeys}
+              routeSegments={activeSegments}
+              getMap={getLoopMap}
+              onPickingChange={setImportPicking}
               onPreview={handleImportPreview}
               onImported={handleImported}
               onClose={handleCloseImport}
+              onNotify={showToast}
+            />
+          )}
+          {historyOpen && (
+            <HistoryPanel
+              roomId={roomId}
+              unit={unit}
+              getMap={getLoopMap}
+              currentLines={historyCurrentLines}
+              currentDistanceM={mainDistanceMeters}
+              canRestore={canEditRoom && !meta.routeLocked}
+              onClose={handleCloseHistory}
               onNotify={showToast}
             />
           )}
@@ -1265,10 +1614,51 @@ export default function App() {
     handleSelectRoom(freshId);
   }, [handleSelectRoom]);
 
+  const signedInUserId = savedRoutes.user?.id ?? null;
+  const signedInUserIdRef = useRef(signedInUserId);
+  useEffect(() => {
+    signedInUserIdRef.current = signedInUserId;
+  }, [signedInUserId]);
+
   const handleSaveProfile = useCallback((next: UserProfile) => {
     saveUserProfile(next);
     setStoredProfile(next);
+    if (signedInUserIdRef.current) void saveAccountProfile(next);
   }, []);
+
+  // The name and colour belong to the account: on sign-in the account's name replaces this
+  // browser's (often a random one). An account with no name yet takes the name chosen here, if
+  // the person picked one, so the next browser gets it.
+  const onboardingRef = useRef(onboarding);
+  useEffect(() => {
+    onboardingRef.current = onboarding;
+  }, [onboarding]);
+  useEffect(() => {
+    if (!signedInUserId) return;
+    let live = true;
+    void fetchAccountProfile().then((account) => {
+      if (!live || account === undefined) return;
+      if (account) {
+        setStoredProfile((prev) => {
+          const next = applyAccountProfile(prev, account);
+          if (next !== prev) saveUserProfile(next);
+          return next;
+        });
+        if (!onboardingRef.current.profileCompleted) {
+          setOnboarding((prev) => {
+            const next = { ...prev, profileCompleted: true };
+            saveOnboardingState(next);
+            return next;
+          });
+        }
+      } else if (onboardingRef.current.profileCompleted) {
+        void saveAccountProfile(loadUserProfile());
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [signedInUserId]);
 
   // The profile photo belongs to the signed-in account: what the server says wins over the stored
   // copy (which only bridges the moment before the answer arrives), and sign-out drops it. The
@@ -1321,7 +1711,7 @@ export default function App() {
   if (CloudflareRoomShell && !liveblocksDisabled) {
     return (
       <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
-        <Suspense fallback={<RoomShellFallback roomId={roomId} title="Connecting to live room…" />}>
+        <Suspense fallback={<RoomLoadingScreen />}>
           <CloudflareRoomShell key={roomId} roomId={roomId} profile={profile}>
             {workspace}
           </CloudflareRoomShell>
@@ -1341,7 +1731,7 @@ export default function App() {
     return (
       <SyncErrorBoundary onResetToLocal={handleResetToLocal}>
         <Suspense
-          fallback={<RoomShellFallback roomId={roomId} title="Connecting to Liveblocks Room…" />}
+          fallback={<RoomLoadingScreen />}
         >
           <LiveblocksRoomShell
             key={`${roomId}:${useServerLiveblocksAuth ? 'auth' : apiKeys.liveblocksPublicKey}`}

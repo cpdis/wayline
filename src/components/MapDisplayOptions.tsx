@@ -111,7 +111,6 @@ export const MapDisplayOptions = memo(function MapDisplayOptions({ layout }: Map
   if (layout === 'inline') {
     return (
       <div className="map-display-inline" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="hud-h-divider" style={{ width: '100%', margin: '3px 0' }} />
         <OptionsBody isPro={isPro} />
       </div>
     );

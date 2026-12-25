@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, FolderOpen, Lock, MapPin, Plus, Trash2, Upload, Users, Watch, X } from 'lucide-react';
+import { Activity, AlertTriangle, FolderOpen, Lock, MapPin, Plus, Trash2, Upload, Users, Watch, X } from 'lucide-react';
 import {
   MAX_PRIVACY_ZONES,
   MAX_ZONE_RADIUS_M,
@@ -34,6 +34,15 @@ import {
   type DateRange,
   type ImportState,
 } from '../lib/heatmap/store';
+import {
+  connectStrava,
+  disconnectStrava,
+  dismissStravaNotice,
+  loadStravaStatus,
+  refreshStrava,
+  setShowStrava,
+  useStrava,
+} from '../lib/strava/store';
 
 interface HeatmapPanelProps {
   billing: BillingState;
@@ -159,6 +168,113 @@ function ImportStatus({ state }: { state: ImportState }) {
 }
 
 /**
+ * "My Strava runs": the signed-in athlete's own Strava activities as a map layer. Rendered only
+ * when the server says the feature is on for this account. Free on every plan: Strava's API
+ * Policy bars charging for Strava data, so nothing here checks Pro.
+ */
+function StravaSection() {
+  const strava = useStrava();
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+
+  useEffect(() => {
+    void loadStravaStatus();
+  }, []);
+
+  if (!strava.available) return null;
+  const count = strava.activities.length;
+  return (
+    <div className="heatmap-section" id="heatmap-strava">
+      <div className="heatmap-section-title">
+        <Activity size={13} /> Strava
+      </div>
+      {strava.connected ? (
+        <>
+          <div className="heatmap-toggle-row">
+            <div>
+              <div className="heatmap-toggle-title">My Strava runs</div>
+              <div className="field-hint" id="strava-count">
+                {strava.loadState === 'loading'
+                  ? 'Loading from Strava…'
+                  : strava.loadState === 'ready'
+                    ? count === 0
+                      ? 'No activities with a map yet'
+                      : `${n(count)} activities`
+                    : strava.loadState === 'error'
+                      ? 'Could not load your Strava runs'
+                      : 'Show where you have run, straight from Strava'}
+              </div>
+            </div>
+            <Switch id="strava-toggle" label="Show my Strava runs" checked={strava.show} onChange={setShowStrava} />
+          </div>
+          <div className="field-hint">
+            Fetched from Strava when you turn this on and kept on this device for up to 6 days. Wayline does not
+            store your Strava activities, and only you can see this layer.
+          </div>
+          <div className="heatmap-row-actions">
+            {strava.show && (
+              <button type="button" className="hud-btn" id="strava-refresh" disabled={strava.loadState === 'loading'} onClick={() => void refreshStrava()}>
+                Refresh
+              </button>
+            )}
+            {confirmDisconnect ? (
+              <>
+                <button type="button" className="hud-btn" onClick={() => setConfirmDisconnect(false)} disabled={strava.busy}>
+                  Keep
+                </button>
+                <button
+                  type="button"
+                  className="hud-btn danger"
+                  id="strava-disconnect-confirm"
+                  disabled={strava.busy}
+                  onClick={() => void disconnectStrava().then(() => setConfirmDisconnect(false))}
+                >
+                  {strava.busy ? 'Disconnecting…' : 'Disconnect Strava'}
+                </button>
+              </>
+            ) : (
+              <button type="button" className="hud-btn" id="strava-disconnect" onClick={() => setConfirmDisconnect(true)}>
+                Disconnect
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="field-hint">
+            See every run you have recorded on Strava on the map you plan on, to find new routes near the ones you know.
+            Free, and only you can see it.
+          </div>
+          {strava.full ? (
+            <div className="heatmap-note" id="strava-full">
+              <span>
+                All Strava places are taken for now. Strava limits new apps to a handful of accounts until it approves
+                them for more; Wayline will open it to everyone once that happens.
+              </span>
+            </div>
+          ) : (
+          <div className="heatmap-row-actions">
+            <button type="button" className="hud-btn strava-connect" id="strava-connect" disabled={strava.busy} onClick={() => void connectStrava()}>
+              {strava.busy ? 'Opening Strava…' : 'Connect with Strava'}
+            </button>
+          </div>
+          )}
+        </>
+      )}
+      {strava.notice && (
+        <div className={`heatmap-note ${strava.error ? 'warn' : ''}`} id="strava-notice" role="status">
+          {strava.error && <AlertTriangle size={13} />}
+          <span>{strava.notice}</span>
+          <button type="button" className="heatmap-note-dismiss" onClick={dismissStravaNotice} aria-label="Dismiss">
+            <X size={12} />
+          </button>
+        </div>
+      )}
+      <div className="strava-powered">Powered by Strava</div>
+    </div>
+  );
+}
+
+/**
  * The Heatmap drawer: layers and filters, import, privacy zones, crew sharing, optional Garmin
  * sync and deletion. A side panel on desktop and a bottom sheet on phones, so the map stays
  * visible for placing privacy zones.
@@ -252,6 +368,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
   const dirty = settingsDirty(heatmap);
   const crew = heatmap.crew;
   const hasData = counts.total > 0 || heatmap.zones.length > 0;
+  const emptyState = counts.total === 0 && heatmap.loadState !== 'loading' && heatmap.loadState !== 'error';
 
   return (
     <section className="heatmap-panel" id="heatmap-panel" aria-label="Heatmap">
@@ -292,7 +409,10 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                           : `${n(counts.total)} activities · ${n(Math.round(counts.distanceMeters / 1000))} km`}
                   </div>
                 </div>
-                <Switch id="heatmap-toggle-personal" label="Show my heatmap" checked={heatmap.showPersonal} onChange={setShowPersonal} />
+                {/* Nothing to switch on before the first import: keep the empty state to the import step. */}
+                {!emptyState && (
+                  <Switch id="heatmap-toggle-personal" label="Show my heatmap" checked={heatmap.showPersonal} onChange={setShowPersonal} />
+                )}
               </div>
 
               {counts.total > 0 && (
@@ -361,9 +481,9 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                     )}
                   </div>
                   <div className="field-hint">
-                    Files are read in your browser and never uploaded. Wayline stores only a simplified line, the
-                    sport and the date of each activity, with your privacy zones already cut out. No heart rate, no
-                    pace. Up to {n(MAX_TRACKS_PER_USER)} activities.
+                    Your files are read in this browser and never uploaded. Wayline keeps only a simplified line, the
+                    sport and the date of each activity, with your privacy zones cut out first. No heart rate or pace.
+                    Up to {n(MAX_TRACKS_PER_USER)} activities.
                     {!isPro && hasData && ' Your plan has ended: you can still view and delete what you imported.'}
                   </div>
                 </>
@@ -403,8 +523,8 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                 <MapPin size={13} /> Privacy zones
               </div>
               <div className="field-hint">
-                Everything inside a zone is cut from every track before it leaves this browser, and tracks are never
-                joined across a zone. Add your home and anywhere else you start from.
+                Anything inside a zone is removed from your tracks before they leave this browser. Add your home and
+                anywhere else you often start from.
               </div>
               {heatmap.draftZones.map((zone, index) => (
                 <div className="heatmap-zone" key={`${zone.lat},${zone.lng},${index}`}>
@@ -486,7 +606,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
             </div>
 
             {/* Crew */}
-            {crew.roomId && (
+            {crew.roomId && (!emptyState || heatmap.sharing.on) && (
               <div className="heatmap-section">
                 <div className="heatmap-section-title">
                   <Users size={13} /> Crew heatmap
@@ -545,6 +665,8 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
               </div>
             )}
 
+            <StravaSection />
+
             {/* Garmin auto-sync: rendered only where the server has the feature switched on */}
             {heatmap.garmin.available && (
               <div className="heatmap-section" id="heatmap-garmin-sync">
@@ -584,6 +706,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
             )}
 
             {/* Delete */}
+            {hasData && (
             <div className="heatmap-section heatmap-danger">
               {confirmDelete ? (
                 <>
@@ -618,6 +741,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                 </button>
               )}
             </div>
+            )}
           </>
         )}
       </div>

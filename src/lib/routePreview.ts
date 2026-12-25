@@ -1,5 +1,7 @@
 import type { RouteSegment, Sport } from '../types/route';
 import { encodePolyline6, estimateMovingTimeSeconds } from './geo';
+import { getAccessToken } from './entitlements';
+import { loadRoomAccess } from '../sync/cloudflare/roomAccess';
 
 export interface RoutePreviewPayload {
   roomId: string;
@@ -143,10 +145,17 @@ export async function publishRoutePreview(
   keepalive = false
 ): Promise<boolean> {
   try {
+    // The server only accepts a preview from someone who can edit the room, identified the same
+    // way as for a room ticket: the Supabase JWT, and this browser's edit-invite token if any.
+    const token = await getAccessToken().catch(() => null);
+    const { editToken } = loadRoomAccess(payload.roomId);
     const res = await fetch('/api/preview', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(editToken ? { ...payload, editToken } : payload),
       keepalive,
     });
     return res.ok;

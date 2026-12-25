@@ -1,5 +1,7 @@
-import React, { memo, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Clock, Mountain, TrendingDown, TrendingUp } from 'lucide-react';
+import React, { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { TrimEnd } from '../lib/routeTrim';
+import { pointVerb } from '../lib/pointer';
+import { ChevronDown, ChevronUp, Clock, Mountain, Scissors, TrendingDown, TrendingUp } from 'lucide-react';
 import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
 import {
   buildElevationSamples,
@@ -7,6 +9,7 @@ import {
   formatDistance,
   formatDuration,
   formatElevation,
+  haversineMeters,
   interpolatePointAtDistance,
   type ElevationSampleWithGap,
 } from '../lib/geo';
@@ -33,6 +36,58 @@ interface ElevationDrawerProps {
   onToggleExpanded: () => void;
   /** Imperative hover dot callback — updates MapOverlay directly without triggering parent React renders */
   onHoverPoint: (lngLat: [number, number] | null) => void;
+  /**
+   * Trim: keep the points from `fromId` to `toId` and drop the rest. Omitted where the route
+   * can't be edited (view-only or locked), which hides the Trim button.
+   */
+  onKeepSection?: (from: TrimEnd, to: TrimEnd) => void;
+  /** The active route's points, in order (for Trim). */
+  trimPoints?: readonly TrimPoint[];
+}
+
+const NO_POINTS: readonly TrimPoint[] = [];
+
+export interface TrimPoint {
+  id: string;
+  lng: number;
+  lat: number;
+}
+
+/** "3.18 – 7.25 km" (one unit when both ends share it). */
+function formatRange(fromM: number, toM: number, unit: DistanceUnit): string {
+  const a = formatDistance(fromM, unit);
+  const b = formatDistance(toM, unit);
+  const ua = a.slice(a.lastIndexOf(' ') + 1);
+  const ub = b.slice(b.lastIndexOf(' ') + 1);
+  return ua === ub && a.includes(' ') ? `${a.slice(0, a.lastIndexOf(' '))} – ${b}` : `${a} – ${b}`;
+}
+
+/**
+ * Where each point sits along the route: routed leg distances where a leg is known, a straight
+ * line where it isn't yet (still routing, or a leg that was never cached).
+ */
+function pointStations(segments: RouteSegment[], points: readonly TrimPoint[]) {
+  if (points.length < 2) return null;
+  const legByEnds = new Map(segments.map((sg) => [`${sg.fromId}>${sg.toId}`, sg]));
+  const first = points[0];
+  if (!first) return null;
+  const out: { id: string; dist: number }[] = [{ id: first.id, dist: 0 }];
+  let cum = 0;
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const cur = points[i];
+    if (!prev || !cur) return null;
+    const leg = legByEnds.get(`${prev.id}>${cur.id}`);
+    cum += leg ? leg.distanceMeters : haversineMeters(prev.lng, prev.lat, cur.lng, cur.lat);
+    out.push({ id: cur.id, dist: cum });
+  }
+  return out;
+}
+
+/** Trim handles move in steps of 0.1 km (0.1 mi in miles) and snap to a point this close to a step. */
+const TRIM_SNAP_TO_POINT_M = 20;
+function trimStepMeters(unit: DistanceUnit): number {
+  return unit === 'mi' ? 160.9344 : 100;
 }
 
 /** "4.49 km" → large number, small unit. */
@@ -62,9 +117,44 @@ export const ElevationDrawer = memo(function ElevationDrawer({
   expanded,
   onToggleExpanded,
   onHoverPoint,
+  onKeepSection,
+  trimPoints = NO_POINTS,
 }: ElevationDrawerProps) {
   const chartRef = useRef<HTMLDivElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+
+  // Publish how far the drawer's top edge sits above the bottom of its container, so the map
+  // controls, the first-run hint and the legends can stack just above it at any width
+  // (the drawer's height changes with width, expansion and wrapping).
+  useLayoutEffect(() => {
+    const el = sectionRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    let last = -1;
+    const publish = () => {
+      const parent = el.offsetParent as HTMLElement | null;
+      if (!parent) return;
+      const clear = Math.max(0, Math.round(parent.clientHeight - el.offsetTop));
+      if (clear === last) return;
+      last = clear;
+      root.style.setProperty('--drawer-clear', `${clear}px`);
+    };
+    publish();
+    const ro = new ResizeObserver(publish);
+    ro.observe(el);
+    if (el.offsetParent) ro.observe(el.offsetParent);
+    window.addEventListener('resize', publish);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', publish);
+      root.style.removeProperty('--drawer-clear');
+    };
+  }, []);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  // Trim mode: the start and end of the stretch to keep, in metres along the route.
+  const [trim, setTrim] = useState<{ a: number; b: number } | null>(null);
+  const dragHandleRef = useRef<'a' | 'b' | null>(null);
+  const trimLayerRef = useRef<HTMLDivElement | null>(null);
 
   const stats = useMemo(() => {
     let dist = 0;
@@ -83,6 +173,17 @@ export const ElevationDrawer = memo(function ElevationDrawer({
   }, [segments, sport]);
 
   const samples = useMemo(() => buildElevationSamples(segments), [segments]);
+  const stations = useMemo(() => pointStations(segments, trimPoints), [segments, trimPoints]);
+  const canTrim = Boolean(onKeepSection && stations);
+  // Leave trim mode if the route changes shape underneath it (a peer edit, or it was just kept).
+  const stationsKey = stations?.map((st) => st.id).join(',') ?? '';
+  const [trimKey, setTrimKey] = useState(stationsKey);
+  if (trimKey !== stationsKey) {
+    setTrimKey(stationsKey);
+    if (trim) setTrim(null);
+  }
+  const trimActive = Boolean(trim && stations && expanded && canTrim);
+  const trimTotal = stations?.[stations.length - 1]?.dist ?? 0;
 
   const comparisonSamples = useMemo(
     () =>
@@ -185,7 +286,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
           else gRun.push(p);
         }
         flushG();
-        return { id: c.id, color: c.color, path: chunks.join(' ') };
+        return { id: c.id, name: c.name, color: c.color, path: chunks.join(' ') };
       })
       .filter((g) => g.path.length > 0);
 
@@ -237,13 +338,106 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     onHoverPoint(null);
   };
 
+  const trimStep = trimStepMeters(unit);
+
+  /** The 0.1 km step nearest the pointer, or a route point when one sits right there. */
+  const distanceAtClientX = (clientX: number): number => {
+    const layer = trimLayerRef.current;
+    if (!layer || !stations) return 0;
+    const rect = layer.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    let d = Math.round((frac * trimTotal) / trimStep) * trimStep;
+    if (trimTotal - frac * trimTotal < trimStep / 2) d = trimTotal;
+    d = Math.max(0, Math.min(trimTotal, d));
+    for (const st of stations) if (Math.abs(st.dist - d) <= TRIM_SNAP_TO_POINT_M) return st.dist;
+    return d;
+  };
+
+  const showDistanceOnMap = (d: number) => {
+    const pt = interpolatePointAtDistance(segments, d);
+    if (pt) onHoverPoint(pt);
+  };
+
+  const moveTrimHandle = (handle: 'a' | 'b', d: number) => {
+    if (!trim) return;
+    // Keep at least one step between the handles.
+    const minGap = Math.min(trimStep, trimTotal);
+    const next =
+      handle === 'a'
+        ? { a: Math.max(0, Math.min(d, trim.b - minGap)), b: trim.b }
+        : { a: trim.a, b: Math.min(trimTotal, Math.max(d, trim.a + minGap)) };
+    if (next.a !== trim.a || next.b !== trim.b) setTrim(next);
+    showDistanceOnMap(handle === 'a' ? next.a : next.b);
+  };
+
+  const handleTrimPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!trim || !stations) return;
+    const d = distanceAtClientX(e.clientX);
+    const handle = Math.abs(d - trim.a) <= Math.abs(d - trim.b) ? 'a' : 'b';
+    dragHandleRef.current = handle;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    moveTrimHandle(handle, d);
+  };
+
+  const handleTrimPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const handle = dragHandleRef.current;
+    if (!handle) return;
+    moveTrimHandle(handle, distanceAtClientX(e.clientX));
+  };
+
+  const handleTrimPointerUp = () => {
+    dragHandleRef.current = null;
+    onHoverPoint(null);
+  };
+
+  /** A point id where `d` is a point, else a cut in the leg it falls in (a new point there). */
+  const trimEndAt = (d: number): TrimEnd | null => {
+    if (!stations) return null;
+    for (const st of stations) if (Math.abs(st.dist - d) < 1) return st.id;
+    const i = stations.findIndex((st) => st.dist > d);
+    const into = stations[i];
+    if (i <= 0 || !into) return null;
+    const pt = interpolatePointAtDistance(segments, d);
+    return pt ? { beforeId: into.id, lng: pt[0], lat: pt[1] } : null;
+  };
+
+  const keepTrimmed = () => {
+    if (!trim || !onKeepSection) return;
+    const from = trimEndAt(trim.a);
+    const to = trimEndAt(trim.b);
+    if (from && to) onKeepSection(from, to);
+    setTrim(null);
+    onHoverPoint(null);
+  };
+
+
   const hoveredPoint =
     hoverIdx !== null && svgData && svgData.points[hoverIdx] ? svgData.points[hoverIdx] : null;
   const hoverPercent =
     hoveredPoint && svgData ? (hoveredPoint.x / svgData.width) * 100 : 0;
 
+  // Distance ticks at a round step (1, 2, 5, 10… km or mi), skipping any that would collide
+  // with the start and end labels.
+  const ticks = (() => {
+    if (!svgData || stats.dist <= 0) return [] as { frac: number; label: string }[];
+    const per = unit === 'mi' ? 1609.344 : 1000;
+    const total = stats.dist / per;
+    const step = [0.5, 1, 2, 5, 10, 20, 50, 100].find((st) => total / st <= 6) ?? 200;
+    const out: { frac: number; label: string }[] = [];
+    for (let v = step; v < total; v += step) {
+      const frac = v / total;
+      if (frac < 0.08 || frac > 0.86) continue;
+      out.push({ frac, label: `${Number.isInteger(v) ? v : v.toFixed(1)}` });
+    }
+    return out;
+  })();
+
   return (
-    <section className="elevation-drawer" aria-label="Course stats and elevation profile">
+    <section
+      ref={sectionRef}
+      className={`elevation-drawer ${expanded ? 'expanded' : 'collapsed'}`}
+      aria-label="Course stats and elevation profile"
+    >
       <div className="elevation-header">
         {activeLabel && (
           <div className="drawer-variant-tag" title={activeLabel}>
@@ -271,7 +465,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
             </dt>
             <StatValue text={formatElevation(stats.descent, unit)} />
           </div>
-          <div className="drawer-stat" title={`Estimated moving time across ${waypointCount} ${waypointCount === 1 ? 'point' : 'points'}`}>
+          <div className="drawer-stat drawer-stat-time" title={`Estimated moving time across ${waypointCount} ${waypointCount === 1 ? 'point' : 'points'}`}>
             <dt>
               <Clock size={11} />
               Time
@@ -282,6 +476,27 @@ export const ElevationDrawer = memo(function ElevationDrawer({
 
         <div className="drawer-actions">
           <PaceCardLauncher segments={segments} sport={sport} unit={unit} />
+          {canTrim && (
+            <button
+              id="trim-route-btn"
+              type="button"
+              className={`hud-btn drawer-trim-btn ${trimActive ? 'pressed' : ''}`}
+              aria-pressed={trimActive}
+              onClick={() => {
+                if (trimActive) {
+                  setTrim(null);
+                  onHoverPoint(null);
+                } else if (stations) {
+                  setTrim({ a: 0, b: trimTotal });
+                  if (!expanded) onToggleExpanded();
+                }
+              }}
+              title="Trim: keep only part of this route"
+            >
+              <Scissors size={14} />
+              <span className="hide-sm">Trim</span>
+            </button>
+          )}
           <div className="segmented drawer-unit-toggle" role="group" aria-label="Distance unit">
             {(['km', 'mi'] as const).map((u) => (
               <button
@@ -298,17 +513,20 @@ export const ElevationDrawer = memo(function ElevationDrawer({
               </button>
             ))}
           </div>
-          <button
-            id="elevation-toggle-btn"
-            type="button"
-            className="hud-btn icon-only"
-            style={{ height: 28, width: 28 }}
-            onClick={onToggleExpanded}
-            title={expanded ? 'Collapse elevation profile' : 'Expand elevation profile'}
-            aria-expanded={expanded}
-          >
-            {expanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-          </button>
+          {/* Nothing to chart before the second point: the panel stays shut until then. */}
+          {waypointCount >= 2 && (
+            <button
+              id="elevation-toggle-btn"
+              type="button"
+              className="hud-btn icon-only"
+              style={{ height: 28, width: 28 }}
+              onClick={onToggleExpanded}
+              title={expanded ? 'Collapse elevation profile' : 'Expand elevation profile'}
+              aria-expanded={expanded}
+            >
+              {expanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+            </button>
+          )}
         </div>
       </div>
 
@@ -317,9 +535,9 @@ export const ElevationDrawer = memo(function ElevationDrawer({
           ref={chartRef}
           className="elevation-chart-wrap"
           style={{ touchAction: 'none' }}
-          onPointerMove={handlePointerMove}
-          onPointerDown={handlePointerMove}
-          onPointerLeave={handlePointerLeave}
+          onPointerMove={trimActive ? undefined : handlePointerMove}
+          onPointerDown={trimActive ? undefined : handlePointerMove}
+          onPointerLeave={trimActive ? undefined : handlePointerLeave}
         >
           {svgData ? (
             <>
@@ -334,6 +552,20 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                     <stop offset="100%" stopColor={accentColor} stopOpacity="0.02" />
                   </linearGradient>
                 </defs>
+
+                {/* Faint distance gridlines under the profile */}
+                {ticks.map((t) => (
+                  <line
+                    key={t.label}
+                    x1={t.frac * svgData.width}
+                    x2={t.frac * svgData.width}
+                    y1={0}
+                    y2={svgData.height}
+                    stroke="var(--ink-200)"
+                    strokeWidth="1"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
 
                 {/* Ghost comparison curves for other route variants */}
                 {svgData.ghostPaths.map((g) => (
@@ -385,8 +617,28 @@ export const ElevationDrawer = memo(function ElevationDrawer({
               <div className="elevation-axis mono" aria-hidden="true">
                 <span className="axis-max">{formatElevation(svgData.maxEle, unit)}</span>
                 <span className="axis-min">{formatElevation(svgData.minEle, unit)}</span>
-                <span className="axis-end">{formatDistance(svgData.totalDist, unit)}</span>
+                <span className="axis-end">{formatDistance(stats.dist, unit)}</span>
+                {ticks.map((t) => (
+                  <span key={t.label} className="axis-tick" style={{ left: `${t.frac * 100}%` }}>
+                    {t.label}
+                  </span>
+                ))}
               </div>
+
+              {svgData.ghostPaths.length > 0 && (
+                <div className="elevation-legend" aria-label="Chart key">
+                  <span>
+                    <i className="legend-solid" style={{ background: accentColor }} />
+                    {activeLabel ?? 'Main'}
+                  </span>
+                  {svgData.ghostPaths.slice(0, 3).map((g) => (
+                    <span key={g.id}>
+                      <i className="legend-dashed" style={{ color: g.color }} />
+                      {g.name}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {hoveredPoint && !hoveredPoint.sample.pending && (
                 <div
@@ -395,7 +647,15 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                     left: `${Math.max(12, Math.min(88, hoverPercent))}%`,
                   }}
                 >
-                  <span>{formatDistance(hoveredPoint.sample.distanceMeters, unit)}</span>
+                  <span>
+                    {formatDistance(
+                      // Scaled so the readout agrees with the route distance in the stats row.
+                      svgData.totalDist > 0
+                        ? (hoveredPoint.sample.distanceMeters * stats.dist) / svgData.totalDist
+                        : hoveredPoint.sample.distanceMeters,
+                      unit
+                    )}
+                  </span>
                   <span>·</span>
                   <span>{formatElevation(hoveredPoint.sample.elevationMeters, unit)}</span>
                   <span>·</span>
@@ -403,6 +663,29 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                     {hoveredPoint.sample.gradePercent >= 0 ? '+' : ''}
                     {hoveredPoint.sample.gradePercent.toFixed(1)}%
                   </span>
+                </div>
+              )}
+              {trimActive && trim && stations && trimTotal > 0 && (
+                <div
+                  ref={trimLayerRef}
+                  className="trim-layer"
+                  onPointerDown={handleTrimPointerDown}
+                  onPointerMove={handleTrimPointerMove}
+                  onPointerUp={handleTrimPointerUp}
+                  onPointerCancel={handleTrimPointerUp}
+                >
+                  {(() => {
+                    const aFrac = trim.a / trimTotal;
+                    const bFrac = trim.b / trimTotal;
+                    return (
+                      <>
+                        <div className="trim-shade" style={{ left: 0, width: `${aFrac * 100}%` }} />
+                        <div className="trim-shade" style={{ left: `${bFrac * 100}%`, right: 0 }} />
+                        <div className="trim-handle" style={{ left: `${aFrac * 100}%` }} aria-hidden="true" />
+                        <div className="trim-handle" style={{ left: `${bFrac * 100}%` }} aria-hidden="true" />
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </>
@@ -419,9 +702,36 @@ export const ElevationDrawer = memo(function ElevationDrawer({
               }}
             >
               <Mountain size={15} />
-              <span>Tap two points on the map to generate a live elevation profile</span>
+              <span>{pointVerb()} two points on the map to see the elevation profile</span>
             </div>
           )}
+        </div>
+      )}
+
+      {trimActive && trim && stations && (
+        <div className="trim-bar" role="group" aria-label="Trim route">
+          <span className="trim-bar-range mono">
+            Keep {formatRange(trim.a, trim.b, unit)}
+          </span>
+          <button
+            type="button"
+            className="hud-btn"
+            onClick={() => {
+              setTrim(null);
+              onHoverPoint(null);
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            id="trim-keep-btn"
+            type="button"
+            className="hud-btn primary"
+            disabled={trim.a <= 0 && trim.b >= trimTotal}
+            onClick={keepTrimmed}
+          >
+            Keep section
+          </button>
         </div>
       )}
     </section>

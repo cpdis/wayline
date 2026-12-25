@@ -392,7 +392,7 @@ describe('readBillingConfig', () => {
       server: 'sandbox',
       apiBase: 'https://sandbox-api.polar.sh',
       activeProductId: FOUNDING_PRODUCT,
-      activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding Runner', interval: 'year' },
+      activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member', interval: 'year' },
     });
     expect([...config!.products]).toEqual([
       [FOUNDING_PRODUCT, 'founding_999'],

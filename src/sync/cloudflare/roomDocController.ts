@@ -1,4 +1,8 @@
+import type { RouteVersionSnapshot } from '../../../shared/routeHistory';
+import { keysToPrune } from '../../../shared/segmentCachePolicy';
 import * as Y from 'yjs';
+import { insertPointsBefore } from '../../lib/insertPoints';
+import { keepRouteRange, type TrimEnd } from '../../lib/routeTrim';
 import {
   getRoomRoots,
   readMainWaypoints,
@@ -16,12 +20,12 @@ import type {
   UserProfile,
   Waypoint,
 } from '../../types/route';
+import { isValidComment, isValidSegment, isValidVariant } from '../../../shared/roomRecords';
 import { createId } from '../../lib/config';
+import { reverseWaypoints } from '../../lib/routeReverse';
 import { deserializeSegment } from '../../lib/routing';
 import { MAIN_VARIANT_ID } from '../RoomContext';
 
-const MAX_SYNCED_SEGMENTS = 120;
-const PRUNE_TARGET_SEGMENTS = 85;
 /** Keeps one cacheSegments transaction (= one wire frame) far below the server's 1 MB frame cap. */
 const SEGMENT_BATCH_CHARS = 200_000;
 
@@ -72,14 +76,19 @@ function metaEqual(a: RouteMeta, b: RouteMeta): boolean {
     a.defaultMode === b.defaultMode &&
     a.chaosMode === b.chaosMode &&
     a.preferLaneways === b.preferLaneways &&
-    a.preferRoads === b.preferRoads
+    a.preferRoads === b.preferRoads &&
+    a.routeLocked === b.routeLocked
   );
 }
 
-function sortedByCreation<T extends { id: string; createdAt: number }>(map: Y.Map<T>): T[] {
+function sortedByCreation<T extends { id: string; createdAt: number }>(
+  map: Y.Map<T>,
+  isValid: (value: unknown) => value is T
+): T[] {
   const arr: T[] = [];
   for (const value of map.values()) {
-    if (value) arr.push(value);
+    // Any editor can write any JSON here; a record in the wrong shape is skipped, not rendered.
+    if (isValid(value)) arr.push(value);
   }
   // Map iteration order differs between clients, so ties need a deterministic order.
   arr.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -119,8 +128,8 @@ export class RoomDocController {
     this.snapshot = {
       meta: readRoomMeta(this.roots.meta),
       mainWaypoints: readMainWaypoints(this.roots),
-      variants: sortedByCreation(this.roots.variants),
-      comments: sortedByCreation(this.roots.comments),
+      variants: sortedByCreation(this.roots.variants, isValidVariant),
+      comments: sortedByCreation(this.roots.comments, isValidComment),
       sharedSegments: this.readSharedSegments(),
     };
 
@@ -180,7 +189,7 @@ export class RoomDocController {
   private readSharedSegments(): Record<string, RouteSegment> {
     const out: Record<string, RouteSegment> = {};
     for (const [key, raw] of this.roots.segmentCache.entries()) {
-      if (!raw || typeof raw.encodedPath !== 'string') continue;
+      if (!isValidSegment(raw)) continue;
       out[key] = getOrDecodeSegment(key, raw);
     }
     return out;
@@ -206,11 +215,11 @@ export class RoomDocController {
       if (!shallowArrayEqual(prev.mainWaypoints, next)) mainWaypoints = next;
     }
     if (touched(roots.variants)) {
-      const next = sortedByCreation(roots.variants);
+      const next = sortedByCreation(roots.variants, isValidVariant);
       if (!shallowArrayEqual(prev.variants, next)) variants = next;
     }
     if (touched(roots.comments)) {
-      const next = sortedByCreation(roots.comments);
+      const next = sortedByCreation(roots.comments, isValidComment);
       if (!shallowArrayEqual(prev.comments, next)) comments = next;
     }
     if (touched(roots.segmentCache)) {
@@ -273,6 +282,11 @@ export class RoomDocController {
   /** Not undoable (was `history.disable` on Liveblocks). */
   setDefaultMode(mode: RoutingMode): void {
     this.background(() => this.roots.meta.set('defaultMode', mode));
+  }
+
+  /** Not undoable: undo must never re-lock (or unlock) the route behind someone's back. */
+  setRouteLocked(locked: boolean): void {
+    this.background(() => this.roots.meta.set('routeLocked', locked));
   }
 
   setChaosMode(enabled: boolean): void {
@@ -338,6 +352,41 @@ export class RoomDocController {
     });
   }
 
+  /**
+   * Puts the Main route back to a history version (shared/routeHistory.ts) as ONE undoable edit:
+   * its points, keeping their ids, and its routing preferences. The version's leg geometry is
+   * written to the shared cache first, overwriting what the cache holds under the same keys, so
+   * the restored route shows the lines it had then instead of being routed again.
+   */
+  restoreMainRoute(snapshot: RouteVersionSnapshot): void {
+    this.background(() => {
+      for (const leg of snapshot.legs) if (leg && isValidSegment(leg)) this.roots.segmentCache.set(leg.key, leg);
+    });
+    this.edit(() => {
+      const { waypointOrder, waypointsById, meta } = this.roots;
+      const keep = new Set(snapshot.waypoints.map((w) => w.id));
+      for (const oldId of waypointOrder.toArray()) {
+        if (typeof oldId === 'string' && !keep.has(oldId)) waypointsById.delete(oldId);
+      }
+      waypointOrder.delete(0, waypointOrder.length);
+      for (const wp of snapshot.waypoints) {
+        const current = waypointsById.get(wp.id);
+        const next: Waypoint = { id: wp.id, lng: wp.lng, lat: wp.lat, modeFromPrev: wp.modeFromPrev };
+        if (
+          !current ||
+          current.lng !== next.lng ||
+          current.lat !== next.lat ||
+          current.modeFromPrev !== next.modeFromPrev
+        ) {
+          waypointsById.set(wp.id, next);
+        }
+      }
+      if (snapshot.waypoints.length > 0) waypointOrder.push(snapshot.waypoints.map((w) => w.id));
+      if (meta.get('preferLaneways') !== snapshot.preferLaneways) meta.set('preferLaneways', snapshot.preferLaneways);
+      if (meta.get('preferRoads') !== snapshot.preferRoads) meta.set('preferRoads', snapshot.preferRoads);
+    });
+  }
+
   private updateVariant(variantId: string, update: (existing: RouteVariant) => RouteVariant | null): void {
     const existing = this.roots.variants.get(variantId);
     if (!existing) return;
@@ -376,6 +425,32 @@ export class RoomDocController {
         return;
       }
       this.updateVariant(variantId, (v) => ({ ...v, waypoints: [...v.waypoints, ...added] }));
+    });
+  }
+
+  insertWaypoints(
+    variantId: string,
+    beforeId: string,
+    points: readonly { lng: number; lat: number; mode: RoutingMode }[],
+    nextMode?: RoutingMode
+  ): void {
+    this.edit(() => {
+      const makeId = () => createId('wp');
+      if (variantId === MAIN_VARIANT_ID) {
+        const { waypointOrder, waypointsById } = this.roots;
+        const index = orderedIds(waypointOrder).indexOf(beforeId);
+        const before = waypointsById.get(beforeId);
+        if (index < 0 || !before) return;
+        const next = insertPointsBefore([before], beforeId, points, nextMode, makeId);
+        if (!next) return;
+        for (const wp of next) if (wp !== before) waypointsById.set(wp.id, wp);
+        waypointOrder.insert(index, next.slice(0, -1).map((wp) => wp.id));
+        return;
+      }
+      this.updateVariant(variantId, (v) => {
+        const next = insertPointsBefore(v.waypoints, beforeId, points, nextMode, makeId);
+        return next ? { ...v, waypoints: next } : null;
+      });
     });
   }
 
@@ -426,6 +501,33 @@ export class RoomDocController {
     });
   }
 
+  /**
+   * Keeps the route between two ends and drops the rest, as one undo step. An end is a point id,
+   * or a cut inside a leg that becomes a new point (routeTrim.keepRouteRange).
+   */
+  keepRouteSection(variantId: string, from: TrimEnd, to: TrimEnd): void {
+    this.edit(() => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const { waypointOrder, waypointsById } = this.roots;
+        const ids = orderedIds(waypointOrder);
+        const list = ids.map((wpId) => waypointsById.get(wpId)).filter((w): w is Waypoint => Boolean(w));
+        if (list.length !== ids.length) return;
+        const kept = keepRouteRange(list, from, to, () => createId('wp'));
+        if (!kept) return;
+        const keep = new Set(kept.map((w) => w.id));
+        for (const wpId of ids) if (!keep.has(wpId)) waypointsById.delete(wpId);
+        for (const wp of kept) if (!waypointsById.has(wp.id)) waypointsById.set(wp.id, wp);
+        waypointOrder.delete(0, waypointOrder.length);
+        waypointOrder.push(kept.map((w) => w.id));
+        return;
+      }
+      this.updateVariant(variantId, (v) => {
+        const kept = keepRouteRange(v.waypoints, from, to, () => createId('wp'));
+        return kept ? { ...v, waypoints: kept } : null;
+      });
+    });
+  }
+
   setWaypointMode(variantId: string, id: string, mode: RoutingMode): void {
     this.edit(() => {
       if (variantId === MAIN_VARIANT_ID) {
@@ -445,15 +547,21 @@ export class RoomDocController {
     this.edit(() => {
       if (variantId === MAIN_VARIANT_ID) {
         // Y.Array has no move: delete and reinsert in one transaction (readers de-duplicate ids).
-        const order = this.roots.waypointOrder;
+        const { waypointOrder: order, waypointsById } = this.roots;
         const ids = orderedIds(order);
         if (ids.length < 2) return;
+        const list = ids.map((wpId) => waypointsById.get(wpId)).filter((w): w is Waypoint => Boolean(w));
+        if (list.length !== ids.length) return;
+        // Legs keep their routing mode, so each point's modeFromPrev moves with its leg.
+        for (const wp of reverseWaypoints(list)) {
+          if (waypointsById.get(wp.id)?.modeFromPrev !== wp.modeFromPrev) waypointsById.set(wp.id, wp);
+        }
         order.delete(0, order.length);
         order.push(ids.reverse());
         return;
       }
       this.updateVariant(variantId, (v) =>
-        v.waypoints.length < 2 ? null : { ...v, waypoints: [...v.waypoints].reverse() }
+        v.waypoints.length < 2 ? null : { ...v, waypoints: reverseWaypoints(v.waypoints) }
       );
     });
   }
@@ -578,19 +686,10 @@ export class RoomDocController {
     }
     flush();
 
-    if (cache.size > MAX_SYNCED_SEGMENTS) {
-      this.background(() => {
-        const activeSet = new Set(activeKeys ?? []);
-        let size = cache.size;
-        for (const key of Array.from(cache.keys())) {
-          if (size <= PRUNE_TARGET_SEGMENTS) break;
-          if (!activeSet.has(key)) {
-            cache.delete(key);
-            size -= 1;
-          }
-        }
-      });
-    }
+    // Runs after the batches above, so the count includes what they add.
+    this.background(() => {
+      for (const key of keysToPrune(Array.from(cache.keys()), activeKeys ?? [])) cache.delete(key);
+    });
   }
 
   // ---- Comments ------------------------------------------------------------------------------

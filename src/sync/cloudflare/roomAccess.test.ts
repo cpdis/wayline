@@ -128,8 +128,26 @@ describe('invite links', () => {
     expect(loadRoomAccess('room-three').editToken).toBeUndefined();
   });
 
-  it('view links are a plain query hint with no secret', () => {
-    expect(viewLinkFor(ROOM)).toBe(`https://wayline.run/r/${ROOM}?mode=view`);
+  it('view links are the room\'s view id as a plain path, fetched once per room', async () => {
+    const VIEW_ID = 'abcd-efgh-jkmn-pqrs';
+    const { deps, calls } = fakeServer(() => ({ body: { viewId: VIEW_ID } }));
+    expect(await viewLinkFor('room-view1', deps)).toBe(`https://wayline.run/r/${VIEW_ID}`);
+    expect(await viewLinkFor('room-view1', deps)).toBe(`https://wayline.run/r/${VIEW_ID}`);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ path: '/api/rooms/room-view1/viewlink', method: 'POST' });
+    expect(calls[0]?.headers.Authorization).toBeUndefined();
+  });
+
+  it('answers null for a view link the server could not give, and asks again next time', async () => {
+    let fail = true;
+    const { deps, calls } = fakeServer(() => (fail ? { status: 503, body: { error: 'nope' } } : { body: { viewId: 'abcd-efgh-jkmn-pqrs' } }));
+    expect(await viewLinkFor('room-view2', deps)).toBeNull();
+    fail = false;
+    expect(await viewLinkFor('room-view2', deps)).toBe('https://wayline.run/r/abcd-efgh-jkmn-pqrs');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('still honours the old ?mode=view hint', () => {
     expect(wantsViewMode('?mode=view')).toBe(true);
     expect(wantsViewMode('?mode=edit')).toBe(false);
     expect(wantsViewMode('')).toBe(false);

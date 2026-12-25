@@ -100,6 +100,12 @@ export interface PacePlanOptions {
   smoothingWindowMeters?: number;
   /** Integration grid spacing in meters. Default 5. */
   resolutionMeters?: number;
+  /**
+   * The route's distance as shown everywhere else (sum of the routed legs). The polyline's own
+   * length can differ by a fraction of a percent; when set, along-route distances are scaled to
+   * it so the pace card and the route stats show the same total.
+   */
+  totalMeters?: number;
 }
 
 export interface PaceSplit {
@@ -168,6 +174,12 @@ export function computePacePlan(
   }
 
   const path = buildRoutePath(coords);
+  const wanted = options.totalMeters;
+  if (wanted !== undefined && Number.isFinite(wanted) && wanted > 0 && path.totalMeters > 0) {
+    const k = wanted / path.totalMeters;
+    for (let i = 0; i < path.cum.length; i++) path.cum[i] = (path.cum[i] as number) * k;
+    path.totalMeters = wanted;
+  }
   const profile = buildGradeProfile(path, {
     resolutionMeters: options.resolutionMeters,
     windowMeters: options.smoothingWindowMeters,

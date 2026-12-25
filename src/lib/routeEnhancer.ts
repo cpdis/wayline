@@ -264,11 +264,16 @@ function insertPickedWaypoints(
   return next;
 }
 
+/**
+ * Nearby laneway / trail candidates from the Worker's /api/discover. `unavailable` means OSM data
+ * could not be fetched (both upstreams failed with nothing cached, or no API in local Vite dev), as
+ * opposed to a real answer with no matches. The browser never queries OSM services directly.
+ */
 async function fetchNearbyFeatures(
   kind: 'laneways' | 'trails',
   bbox: [number, number, number, number],
   signal?: AbortSignal
-): Promise<DiscoverCandidate[]> {
+): Promise<{ candidates: DiscoverCandidate[]; unavailable: boolean }> {
   try {
     const res = await fetch('/api/discover', {
       method: 'POST',
@@ -277,77 +282,16 @@ async function fetchNearbyFeatures(
       signal,
     });
     if (res.ok) {
-      const json = (await res.json()) as {
-        candidates?: DiscoverCandidate[];
-        fallback?: boolean;
-      };
-      // If serverless Overpass succeeded (even with 0 matches), trust it;
-      // only fall through to direct browser Overpass when serverless hit upstream throttling
-      if (!json.fallback) {
-        return json.candidates ?? [];
-      }
-    } else if (res.status !== 404 && res.status !== 405 && res.status < 500) {
-      return [];
+      const json = (await res.json()) as { candidates?: DiscoverCandidate[]; fallback?: boolean };
+      if (json.fallback) return { candidates: [], unavailable: true };
+      return { candidates: json.candidates ?? [], unavailable: false };
     }
+    // 404/405 = no API (plain Vite dev); 429 = our rate limit; 5xx = Worker trouble.
+    return { candidates: [], unavailable: true };
   } catch (err) {
     if (signal?.aborted) throw err;
+    return { candidates: [], unavailable: true };
   }
-
-  // Fallback for local Vite dev OR when Vercel egress IP is throttled by Overpass:
-  // query Overpass directly from the user's browser (CORS-enabled, residential IP)
-  const [s, w, n, e] = bbox.map((v) => v.toFixed(5));
-  const box = `${s},${w},${n},${e}`;
-  const query =
-    kind === 'laneways'
-      ? `[out:json][timeout:8];(way["highway"="service"]["service"="alley"](${box});way["highway"="footway"]["footway"!~"^(sidewalk|crossing|traffic_island)$"](${box});way["highway"~"^(steps|pedestrian)$"](${box}););out center 160;`
-      : `[out:json][timeout:8];(way["highway"~"^(path|track|bridleway)$"](${box});way["highway"="footway"]["surface"~"^(unpaved|dirt|gravel|fine_gravel|compacted|earth|ground|sand|grass|woodchips)$"](${box}););out center 160;`;
-
-  const directMirrors = [
-    'https://overpass-api.de/api/interpreter',
-    'https://overpass.private.coffee/api/interpreter',
-  ];
-
-  for (const endpoint of directMirrors) {
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-        body: `data=${encodeURIComponent(query)}`,
-        signal,
-      });
-      if (!res.ok) continue;
-      const json = (await res.json()) as {
-        elements?: Array<{
-          lat?: number;
-          lon?: number;
-          center?: { lat: number; lon: number };
-          tags?: Record<string, string>;
-        }>;
-      };
-      const out: DiscoverCandidate[] = [];
-      for (const el of json.elements ?? []) {
-        const lat = el.center?.lat ?? el.lat;
-        const lng = el.center?.lon ?? el.lon;
-        if (typeof lat !== 'number' || typeof lng !== 'number') continue;
-        const tags = el.tags ?? {};
-        if (tags.access === 'private' || tags.access === 'no' || tags.foot === 'private' || tags.foot === 'no') {
-          continue;
-        }
-        const isAlley = tags.service === 'alley';
-        out.push({
-          lng,
-          lat,
-          kind: isAlley ? 'laneway' : tags.highway || kind,
-          name: tags.name,
-          score: isAlley ? 10 : tags.highway === 'steps' ? 9 : 8,
-        });
-      }
-      return out;
-    } catch (err) {
-      if (signal?.aborted) throw err;
-    }
-  }
-  return [];
 }
 
 function samplePointAtDistance(
@@ -548,7 +492,7 @@ export async function enhanceRouteWaypoints(
     throw new Error('Route spans too wide an area for nearby feature discovery (max ~40 km box).');
   }
 
-  const rawCandidates = await fetchNearbyFeatures(mode, bbox, signal);
+  const { candidates: rawCandidates, unavailable } = await fetchNearbyFeatures(mode, bbox, signal);
 
   const minOffset = isLaneways ? 55 : 75;
   const maxOffset = isLaneways ? 340 : 500;
@@ -596,6 +540,9 @@ export async function enhanceRouteWaypoints(
         addedCount: 0,
         summary: 'Created "+ Laneways" variant using alley & cut-through routing',
       };
+    }
+    if (unavailable) {
+      throw new Error('Trail data is temporarily unavailable (OpenStreetMap services are busy). Try again in a minute.');
     }
     throw new Error('No mapped trails or unpaved paths found within 500m of this route.');
   }

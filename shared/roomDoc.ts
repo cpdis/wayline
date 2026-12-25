@@ -2,7 +2,7 @@
  * The Yjs document schema for a Wayline room, shared by the Durable Object and the SPA.
  *
  * Root types (1:1 with the former Liveblocks storage):
- *   meta          Y.Map    title, sport, defaultMode, chaosMode, preferLaneways, preferRoads
+ *   meta          Y.Map    title, sport, defaultMode, chaosMode, preferLaneways, preferRoads, routeLocked
  *   waypointOrder Y.Array  ordered waypoint ids of the Main route
  *   waypointsById Y.Map    Waypoint by id (whole-object last-writer-wins)
  *   variants      Y.Map    RouteVariant by id (whole-object last-writer-wins)
@@ -10,6 +10,7 @@
  *   segmentCache  Y.Map    SyncedRouteSegment by segment key
  */
 import * as Y from 'yjs';
+import { isValidWaypoint } from './roomRecords';
 import type {
   MapComment,
   RouteMeta,
@@ -28,6 +29,7 @@ export const ROOM_META_DEFAULTS: RouteMeta = {
   chaosMode: false,
   preferLaneways: false,
   preferRoads: false,
+  routeLocked: false,
 };
 
 export const SPORTS: readonly Sport[] = ['run', 'bike'];
@@ -85,6 +87,7 @@ export function readRoomMeta(meta: Y.Map<unknown>): RouteMeta {
     chaosMode: Boolean(meta.get('chaosMode')),
     preferLaneways: Boolean(meta.get('preferLaneways')),
     preferRoads: Boolean(meta.get('preferRoads')),
+    routeLocked: Boolean(meta.get('routeLocked')),
   };
 }
 
@@ -98,7 +101,7 @@ export function readMainWaypoints(roots: Pick<RoomRoots, 'waypointOrder' | 'wayp
   for (const id of roots.waypointOrder.toArray()) {
     if (typeof id !== 'string' || seen.has(id)) continue;
     const wp = roots.waypointsById.get(id);
-    if (!wp) continue;
+    if (!isValidWaypoint(wp)) continue;
     seen.add(id);
     out.push(wp);
   }
@@ -133,6 +136,7 @@ export function applyRoomJson(doc: Y.Doc, json: RoomDocJson, origin?: unknown): 
     roots.meta.set('chaosMode', json.chaosMode);
     roots.meta.set('preferLaneways', json.preferLaneways);
     roots.meta.set('preferRoads', json.preferRoads);
+    roots.meta.set('routeLocked', Boolean(json.routeLocked));
     for (const [id, wp] of Object.entries(json.waypointsById)) roots.waypointsById.set(id, wp);
     if (json.waypointOrder.length > 0) roots.waypointOrder.push(json.waypointOrder);
     for (const [id, variant] of Object.entries(json.variants)) roots.variants.set(id, variant);

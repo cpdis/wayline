@@ -224,7 +224,7 @@ describe('GET /api/me/entitlements', () => {
     expect(await res?.json()).toEqual({
       error: 'Sign in required',
       code: 'sign_in_required',
-      activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding Runner', interval: 'year' },
+      activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member', interval: 'year' },
     });
   });
 
@@ -243,7 +243,7 @@ describe('GET /api/me/entitlements', () => {
       cancelAtPeriodEnd: false,
       savedRouteLimit: 10,
       currentPeriodEnd: null,
-      activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding Runner', interval: 'year' },
+      activeOffer: { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member', interval: 'year' },
     });
   });
 

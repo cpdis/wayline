@@ -157,7 +157,21 @@ describe('meta actions', () => {
       chaosMode: true,
       preferLaneways: false,
       preferRoads: false,
+      routeLocked: false,
     });
+  });
+
+  it('route lock syncs in meta and is not undoable', () => {
+    const { c, snap } = setup();
+    c.addWaypoint(MAIN, 115.8, -31.9);
+    c.setRouteLocked(true);
+    expect(snap().meta.routeLocked).toBe(true);
+    c.undo();
+    // Undo took back the waypoint, not the lock.
+    expect(snap().meta.routeLocked).toBe(true);
+    expect(snap().mainWaypoints).toHaveLength(0);
+    c.setRouteLocked(false);
+    expect(snap().meta.routeLocked).toBe(false);
   });
 
   it('laneways and roads are mutually exclusive when enabled', () => {
@@ -172,6 +186,18 @@ describe('meta actions', () => {
 });
 
 describe('main-route waypoint actions', () => {
+  it('keepRouteSection drops the points outside the range as one undo step', () => {
+    const { c, snap } = setup();
+    for (let i = 0; i < 5; i++) c.addWaypoint(MAIN, i, i);
+    const ids = snap().mainWaypoints.map((w) => w.id);
+    c.keepRouteSection(MAIN, ids[2]!, ids[4]!);
+    expect(snap().mainWaypoints.map((w) => w.id)).toEqual(ids.slice(2));
+    c.undo();
+    expect(snap().mainWaypoints.map((w) => w.id)).toEqual(ids);
+    c.keepRouteSection(MAIN, ids[0]!, ids[1]!);
+    expect(snap().mainWaypoints.map((w) => w.id)).toEqual(ids.slice(0, 2));
+  });
+
   it('adds with the room default mode unless one is given', () => {
     const { c, snap } = setup();
     c.addWaypoint(MAIN, 1, 1);
@@ -487,6 +513,26 @@ describe('undo / redo', () => {
     expect(snap().mainWaypoints).toHaveLength(62);
   });
 
+  it('a batch inserted before a point is one undo step, and re-modes the leg into that point', () => {
+    const { c, snap } = setup();
+    for (const n of [1, 2]) c.addWaypoint(MAIN, n, n);
+    const [first] = snap().mainWaypoints;
+    const batch = [8, 9].map((n) => ({ lng: n, lat: n, mode: 'manual' as const }));
+    c.insertWaypoints(MAIN, first!.id, batch, 'direct');
+    expect(coords(snap().mainWaypoints)).toBe('8,8 9,9 1,1 2,2');
+    expect(snap().mainWaypoints.map((w) => w.modeFromPrev)).toEqual(['manual', 'manual', 'direct', 'trail']);
+    c.undo();
+    expect(coords(snap().mainWaypoints)).toBe('1,1 2,2');
+    expect(snap().mainWaypoints[0]!.modeFromPrev).toBe('trail');
+
+    c.createVariant(variant('var_a', 1));
+    const second = snap().variants[0]!.waypoints[1]!;
+    c.insertWaypoints('var_a', second.id, batch);
+    expect(coords(snap().variants[0]!.waypoints)).toBe('1,1 8,8 9,9 2,2 3,3');
+    c.insertWaypoints('var_a', 'gone', batch);
+    expect(snap().variants[0]!.waypoints).toHaveLength(5);
+  });
+
   it('default mode and segment caching never enter the undo stack', () => {
     const { c, snap } = setup();
     c.setDefaultMode('direct');
@@ -593,5 +639,27 @@ describe('convergence between two clients', () => {
     expect(a.snap().variants).toHaveLength(1);
     expect(b.snap().mainWaypoints).toHaveLength(1);
     expect(b.snap().meta.title).toBe('A');
+  });
+});
+
+describe('malformed records from another editor', () => {
+  it('are skipped when reading, so one bad record cannot break the room for everyone', () => {
+    const doc = new Y.Doc();
+    const c = new RoomDocController(doc);
+    const remote = new Y.Doc();
+    const roots = getRoomRoots(remote);
+    roots.comments.set('ok', { id: 'ok', lng: 1, lat: 2, resolved: false, createdAt: 1, messages: [] });
+    roots.comments.set('bad', { id: 'bad', lng: 1, lat: 2, resolved: false, createdAt: 2 } as never);
+    roots.variants.set('v', { id: 'v', name: 'x', waypoints: null } as never);
+    roots.waypointsById.set('w', { id: 'w', lng: 'east', lat: 1, modeFromPrev: 'trail' } as never);
+    roots.waypointOrder.push(['w']);
+    roots.segmentCache.set('s', { encodedPath: 42 } as never);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote));
+
+    const snap = c.getSnapshot();
+    expect(snap.comments.map((x) => x.id)).toEqual(['ok']);
+    expect(snap.variants).toEqual([]);
+    expect(snap.mainWaypoints).toEqual([]);
+    expect(snap.sharedSegments).toEqual({});
   });
 });

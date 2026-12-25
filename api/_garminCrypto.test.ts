@@ -152,6 +152,8 @@ describe('garminCrypto helpers', () => {
     expect(sanitizeReturnTo('//evil.example/phish')).toBe('/');
     expect(sanitizeReturnTo('https://evil.example/phish')).toBe('/');
     expect(sanitizeReturnTo('/\\evil.example')).toBe('/');
+    expect(sanitizeReturnTo('/.//evil.example/phish')).toBe('/');
+    expect(sanitizeReturnTo('/a/..//evil.example')).toBe('/');
     expect(sanitizeReturnTo('')).toBe('/');
   });
 });

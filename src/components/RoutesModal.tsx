@@ -1,16 +1,16 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { pointVerb } from '../lib/pointer';
 import type { User } from '@supabase/supabase-js';
 import {
-  Bike,
   Check,
-  Cloud,
   CloudOff,
   Copy,
   FileUp,
-  Footprints,
+  Folder,
   Link2,
   LogOut,
-  Mail,
+  MoreHorizontal,
   Pin,
   Plus,
   RefreshCw,
@@ -24,7 +24,6 @@ import type { DistanceUnit, Sport } from '../types/route';
 import {
   DEFAULT_LIBRARY_FILTER,
   MAX_FOLDER_LENGTH,
-  OTP_CODE_LENGTH,
   distanceBuckets,
   filterSavedRoutes,
   listFolders,
@@ -38,9 +37,14 @@ import { formatDistance, formatElevation } from '../lib/geo';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
+import { SignInForm } from './SignInForm';
+import { RouteThumb } from './RouteThumb';
 
 /** Per the plan's tier table, Duplicate is part of the Pro route library. Flip to make it free. */
-const DUPLICATE_IS_PRO = true;
+export const DUPLICATE_IS_PRO = true;
+
+/** Menu edge distance from the ⋯ button's centre: just clear of the dots, so it reads as theirs. */
+const MENU_OFFSET = 12;
 
 interface RoutesModalProps {
   open: boolean;
@@ -61,8 +65,8 @@ interface RoutesModalProps {
   libraryColumns: boolean;
   /** Omit to hide the Import entry point (view-only rooms, hosts without billing). */
   onImportFile?: (file: File) => void;
-  /** Omit to hide "Duplicate" (e.g. view-only rooms). Duplicates the current room. */
-  onDuplicateCurrent?: () => void;
+  /** Omit to hide "Duplicate". Copies the given route (opening it first if it isn't open). */
+  onDuplicateRoute?: (roomId: string) => void;
   onSendMagicLink: (email: string) => Promise<{ error: string | null }>;
   onVerifyEmailCode: (email: string, code: string) => Promise<{ error: string | null }>;
   onSignOut: () => Promise<void>;
@@ -87,27 +91,49 @@ export function RoutesModal({
   onSetRouteLibrary,
   libraryColumns,
   onImportFile,
-  onDuplicateCurrent,
+  onDuplicateRoute,
   onSendMagicLink,
   onVerifyEmailCode,
   onSignOut,
   onRefreshCloud,
   onNotify,
 }: RoutesModalProps) {
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  const [sentToEmail, setSentToEmail] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [codeStep, setCodeStep] = useState(false);
   const [filter, setFilter] = useState<RouteLibraryFilter>(DEFAULT_LIBRARY_FILTER);
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
+  const [menuRoomId, setMenuRoomId] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [menuPos, setMenuPos] = useState<React.CSSProperties>({});
+  // The row menu closes on any press outside it (and on Escape), like a native menu.
+  useEffect(() => {
+    if (!menuRoomId) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      if (t?.closest('.route-row-menu, .route-more-btn')) return;
+      setMenuRoomId(null);
+      setConfirmRemoveId(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setMenuRoomId(null);
+        setConfirmRemoveId(null);
+      }
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [menuRoomId]);
   const [folderDraft, setFolderDraft] = useState('');
   const [tagsDraft, setTagsDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Pro-only controls are hidden outright where this host has no billing (Vercel/Liveblocks,
   // an unconfigured Worker): there they could only open an upgrade prompt that cannot appear.
   const { isPro, savedRouteLimit, billingAvailable } = useBilling();
-  const showDuplicate = Boolean(onDuplicateCurrent) && (!DUPLICATE_IS_PRO || isPro || billingAvailable);
+  const showDuplicate = Boolean(onDuplicateRoute) && (!DUPLICATE_IS_PRO || isPro || billingAvailable);
   const showLibraryEditor = isPro || billingAvailable;
 
   const folders = useMemo(() => listFolders(routes), [routes]);
@@ -144,53 +170,14 @@ export function RoutesModal({
     onNotify(`Updated "${r.title}"`);
   };
 
-  const handleDuplicate = () => {
-    if (!onDuplicateCurrent) return;
+  const handleDuplicate = (roomId: string) => {
+    if (!onDuplicateRoute) return;
     if (DUPLICATE_IS_PRO && !isPro) {
       openUpgrade('route-library');
       return;
     }
-    onDuplicateCurrent();
+    onDuplicateRoute(roomId);
     onClose();
-  };
-
-  const handleSendLink = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setBusy(true);
-    try {
-      const res = await onSendMagicLink(email);
-      if (res.error) {
-        setAuthError(res.error);
-      } else {
-        const clean = email.trim().toLowerCase();
-        setSentToEmail(clean);
-        setCode('');
-        onNotify(`Sign-in code sent to ${clean}`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleVerifyCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!sentToEmail) return;
-    setAuthError(null);
-    setBusy(true);
-    try {
-      const res = await onVerifyEmailCode(sentToEmail, code);
-      if (res.error) {
-        setAuthError(res.error);
-      } else {
-        setSentToEmail(null);
-        setEmail('');
-        setCode('');
-        onNotify('Signed in — your saved routes are now synced!');
-      }
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleCopyRoomLink = async (roomId: string) => {
@@ -210,15 +197,15 @@ export function RoutesModal({
         style={{ maxWidth: 520 }}
         role="dialog"
         aria-modal="true"
-        aria-label="My Saved Routes"
+        aria-label="My routes"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Route size={17} style={{ color: 'var(--accent)' }} />
-            <h2>My Routes</h2>
+            <h2>My routes</h2>
             {routes.length > 0 && (
-              <span className="status-pill muted mono">{routes.length}</span>
+              <span className="status-pill muted mono routes-count">{routes.length}</span>
             )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -262,7 +249,9 @@ export function RoutesModal({
               }}
             >
               <Plus size={14} />
-              <span>New Route</span>
+              <span>
+                New<span className="hide-narrow"> route</span>
+              </span>
             </button>
             <button
               type="button"
@@ -277,152 +266,21 @@ export function RoutesModal({
 
         <div className="modal-body" style={{ gap: 14 }}>
           {/* Optional Passwordless Cloud Sync Card */}
-          {isCloudEnabled && (
+          {isCloudEnabled && !user && (
             <div className="sync-card">
               {authLoading ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
                   <div className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
                   <span style={{ color: 'var(--ink-500)' }}>Checking cloud sync…</span>
                 </div>
-              ) : user ? (
-                <div className="sync-signed-in-row">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <span
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 999,
-                        backgroundColor: 'var(--success)',
-                        boxShadow: '0 0 0 3px var(--success-soft)',
-                        flexShrink: 0,
-                      }}
-                    />
-                    <div style={{ minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          color: 'var(--ink-950)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {user.email}
-                      </div>
-                      <div className="field-hint">
-                        {syncing ? 'Syncing routes…' : 'Routes synced across your devices'}
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="hud-btn icon-only"
-                      style={{ width: 28, height: 28 }}
-                      onClick={() => void onRefreshCloud()}
-                      title="Refresh synced routes"
-                    >
-                      <RefreshCw size={13.5} className={syncing ? 'spin-icon' : ''} />
-                    </button>
-                    <button
-                      id="sign-out-btn"
-                      type="button"
-                      className="hud-btn"
-                      style={{ height: 28, padding: '0 8px', fontSize: 12 }}
-                      onClick={() => {
-                        void onSignOut();
-                        onNotify('Signed out — routes remain saved on this device');
-                      }}
-                    >
-                      <LogOut size={13} />
-                      <span>Sign out</span>
-                    </button>
-                  </div>
-                </div>
-              ) : sentToEmail ? (
-                <form onSubmit={handleVerifyCode} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, color: 'var(--ink-950)' }}>
-                      <Mail size={14} style={{ color: 'var(--accent)' }} />
-                      <span>Check {sentToEmail}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="hud-btn"
-                      style={{ height: 24, padding: '0 7px', fontSize: 11.5 }}
-                      onClick={() => {
-                        setSentToEmail(null);
-                        setAuthError(null);
-                      }}
-                    >
-                      Change
-                    </button>
-                  </div>
-                  <div className="field-hint">
-                    Enter the {OTP_CODE_LENGTH}-digit code from your email below:
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input
-                      id="otp-code-input"
-                      className="text-input mono"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={OTP_CODE_LENGTH}
-                      value={code}
-                      onChange={(e) => setCode(e.target.value)}
-                      placeholder={'12345678'.slice(0, OTP_CODE_LENGTH)}
-                      style={{ letterSpacing: '0.18em', fontWeight: 600 }}
-                    />
-                    <button
-                      id="verify-otp-btn"
-                      type="submit"
-                      className="hud-btn primary"
-                      style={{ height: 36, flexShrink: 0 }}
-                      disabled={busy || code.replace(/\s+/g, '').length < OTP_CODE_LENGTH}
-                    >
-                      <Check size={14} />
-                      <span>{busy ? 'Verifying…' : 'Verify'}</span>
-                    </button>
-                  </div>
-                  {authError && (
-                    <div style={{ fontSize: 12, color: 'var(--danger)' }}>{authError}</div>
-                  )}
-                </form>
-              ) : (
-                <form onSubmit={handleSendLink} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, color: 'var(--ink-950)' }}>
-                    <Cloud size={14} style={{ color: 'var(--accent)' }} />
-                    <span>Sync routes across phone &amp; desktop</span>
-                  </div>
-                  <div className="field-hint">
-                    No password needed — we&apos;ll email you an {OTP_CODE_LENGTH}-digit sign-in code.
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input
-                      id="magic-link-email-input"
-                      type="email"
-                      className="text-input"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      autoComplete="email"
-                    />
-                    <button
-                      id="send-magic-link-btn"
-                      type="submit"
-                      className="hud-btn primary"
-                      style={{ height: 36, flexShrink: 0 }}
-                      disabled={busy || !email.trim()}
-                    >
-                      <Mail size={14} />
-                      <span>{busy ? 'Sending…' : 'Send Code'}</span>
-                    </button>
-                  </div>
-                  {authError && (
-                    <div style={{ fontSize: 12, color: 'var(--danger)' }}>{authError}</div>
-                  )}
-                </form>
+              ) : user ? null : (
+                <SignInForm
+                  onSendMagicLink={onSendMagicLink}
+                  onVerifyEmailCode={onVerifyEmailCode}
+                  onNotify={onNotify}
+                  onCodeStepChange={setCodeStep}
+                  hint={!isPro ? `Free accounts sync up to ${savedRouteLimit ?? 10} routes.` : undefined}
+                />
               )}
             </div>
           )}
@@ -467,14 +325,14 @@ export function RoutesModal({
             </div>
           )}
 
-          {/* Saved Routes List */}
-          {routes.length === 0 ? (
+          {/* Saved Routes List (hidden while a sign-in code is being entered, to keep focus) */}
+          {codeStep && !user ? null : routes.length === 0 ? (
             <div className="info-box" style={{ textAlign: 'center', padding: '24px 16px' }}>
               <div style={{ fontWeight: 600, color: 'var(--ink-950)', marginBottom: 4 }}>
                 No saved routes yet
               </div>
               <div className="field-hint">
-                Tap two points on the map to start planning — Wayline automatically saves your
+                {pointVerb()} two points on the map to start planning — Wayline automatically saves your
                 routes here so you can work on them over time.
               </div>
             </div>
@@ -512,12 +370,14 @@ export function RoutesModal({
                           aria-selected={activeFolderKey === key}
                           aria-label={label}
                           className={`library-chip ${activeFolderKey === key ? 'active' : ''}`}
-                          onClick={() => setFilter((cur) => ({ ...cur, folder: f }))}
+                          onClick={(e) => {
+                            // Keep the chosen chip in view so the active filter is never off-screen.
+                            e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                            setFilter((cur) => ({ ...cur, folder: f }));
+                          }}
                         >
                           {f.kind === 'pinned' && <Pin size={11} />}
-                          <span className={f.kind === 'pinned' ? 'library-chip-label-optional' : undefined}>
-                            {label}
-                          </span>
+                          <span>{label}</span>
                         </button>
                       );
                     })}
@@ -551,13 +411,18 @@ export function RoutesModal({
                       ))}
                     </select>
                     {filtersActive && (
+                      <span className="library-result-count" role="status">
+                        {visibleRoutes.length} of {routes.length} routes
+                      </span>
+                    )}
+                    {filtersActive && (
                       <button
                         type="button"
                         className="hud-btn"
                         style={{ height: 28, padding: '0 8px', fontSize: 12 }}
                         onClick={() => setFilter(DEFAULT_LIBRARY_FILTER)}
                       >
-                        Clear
+                        Clear filters
                       </button>
                     )}
                   </div>
@@ -593,9 +458,7 @@ export function RoutesModal({
                             }
                           }}
                         >
-                          <div className="saved-route-icon">
-                            {r.sport === 'bike' ? <Bike size={15} /> : <Footprints size={15} />}
-                          </div>
+                          <RouteThumb shape={r.shape} sport={r.sport} />
 
                           <div className="saved-route-info">
                             <div className="saved-route-title-row">
@@ -613,8 +476,6 @@ export function RoutesModal({
                               <span>{formatDistance(r.distanceMeters, unit)}</span>
                               <span>·</span>
                               <span>↗ {formatElevation(r.ascentMeters, unit)}</span>
-                              <span>·</span>
-                              <span>{r.waypointCount} pts</span>
                               {r.updatedAt && (
                                 <>
                                   <span>·</span>
@@ -629,7 +490,12 @@ export function RoutesModal({
                                     Not synced
                                   </span>
                                 )}
-                                {r.folder && <span className="route-tag folder">{r.folder}</span>}
+                                {r.folder && (
+                                  <span className="route-tag folder" title="Folder">
+                                    <Folder size={11} aria-hidden="true" />
+                                    {r.folder}
+                                  </span>
+                                )}
                                 {r.tags.map((t) => (
                                   <span key={t} className="route-tag">
                                     #{t}
@@ -646,68 +512,110 @@ export function RoutesModal({
                           >
                             <button
                               type="button"
-                              className={`hud-btn icon-only ${r.pinned ? 'active-accent' : ''}`}
-                              style={{ width: 28, height: 28 }}
+                              className={`hud-btn icon-only route-pin-btn ${r.pinned ? 'pinned' : ''}`}
                               onClick={() => onTogglePin(r.roomId)}
                               title={r.pinned ? 'Unpin route' : 'Pin route to top'}
+                              aria-label={r.pinned ? 'Unpin route' : 'Pin route to top'}
+                              aria-pressed={r.pinned}
                             >
-                              <Pin size={13.5} />
-                            </button>
-                            {showLibraryEditor && (
-                              <button
-                                type="button"
-                                className={`hud-btn icon-only ${isEditing ? 'active-accent' : ''}`}
-                                style={{ width: 28, height: 28 }}
-                                disabled={isPro && !libraryColumns}
-                                onClick={() => (isEditing ? setEditingRoomId(null) : startEditing(r))}
-                                title={
-                                  isPro && !libraryColumns
-                                    ? 'Folders and tags are unavailable right now'
-                                    : isPro
-                                      ? 'Folder & tags'
-                                      : 'Folder & tags (Pro)'
-                                }
-                              >
-                                <Tags size={13.5} />
-                              </button>
-                            )}
-                            {isCurrent && showDuplicate && (
-                              <button
-                                id="duplicate-route-btn"
-                                type="button"
-                                className="hud-btn icon-only"
-                                style={{ width: 28, height: 28 }}
-                                onClick={handleDuplicate}
-                                title={
-                                  DUPLICATE_IS_PRO && !isPro
-                                    ? 'Duplicate route into a new room (Pro)'
-                                    : 'Duplicate route into a new room'
-                                }
-                              >
-                                <Copy size={13.5} />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="hud-btn icon-only"
-                              style={{ width: 28, height: 28 }}
-                              onClick={() => void handleCopyRoomLink(r.roomId)}
-                              title="Copy shareable route link"
-                            >
-                              <Link2 size={13.5} />
+                              <Pin size={14} />
                             </button>
                             <button
                               type="button"
-                              className="hud-btn icon-only danger"
-                              style={{ width: 28, height: 28 }}
-                              onClick={() => {
-                                onRemoveRoute(r.roomId);
-                                onNotify(`Removed "${r.title}" from saved list`);
+                              className={`hud-btn icon-only route-more-btn ${menuRoomId === r.roomId ? 'open' : ''}`}
+                              onClick={(e) => {
+                                setConfirmRemoveId(null);
+                                if (menuRoomId === r.roomId) {
+                                  setMenuRoomId(null);
+                                  return;
+                                }
+                                // Fixed to the viewport so the scrolling list cannot clip it; opens
+                                // upwards when the row is near the bottom of the screen.
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const right = Math.max(8, window.innerWidth - rect.right);
+                                setMenuPos(
+                                  window.innerHeight - rect.bottom < 230
+                                    ? { right, bottom: window.innerHeight - (rect.top + rect.height / 2) + MENU_OFFSET }
+                                    : { right, top: rect.top + rect.height / 2 + MENU_OFFSET }
+                                );
+                                setMenuRoomId(r.roomId);
                               }}
-                              title="Remove from saved routes"
+                              title="More actions"
+                              aria-label={`More actions for ${r.title}`}
+                              aria-haspopup="menu"
+                              aria-expanded={menuRoomId === r.roomId}
                             >
-                              <Trash2 size={13.5} />
+                              <MoreHorizontal size={16} />
                             </button>
+                            {/* In a portal: the row scales on :active (touch), and a transformed ancestor
+                                would make this fixed menu move under the finger mid-tap, so the tap landed
+                                on the row (opening the route) instead of the menu item. */}
+                            {menuRoomId === r.roomId && createPortal(
+                              <div className="route-row-menu" role="menu" style={menuPos}>
+                                {showLibraryEditor && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={isPro && !libraryColumns}
+                                    onClick={() => {
+                                      setMenuRoomId(null);
+                                      if (isEditing) setEditingRoomId(null);
+                                      else startEditing(r);
+                                    }}
+                                  >
+                                    <Tags size={14} />
+                                    <span>Folder &amp; tags</span>
+                                    {!isPro && <span className="pro-badge">PRO</span>}
+                                  </button>
+                                )}
+                                {showDuplicate && (
+                                  <button
+                                    id={isCurrent ? 'duplicate-route-btn' : undefined}
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setMenuRoomId(null);
+                                      handleDuplicate(r.roomId);
+                                    }}
+                                  >
+                                    <Copy size={14} />
+                                    <span>Duplicate</span>
+                                    {DUPLICATE_IS_PRO && !isPro && <span className="pro-badge">PRO</span>}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setMenuRoomId(null);
+                                    void handleCopyRoomLink(r.roomId);
+                                  }}
+                                >
+                                  <Link2 size={14} />
+                                  <span>Copy link</span>
+                                </button>
+                                <div className="route-row-menu-sep" />
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="danger"
+                                  onClick={() => {
+                                    if (confirmRemoveId !== r.roomId) {
+                                      setConfirmRemoveId(r.roomId);
+                                      return;
+                                    }
+                                    setMenuRoomId(null);
+                                    setConfirmRemoveId(null);
+                                    onRemoveRoute(r.roomId);
+                                    onNotify(`Removed "${r.title}" from saved list`);
+                                  }}
+                                >
+                                  <Trash2 size={14} />
+                                  <span>{confirmRemoveId === r.roomId ? `${pointVerb()} again to remove` : 'Remove from list'}</span>
+                                </button>
+                              </div>,
+                              document.body
+                            )}
                           </div>
                         </div>
 
@@ -768,9 +676,84 @@ export function RoutesModal({
                   })}
                 </div>
               )}
+              {routes.length <= 3 && !filtersActive && (
+                <div className="field-hint routes-few-hint">
+                  Every route you plan is saved here automatically.
+                  {onImportFile ? ' Drop a GPX file on the map to import one.' : ''}
+                </div>
+              )}
             </>
           )}
         </div>
+        {/* Signed in: who and how synced, one quiet line under the list. */}
+        {isCloudEnabled && user && !authLoading && (
+          <div className="modal-footer routes-account-footer">
+                <div className="sync-signed-in-row">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <span
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: 999,
+                        backgroundColor: 'var(--success)',
+                        boxShadow: '0 0 0 3px var(--success-soft)',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="sync-email-row">
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          color: 'var(--ink-950)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {user.email}
+                      </div>
+                      {billingAvailable && (
+                        <span className={`plan-chip ${isPro ? 'pro' : ''}`}>{isPro ? 'Pro' : 'Free'}</span>
+                      )}
+                      </div>
+                      <div className="field-hint">
+                        {syncing
+                          ? 'Syncing routes…'
+                          : !isPro && billingAvailable && savedRouteLimit !== null
+                            ? `${Math.min(routes.length - unsyncedCount, savedRouteLimit)} of ${savedRouteLimit} routes synced`
+                            : 'Routes synced across your devices'}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="hud-btn icon-only"
+                      style={{ width: 28, height: 28 }}
+                      onClick={() => void onRefreshCloud()}
+                      title="Refresh synced routes"
+                    >
+                      <RefreshCw size={13.5} className={syncing ? 'spin-icon' : ''} />
+                    </button>
+                    <button
+                      id="sign-out-btn"
+                      type="button"
+                      className="hud-btn"
+                      style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+                      onClick={() => {
+                        void onSignOut();
+                        onNotify('Signed out — routes remain saved on this device');
+                      }}
+                    >
+                      <LogOut size={13} />
+                      <span>Sign out</span>
+                    </button>
+                  </div>
+                </div>
+          </div>
+        )}
       </div>
     </div>
   );

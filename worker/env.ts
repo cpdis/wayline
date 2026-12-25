@@ -19,6 +19,8 @@ export interface Env {
   GARMIN_CLIENT_SECRET?: string;
   GARMIN_REDIRECT_URI?: string;
   GARMIN_TOKEN_SECRET?: string;
+  /** Address search on import (worker/geocode). Unset: search is unavailable, map picking still works. */
+  GEOAPIFY_API_KEY?: string;
   LIVEBLOCKS_SECRET_KEY?: string;
   MAPBOX_TOKEN?: string;
   POLAR_ACCESS_TOKEN?: string;
@@ -31,6 +33,17 @@ export interface Env {
   POLAR_WEBHOOK_SECRET?: string;
   ROOM_TICKET_SECRET?: string;
   STADIA_API_KEY?: string;
+  /** Comma-separated Wayline user ids allowed to connect Strava; empty = everyone (worker/strava/config.ts). */
+  STRAVA_ALLOWED_USER_IDS?: string;
+  STRAVA_CLIENT_ID?: string;
+  STRAVA_CLIENT_SECRET?: string;
+  /** "1" or "true" turns on the Strava runs layer (worker/strava). Default off. */
+  STRAVA_ENABLED?: string;
+  /** First-come cap on connected accounts outside STRAVA_ALLOWED_USER_IDS (worker/strava/config.ts). */
+  STRAVA_MAX_ATHLETES?: string;
+  STRAVA_REDIRECT_URI?: string;
+  STRAVA_TOKEN_SECRET?: string;
+  STRAVA_WEBHOOK_VERIFY_TOKEN?: string;
   SUPABASE_PUBLISHABLE_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   SUPABASE_URL?: string;

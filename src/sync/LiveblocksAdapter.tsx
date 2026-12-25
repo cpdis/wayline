@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RoomLoadingScreen } from '../components/RoomLoadingScreen';
 import { LiveList, LiveMap, type LiveObject, type Lson } from '@liveblocks/client';
 import {
   ClientSideSuspense,
@@ -17,6 +18,10 @@ import {
   useUpdateMyPresence,
 } from '@liveblocks/react/suspense';
 import '../liveblocks.config';
+import { RouteLockProvider } from './RouteLockProvider';
+import { reverseWaypoints } from '../lib/routeReverse';
+import { insertPointsBefore } from '../lib/insertPoints';
+import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
 import type {
   Collaborator,
   MapComment,
@@ -215,10 +220,11 @@ function LiveblocksBridge({
   const chaosMode = useStorage((root) => Boolean(root.chaosMode));
   const preferLaneways = useStorage((root) => Boolean(root.preferLaneways));
   const preferRoads = useStorage((root) => Boolean(root.preferRoads));
+  const routeLocked = useStorage((root) => Boolean(root.routeLocked));
 
   const meta: RouteMeta = useMemo(
-    () => ({ title, sport, defaultMode, chaosMode, preferLaneways, preferRoads }),
-    [title, sport, defaultMode, chaosMode, preferLaneways, preferRoads]
+    () => ({ title, sport, defaultMode, chaosMode, preferLaneways, preferRoads, routeLocked }),
+    [title, sport, defaultMode, chaosMode, preferLaneways, preferRoads, routeLocked]
   );
 
   // Return immutable storage objects with `shallow` equality so unrelated writes (like segmentCache)
@@ -341,6 +347,10 @@ function LiveblocksBridge({
   const setPreferRoads = useMutation(({ storage }, enabled: boolean) => {
     storage.set('preferRoads', enabled);
     if (enabled) storage.set('preferLaneways', false);
+  }, []);
+
+  const setRouteLocked = useMutation(({ storage }, locked: boolean) => {
+    storage.set('routeLocked', locked);
   }, []);
 
   const setChaosModeMut = useMutation(({ storage }, enabled: boolean) => {
@@ -530,6 +540,44 @@ function LiveblocksBridge({
     [appendWaypointsMut]
   );
 
+  const insertWaypointsMut = useMutation(
+    (
+      { storage },
+      variantId: string,
+      beforeId: string,
+      points: AppendWaypointInput[],
+      nextMode?: RoutingMode
+    ) => {
+      const makeId = () => createId('wp');
+      if (variantId === MAIN_VARIANT_ID) {
+        const byId = storage.get('waypointsById');
+        const order = ensureWaypointOrderList(storage);
+        const index = order.indexOf(beforeId);
+        const before = byId.get(beforeId);
+        if (index < 0 || !before) return;
+        const next = insertPointsBefore([before], beforeId, points, nextMode, makeId);
+        if (!next) return;
+        for (const wp of next) if (wp !== before) byId.set(wp.id, wp);
+        next.slice(0, -1).forEach((wp, i) => order.insert(wp.id, index + i));
+        return;
+      }
+
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      const next = insertPointsBefore(existing.waypoints, beforeId, points, nextMode, makeId);
+      if (next) varMap.set(variantId, { ...existing, waypoints: next });
+    },
+    []
+  );
+
+  const insertWaypoints = useCallback(
+    (beforeId: string, points: AppendWaypointInput[], nextMode?: RoutingMode) => {
+      insertWaypointsMut(activeVariantIdRef.current, beforeId, points, nextMode);
+    },
+    [insertWaypointsMut]
+  );
+
   const insertWaypointAtMut = useMutation(
     (
       { storage },
@@ -625,6 +673,39 @@ function LiveblocksBridge({
     [removeWaypointMut]
   );
 
+  const keepRouteSectionMut = useMutation(
+    ({ storage }, variantId: string, from: TrimEnd, to: TrimEnd) => {
+      if (variantId === MAIN_VARIANT_ID) {
+        const order = ensureWaypointOrderList(storage);
+        const byId = storage.get('waypointsById');
+        const ids = Array.from({ length: order.length }, (_, i) => order.get(i)).filter((v): v is string => typeof v === 'string');
+        const list = ids.map((id) => byId.get(id)).filter((w): w is Waypoint => Boolean(w));
+        if (list.length !== ids.length) return;
+        const kept = keepRouteRange(list, from, to, () => createId('wp'));
+        if (!kept) return;
+        const keep = new Set(kept.map((w) => w.id));
+        for (const id of ids) if (!keep.has(id)) byId.delete(id);
+        for (const wp of kept) if (!byId.has(wp.id)) byId.set(wp.id, wp);
+        for (let i = order.length - 1; i >= 0; i--) order.delete(i);
+        for (const wp of kept) order.push(wp.id);
+        return;
+      }
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      const kept = keepRouteRange(existing.waypoints, from, to, () => createId('wp'));
+      if (kept) varMap.set(variantId, { ...existing, waypoints: kept });
+    },
+    []
+  );
+
+  const keepRouteSection = useCallback(
+    (from: TrimEnd, to: TrimEnd) => {
+      keepRouteSectionMut(activeVariantIdRef.current, from, to);
+    },
+    [keepRouteSectionMut]
+  );
+
   const setWaypointModeMut = useMutation(
     ({ storage }, variantId: string, id: string, mode: RoutingMode) => {
       if (variantId === MAIN_VARIANT_ID) {
@@ -659,6 +740,14 @@ function LiveblocksBridge({
     if (variantId === MAIN_VARIANT_ID) {
       const order = ensureWaypointOrderList(storage);
       if (order.length < 2) return;
+      const map = storage.get('waypointsById');
+      const ids = Array.from({ length: order.length }, (_, i) => order.get(i)).filter((v): v is string => typeof v === 'string');
+      const list = ids.map((id) => map.get(id)).filter((w): w is Waypoint => Boolean(w));
+      if (list.length === order.length) {
+        for (const wp of reverseWaypoints(list)) {
+          if (map.get(wp.id)?.modeFromPrev !== wp.modeFromPrev) map.set(wp.id, wp);
+        }
+      }
       for (let i = 0; i < order.length - 1; i++) {
         order.move(order.length - 1, i);
       }
@@ -670,7 +759,7 @@ function LiveblocksBridge({
     if (!existing || existing.waypoints.length < 2) return;
     varMap.set(variantId, {
       ...existing,
-      waypoints: [...existing.waypoints].reverse(),
+      waypoints: reverseWaypoints(existing.waypoints),
     });
   }, []);
 
@@ -910,6 +999,9 @@ function LiveblocksBridge({
         ? 'reconnecting'
         : 'connecting';
 
+  // Route history lives in the Cloudflare room; this transport has none to restore from.
+  const restoreRouteVersion = useCallback(() => {}, []);
+
   const docValue: RoomDocumentContextValue = useMemo(
     () => ({
       roomId,
@@ -954,6 +1046,7 @@ function LiveblocksBridge({
       setDefaultMode,
       setPreferLaneways,
       setPreferRoads,
+      setRouteLocked,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -962,14 +1055,17 @@ function LiveblocksBridge({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -981,6 +1077,7 @@ function LiveblocksBridge({
       ...INERT_ROOM_VOTING_ACTIONS,
     }),
     [
+      setRouteLocked,
       updatePresence,
       setTitle,
       setSport,
@@ -995,14 +1092,17 @@ function LiveblocksBridge({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -1013,10 +1113,13 @@ function LiveblocksBridge({
     ]
   );
 
+
   return (
     <RoomPresenceStoreContext.Provider value={presenceStore}>
       <RoomActionsContext.Provider value={actionsValue}>
-        <RoomDocumentContext.Provider value={docValue}>{children}</RoomDocumentContext.Provider>
+        <RoomDocumentContext.Provider value={docValue}>
+          <RouteLockProvider locked={routeLocked}>{children}</RouteLockProvider>
+        </RoomDocumentContext.Provider>
       </RoomActionsContext.Provider>
     </RoomPresenceStoreContext.Provider>
   );
@@ -1081,6 +1184,7 @@ export function LiveblocksRoomShell({
         chaosMode: false,
         preferLaneways: false,
         preferRoads: false,
+        routeLocked: false,
         waypointOrder: new LiveList<Lson>([]),
         waypointsById: new LiveMap<string, Waypoint>(),
         variants: new LiveMap<string, RouteVariant>(),
@@ -1089,17 +1193,7 @@ export function LiveblocksRoomShell({
       })}
     >
       <ClientSideSuspense
-        fallback={
-          <div className="loading-screen">
-            <div className="loading-card">
-              <div className="spinner" />
-              <div>
-                <div className="loading-title">Connecting to Liveblocks Room…</div>
-                <div className="loading-sub">Room {roomId}</div>
-              </div>
-            </div>
-          </div>
-        }
+        fallback={<RoomLoadingScreen />}
       >
         <LiveblocksBridge roomId={roomId} profile={profile} onAuthError={onAuthError}>
           {children}

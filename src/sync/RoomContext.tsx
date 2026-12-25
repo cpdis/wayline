@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useSyncExternalStore } from 'react';
+import type { TrimEnd } from '../lib/routeTrim';
+import type { RouteVersionSnapshot } from '../../shared/routeHistory';
 import type {
   ActiveTool,
   Collaborator,
@@ -180,6 +182,7 @@ export type RoomAccessFailure =
   | 'not_owner'
   | 'creator_secret_required'
   | 'lock_to_claim'
+  | 'not_sole_editor'
   | 'locking_unavailable'
   | 'room_not_found'
   | 'rate_limited'
@@ -194,8 +197,8 @@ export interface RoomAccessActions {
   /** Makes the room view-only for guests. Claims ownership when the caller is entitled to. */
   lockRoom: () => Promise<RoomAccessOutcome>;
   unlockRoom: () => Promise<RoomAccessOutcome>;
-  /** `/r/<id>?mode=view`: opens the room read-only by choice. Null when unsupported. */
-  getViewLink: () => string | null;
+  /** `/r/<viewId>`: a read-only link that does not reveal the room id. Null when unsupported or unavailable. */
+  getViewLink: () => Promise<string | null>;
   /** The co-edit invite (`/r/<id>#edit=<token>`). `reset` replaces it and cuts off the old link. */
   getEditInviteLink: (options?: { reset?: boolean }) => Promise<RoomAccessOutcome<{ url: string }>>;
   /** Gives the room up: unlocked, no owner, invite revoked. */
@@ -220,7 +223,7 @@ const unsupported = async (): Promise<RoomAccessOutcome<never>> => ({
 export const INERT_ROOM_ACCESS_ACTIONS: RoomAccessActions = {
   lockRoom: unsupported,
   unlockRoom: unsupported,
-  getViewLink: () => null,
+  getViewLink: async () => null,
   getEditInviteLink: unsupported,
   releaseRoomOwnership: unsupported,
 };
@@ -306,6 +309,8 @@ export interface RoomActionsContextValue extends RoomAccessActions, RoomVotingAc
   setChaosMode: (enabled: boolean) => void;
   setPreferLaneways: (enabled: boolean) => void;
   setPreferRoads: (enabled: boolean) => void;
+  /** Route lock (src/sync/routeLock.ts): freezes the route for everyone in the room. */
+  setRouteLocked: (locked: boolean) => void;
 
   setActiveVariantId: (id: string) => void;
   createVariant: (
@@ -324,14 +329,30 @@ export interface RoomActionsContextValue extends RoomAccessActions, RoomVotingAc
    * separate `addWaypoint` calls would mean N undo steps (and overflow the Local 40-step history).
    */
   appendWaypoints: (points: AppendWaypointInput[]) => void;
+  /**
+   * Same, but placed before the point `beforeId` of the active route. `nextMode` replaces the mode
+   * of the leg into that point, which now starts at the last inserted one. Does nothing when the
+   * point no longer exists.
+   */
+  insertWaypoints: (beforeId: string, points: AppendWaypointInput[], nextMode?: RoutingMode) => void;
   insertWaypointAt: (index: number, lng: number, lat: number, mode?: RoutingMode) => void;
   moveWaypoint: (id: string, lng: number, lat: number) => void;
   removeWaypoint: (id: string) => void;
+  /**
+   * Trim the active route to the stretch between two ends, as one undo step. An end is a point id
+   * or a cut inside a leg, which becomes a new point (lib/routeTrim.ts).
+   */
+  keepRouteSection: (from: TrimEnd, to: TrimEnd) => void;
   setWaypointMode: (id: string, mode: RoutingMode) => void;
   reverseRoute: () => void;
   makeOutAndBack: () => void;
   closeLoop: () => void;
   clearRoute: () => void;
+  /**
+   * Puts Main back to a route-history version as one undoable edit (Cloudflare rooms only; the
+   * other transports have no history and ignore it).
+   */
+  restoreRouteVersion: (snapshot: RouteVersionSnapshot) => void;
 
   cacheSegments: (segments: RouteSegment[], activeKeys?: string[]) => void;
 

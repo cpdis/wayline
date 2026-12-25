@@ -42,7 +42,7 @@ export function polarCustomer(overrides: Json = {}): Json {
   };
 }
 
-/** An active annual Founding Runner subscription, one minute after checkout. */
+/** An active annual Founding member subscription, one minute after checkout. */
 export function polarSubscription(overrides: Json = {}): Json {
   return {
     id: SUBSCRIPTION_ID,
@@ -74,7 +74,7 @@ export function polarSubscription(overrides: Json = {}): Json {
     customer_cancellation_comment: null,
     metadata: { user_id: USER_ID },
     customer: polarCustomer(),
-    product: { id: FOUNDING_PRODUCT, name: 'Wayline Pro (Founding Runner)' },
+    product: { id: FOUNDING_PRODUCT, name: 'Wayline Pro (Founding member)' },
     discount: null,
     prices: [],
     meters: [],

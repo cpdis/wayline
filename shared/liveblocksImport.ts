@@ -180,6 +180,7 @@ export function normalizeLiveblocksStorage(raw: unknown): RoomDocJson {
     chaosMode: Boolean(root.chaosMode),
     preferLaneways: Boolean(root.preferLaneways),
     preferRoads: Boolean(root.preferRoads),
+    routeLocked: Boolean(root.routeLocked),
     waypointOrder,
     waypointsById,
     variants: mapRecord(root.variants, toVariant),

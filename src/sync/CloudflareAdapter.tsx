@@ -1,3 +1,5 @@
+import { RoomLoadingScreen } from '../components/RoomLoadingScreen';
+import type { RouteVersionSnapshot } from '../../shared/routeHistory';
 import React, {
   useCallback,
   useEffect,
@@ -16,6 +18,7 @@ import type {
   UserProfile,
   Waypoint,
 } from '../types/route';
+import type { TrimEnd } from '../lib/routeTrim';
 import { createId } from '../lib/config';
 import { serializeSegment } from '../lib/routing';
 import { useEntitlements } from '../lib/entitlements';
@@ -45,6 +48,7 @@ import {
 import { toAvatarRef } from '../../shared/avatar';
 import { createAuthReconnectGate } from './cloudflare/authReconnect';
 import { guardMutations } from './cloudflare/guardMutations';
+import { RouteLockProvider } from './RouteLockProvider';
 import { createRoomSession, type RoomSession } from './cloudflare/roomSession';
 
 /** What the last ticket said about this connection (not rendered, so kept in a ref). */
@@ -68,20 +72,6 @@ interface CloudflareRoomShellProps {
   roomId: string;
   profile: UserProfile;
   children: React.ReactNode;
-}
-
-function RoomLoadingScreen({ roomId }: { roomId: string }) {
-  return (
-    <div className="loading-screen">
-      <div className="loading-card">
-        <div className="spinner" />
-        <div>
-          <div className="loading-title">Connecting to live room…</div>
-          <div className="loading-sub">Room {roomId}</div>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -198,6 +188,8 @@ function CloudflareBridge({
     return variants.find((v) => v.id === selectedVariantId) ?? null;
   }, [meta.chaosMode, selectedVariantId, variants]);
 
+  const routeLocked = meta.routeLocked;
+
   const activeVariantId = activeVariant ? activeVariant.id : MAIN_VARIANT_ID;
   const activeVariantIdRef = useRef(activeVariantId);
 
@@ -243,6 +235,11 @@ function CloudflareBridge({
   );
   const setPreferRoads = useCallback(
     (enabled: boolean) => controller.setPreferRoads(enabled),
+    [controller]
+  );
+
+  const setRouteLocked = useCallback(
+    (nextLocked: boolean) => controller.setRouteLocked(nextLocked),
     [controller]
   );
 
@@ -324,6 +321,11 @@ function CloudflareBridge({
     (points: AppendWaypointInput[]) => controller.appendWaypoints(activeVariantIdRef.current, points),
     [controller]
   );
+  const insertWaypoints = useCallback(
+    (beforeId: string, points: AppendWaypointInput[], nextMode?: RoutingMode) =>
+      controller.insertWaypoints(activeVariantIdRef.current, beforeId, points, nextMode),
+    [controller]
+  );
   const insertWaypointAt = useCallback(
     (index: number, lng: number, lat: number, mode?: RoutingMode) =>
       controller.insertWaypointAt(activeVariantIdRef.current, index, lng, lat, mode),
@@ -336,6 +338,10 @@ function CloudflareBridge({
   );
   const removeWaypoint = useCallback(
     (id: string) => controller.removeWaypoint(activeVariantIdRef.current, id),
+    [controller]
+  );
+  const keepRouteSection = useCallback(
+    (from: TrimEnd, to: TrimEnd) => controller.keepRouteSection(activeVariantIdRef.current, from, to),
     [controller]
   );
   const setWaypointMode = useCallback(
@@ -353,6 +359,10 @@ function CloudflareBridge({
   );
   const closeLoop = useCallback(() => controller.closeLoop(activeVariantIdRef.current), [controller]);
   const clearRoute = useCallback(() => controller.clearRoute(activeVariantIdRef.current), [controller]);
+  const restoreRouteVersion = useCallback(
+    (version: RouteVersionSnapshot) => controller.restoreMainRoute(version),
+    [controller]
+  );
 
   const cacheSegments = useCallback(
     (segments: RouteSegment[], activeKeys?: string[]) => {
@@ -463,6 +473,7 @@ function CloudflareBridge({
       setDefaultMode,
       setPreferLaneways,
       setPreferRoads,
+      setRouteLocked,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -471,14 +482,17 @@ function CloudflareBridge({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -499,6 +513,7 @@ function CloudflareBridge({
       setDefaultMode,
       setPreferLaneways,
       setPreferRoads,
+      setRouteLocked,
       setChaosMode,
       setActiveVariantId,
       createVariant,
@@ -507,14 +522,17 @@ function CloudflareBridge({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -528,7 +546,9 @@ function CloudflareBridge({
   return (
     <RoomPresenceStoreContext.Provider value={presenceStore}>
       <RoomActionsContext.Provider value={actionsValue}>
-        <RoomDocumentContext.Provider value={docValue}>{children}</RoomDocumentContext.Provider>
+        <RoomDocumentContext.Provider value={docValue}>
+          <RouteLockProvider locked={routeLocked}>{children}</RouteLockProvider>
+        </RoomDocumentContext.Provider>
       </RoomActionsContext.Provider>
     </RoomPresenceStoreContext.Provider>
   );
@@ -555,7 +575,7 @@ function SessionGate({
     // Handled by the app's SyncErrorBoundary, like a Liveblocks connection failure.
     throw new Error(status.fatalError);
   }
-  if (!status.synced) return <RoomLoadingScreen roomId={roomId} />;
+  if (!status.synced) return <RoomLoadingScreen />;
   return (
     <CloudflareBridge
       roomId={roomId}
@@ -660,7 +680,7 @@ export function CloudflareRoomShell({ roomId, profile, children }: CloudflareRoo
     };
   }, [roomId]);
 
-  if (!session) return <RoomLoadingScreen roomId={roomId} />;
+  if (!session) return <RoomLoadingScreen />;
   return (
     <SessionGate
       roomId={roomId}

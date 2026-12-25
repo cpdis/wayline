@@ -238,6 +238,8 @@ export function sanitizeReturnTo(raw: string | null | undefined): string {
   try {
     const parsed = new URL(trimmed, 'https://wayline.run');
     if (parsed.origin !== 'https://wayline.run') return '/';
+    // Dot segments can collapse to a protocol-relative path: "/.//evil.example" → "//evil.example".
+    if (parsed.pathname.startsWith('//')) return '/';
     return `${parsed.pathname}${parsed.search}`;
   } catch {
     return '/';

@@ -27,6 +27,7 @@ const META: RouteMeta = {
   chaosMode: false,
   preferLaneways: false,
   preferRoads: false,
+  routeLocked: false,
 };
 
 function seg(coords: [number, number, number][], key: string): RouteSegment {

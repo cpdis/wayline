@@ -6,6 +6,7 @@
  * told a user id that came from a verified JWT and a Pro flag that came from the entitlement
  * lookup; it never sees request headers, and nothing in a request body is treated as identity.
  */
+import { readTextCapped } from '../../api/_body';
 import { ROOM_TICKET_TTL_MS } from '../../shared/protocol';
 import { checkRateLimit, isAllowedOrigin } from '../lib/guard';
 import { anonymousUserId, ticketSecret, type RoomEnv } from './access';
@@ -32,6 +33,8 @@ export interface RoomAccessProbe {
   state: RoomLockState;
   /** Generation of the presented edit token when it is the current one, else null. */
   tokenGen: number | null;
+  /** Asked with `presentUserId`: that verified user has a socket open in the room right now. */
+  present?: boolean;
 }
 
 /** What the room answers to POST /owner on success. */
@@ -60,6 +63,8 @@ export interface TicketResponse extends RoomAccessView {
   roomIsNew: boolean;
   /** An edit token was presented but is not (or no longer) the room's invite: forget it. */
   editTokenRejected: boolean;
+  /** Opened through a read-only link: view only, whatever the room's lock state. */
+  viewLink: boolean;
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -83,13 +88,8 @@ async function guard(request: Request, key: string, perMinute: number): Promise<
 
 /** Reads a small JSON object body. An empty body is an empty object; anything else malformed is null. */
 async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await request.text();
-  } catch {
-    return null;
-  }
-  if (raw.length > MAX_BODY_CHARS) return null;
+  const raw = await readTextCapped(request, MAX_BODY_CHARS);
+  if (raw === null) return null;
   if (raw.trim() === '') return {};
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -124,7 +124,12 @@ export async function handleTicket(
   env: RoomEnv,
   roomId: string,
   room: DurableObjectStub,
-  identity: RoomIdentity
+  identity: RoomIdentity,
+  /**
+   * Opened through a read-only link (viewLinks.ts): the ticket is bound to the view id, not the
+   * room id, the role is always view, and nothing from the room's own id or owner state leaks.
+   */
+  viewLink: { viewId: string } | null = null
 ): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST');
   const denied = await guard(request, 'room-ticket', 120);
@@ -148,15 +153,17 @@ export async function handleTicket(
   const facts = {
     userId: user ? user.userId : anonymousUserId(body.uid),
     verified: user !== null,
-    tokenGen,
-    viewOnly: body.mode === 'view',
+    tokenGen: viewLink ? null : tokenGen,
+    viewOnly: viewLink !== null || body.mode === 'view',
   };
-  const grant = decideSocketRole(state, facts);
+  const decided = decideSocketRole(state, facts);
+  const grant = viewLink ? { role: 'view' as const, isOwner: false } : decided;
 
   let ticket: string | null = null;
   if (secret) {
-    const creatorHash = !initialized && creatorSecret ? await sha256Hex(creatorSecret) : null;
-    ticket = await signTicket(newTicketClaims({ roomId, ...facts, ...grant, creatorHash }), secret);
+    const creatorHash = !viewLink && !initialized && creatorSecret ? await sha256Hex(creatorSecret) : null;
+    const ticketRoomId = viewLink ? viewLink.viewId : roomId;
+    ticket = await signTicket(newTicketClaims({ roomId: ticketRoomId, ...facts, ...grant, creatorHash }), secret);
   }
 
   const response: TicketResponse = {
@@ -166,10 +173,32 @@ export async function handleTicket(
     userId: facts.userId,
     role: grant.role,
     signedIn: user !== null,
-    roomIsNew: !initialized,
-    editTokenRejected: editToken !== null && tokenGen === null && secret !== '',
+    roomIsNew: !viewLink && !initialized,
+    editTokenRejected: !viewLink && editToken !== null && tokenGen === null && secret !== '',
+    viewLink: viewLink !== null,
   };
   return json(response);
+}
+
+/**
+ * POST /api/rooms/:id/viewlink → `{ viewId }`: the room's read-only link id, minted on first use.
+ * Anyone who can open the room may ask, as anyone could copy the old `?mode=view` link: a view id
+ * grants less than the room id it is asked with. Asked through a view id, it answers that id.
+ */
+export async function handleViewLink(
+  request: Request,
+  roomId: string,
+  room: DurableObjectStub,
+  viaViewId: string | null
+): Promise<Response> {
+  if (request.method !== 'POST') return methodNotAllowed('POST');
+  const denied = await guard(request, 'room-viewlink', 30);
+  if (denied) return denied;
+  if (viaViewId) return json({ viewId: viaViewId });
+  const res = await askRoom<{ viewId?: string; error?: string; code?: string }>(room, 'viewlink', roomId, {});
+  if (res.status === 200 && typeof res.body.viewId === 'string') return json({ viewId: res.body.viewId });
+  if (res.status === 404) return json({ error: 'Room not found', code: 'room_not_found' }, 404);
+  return json({ error: 'Could not create a view link' }, 503, { 'Retry-After': '5' });
 }
 
 export async function handleAccess(
@@ -286,4 +315,45 @@ export async function handleVoting(
 
 export function ownerActionFromPath(segment: string): OwnerAction | null {
   return isOwnerAction(segment) ? segment : null;
+}
+
+/**
+ * GET  /api/rooms/:id/history             the room's versions, newest first
+ * GET  /api/rooms/:id/history?version=N   one version's snapshot
+ * POST /api/rooms/:id/history {restore:N} keep the current route as a version and mark the next
+ *                                         edit session as a restore of N (the client then writes it)
+ * Reading needs nothing beyond the room (or view) id, like opening the room read-only does.
+ */
+export async function handleHistory(
+  request: Request,
+  roomId: string,
+  room: DurableObjectStub,
+  viaViewLink: boolean
+): Promise<Response> {
+  if (request.method === 'GET') {
+    const denied = await guard(request, 'room-history', 60);
+    if (denied) return denied;
+    const raw = new URL(request.url).searchParams.get('version');
+    if (raw === null) {
+      const res = await askRoom<Record<string, unknown>>(room, 'history', roomId, { action: 'list' });
+      return json(res.body, res.status);
+    }
+    const id = Number(raw);
+    if (!Number.isSafeInteger(id) || id <= 0) return json({ error: 'Invalid version' }, 400);
+    const res = await askRoom<Record<string, unknown>>(room, 'history', roomId, { action: 'get', id });
+    return json(res.body, res.status);
+  }
+  if (request.method === 'POST') {
+    if (viaViewLink) return json({ error: 'This is a view-only link.', code: 'not_owner' }, 403);
+    const denied = await guard(request, 'room-history-restore', 10);
+    if (denied) return denied;
+    const body = await readJsonObject(request);
+    const id = body?.restore;
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+      return json({ error: 'Invalid restore request' }, 400);
+    }
+    const res = await askRoom<Record<string, unknown>>(room, 'history', roomId, { action: 'before-restore', id });
+    return json(res.body, res.status);
+  }
+  return methodNotAllowed('GET, POST');
 }

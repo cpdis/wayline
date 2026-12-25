@@ -1,4 +1,8 @@
+import { keysToPrune } from '../../shared/segmentCachePolicy';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { reverseWaypoints } from '../lib/routeReverse';
+import { insertPointsBefore } from '../lib/insertPoints';
+import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
 import type {
   Collaborator,
   MapComment,
@@ -14,6 +18,7 @@ import type {
 } from '../types/route';
 import { toAvatarRef } from '../../shared/avatar';
 import { createId } from '../lib/config';
+import { RouteLockProvider } from './RouteLockProvider';
 import {
   createPresenceStore,
   MAIN_VARIANT_ID,
@@ -54,6 +59,7 @@ const DEFAULT_DOC: LocalDocState = {
     chaosMode: false,
     preferLaneways: false,
     preferRoads: false,
+    routeLocked: false,
   },
   waypoints: [],
   variants: [],
@@ -74,6 +80,7 @@ function loadRoomDoc(roomId: string): LocalDocState {
           chaosMode: Boolean(parsed.meta?.chaosMode),
           preferLaneways: Boolean(parsed.meta?.preferLaneways),
           preferRoads: Boolean(parsed.meta?.preferRoads),
+          routeLocked: Boolean(parsed.meta?.routeLocked),
         },
         waypoints: Array.isArray(parsed.waypoints) ? parsed.waypoints : [],
         variants: Array.isArray(parsed.variants) ? parsed.variants : [],
@@ -169,6 +176,8 @@ export function LocalRoomShell({
     if (doc.meta.chaosMode || selectedVariantId === MAIN_VARIANT_ID) return null;
     return doc.variants.find((v) => v.id === selectedVariantId) ?? null;
   }, [doc.meta.chaosMode, doc.variants, selectedVariantId]);
+
+  const routeLocked = doc.meta.routeLocked;
 
   const activeVariantId = activeVariant ? activeVariant.id : MAIN_VARIANT_ID;
   const activeVariantIdRef = useRef(activeVariantId);
@@ -464,6 +473,14 @@ export function LocalRoomShell({
     [commitDoc]
   );
 
+  /** Not undoable: undo must never re-lock (or unlock) the route. */
+  const setRouteLocked = useCallback(
+    (locked: boolean) => {
+      commitDoc((d) => ({ ...d, meta: { ...d.meta, routeLocked: locked }, updatedAt: Date.now() }), false);
+    },
+    [commitDoc]
+  );
+
   const setChaosMode = useCallback(
     (chaosMode: boolean) => {
       commitDoc((d) => ({ ...d, meta: { ...d.meta, chaosMode }, updatedAt: Date.now() }));
@@ -588,6 +605,15 @@ export function LocalRoomShell({
     [updateTargetWaypoints]
   );
 
+  const insertWaypoints = useCallback(
+    (beforeId: string, points: AppendWaypointInput[], nextMode?: RoutingMode) => {
+      updateTargetWaypoints(
+        (list) => insertPointsBefore(list, beforeId, points, nextMode, () => createId('wp')) ?? list
+      );
+    },
+    [updateTargetWaypoints]
+  );
+
   const insertWaypointAt = useCallback(
     (index: number, lng: number, lat: number, mode?: RoutingMode) => {
       updateTargetWaypoints((list, d) => {
@@ -621,6 +647,13 @@ export function LocalRoomShell({
     [updateTargetWaypoints]
   );
 
+  const keepRouteSection = useCallback(
+    (from: TrimEnd, to: TrimEnd) => {
+      updateTargetWaypoints((list) => keepRouteRange(list, from, to, () => createId('wp')) ?? list);
+    },
+    [updateTargetWaypoints]
+  );
+
   const setWaypointMode = useCallback(
     (id: string, mode: RoutingMode) => {
       updateTargetWaypoints((list) =>
@@ -631,7 +664,7 @@ export function LocalRoomShell({
   );
 
   const reverseRoute = useCallback(() => {
-    updateTargetWaypoints((list) => (list.length < 2 ? list : [...list].reverse()));
+    updateTargetWaypoints((list) => (list.length < 2 ? list : reverseWaypoints(list)));
   }, [updateTargetWaypoints]);
 
   const makeOutAndBack = useCallback(() => {
@@ -802,18 +835,7 @@ export function LocalRoomShell({
         }
       }
       if (!changed) return prev;
-      const keys = Object.keys(next);
-      if (keys.length > 140) {
-        const activeSet = new Set(activeKeys ?? []);
-        let size = keys.length;
-        for (const k of keys) {
-          if (size <= 100) break;
-          if (!activeSet.has(k)) {
-            delete next[k];
-            size--;
-          }
-        }
-      }
+      for (const k of keysToPrune(Object.keys(next), activeKeys ?? [])) delete next[k];
       return next;
     });
     channelRef.current?.postMessage({
@@ -824,6 +846,9 @@ export function LocalRoomShell({
   }, []);
 
   const waypoints = activeVariant ? activeVariant.waypoints : doc.waypoints;
+
+  // Route history lives in the Cloudflare room; this transport has none to restore from.
+  const restoreRouteVersion = useCallback(() => {}, []);
 
   const docValue: RoomDocumentContextValue = useMemo(
     () => ({
@@ -861,6 +886,7 @@ export function LocalRoomShell({
   const actionsValue: RoomActionsContextValue = useMemo(
     () => ({
       updatePresence,
+      setRouteLocked,
       setTitle,
       setSport,
       setDefaultMode,
@@ -874,14 +900,17 @@ export function LocalRoomShell({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -893,6 +922,7 @@ export function LocalRoomShell({
       ...INERT_ROOM_VOTING_ACTIONS,
     }),
     [
+      setRouteLocked,
       updatePresence,
       setTitle,
       setSport,
@@ -907,14 +937,17 @@ export function LocalRoomShell({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       reverseRoute,
       makeOutAndBack,
       closeLoop,
       clearRoute,
+      restoreRouteVersion,
       cacheSegments,
       addComment,
       replyComment,
@@ -925,10 +958,13 @@ export function LocalRoomShell({
     ]
   );
 
+
   return (
     <RoomPresenceStoreContext.Provider value={presenceStore}>
       <RoomActionsContext.Provider value={actionsValue}>
-        <RoomDocumentContext.Provider value={docValue}>{children}</RoomDocumentContext.Provider>
+        <RoomDocumentContext.Provider value={docValue}>
+          <RouteLockProvider locked={routeLocked}>{children}</RouteLockProvider>
+        </RoomDocumentContext.Provider>
       </RoomActionsContext.Provider>
     </RoomPresenceStoreContext.Provider>
   );

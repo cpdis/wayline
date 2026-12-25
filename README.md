@@ -42,7 +42,8 @@ Wayline is moving from Vercel + Liveblocks to a single Cloudflare Worker (static
 
 | Secret | Used by |
 |---|---|
-| `STADIA_API_KEY` | `/api/route`, `/api/elevation` (falls back to public Valhalla) |
+| `STADIA_API_KEY` | `/api/route`, `/api/elevation` (falls back to public Valhalla, at most one call a second across the site) |
+| `GEOAPIFY_API_KEY` | `/api/geocode`, address search when importing a file (Geoapify free plan; unset: search is unavailable) |
 | `MAPBOX_TOKEN` | `/api/og` map background |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | `/api/preview`, `/api/og`, room-meta link previews |
 | `GARMIN_CLIENT_ID`, `GARMIN_CLIENT_SECRET` | `/api/garmin/*` |
@@ -67,6 +68,20 @@ Notes:
 - `/api/og` rasterises with `satori/standalone` + `@resvg/resvg-wasm` and needs more CPU than the Free plan's 10 ms, so production needs Workers Paid. Rendered PNGs are cached in `caches.default` per room and preview version.
 - Security headers come from `public/_headers` for static assets and from `worker/lib/headers.ts` for Worker responses.
 - `www.wayline.run` requests that reach the Worker are redirected to the apex. Static assets on `www` are served before the Worker runs, so also add a zone Redirect Rule for `www.wayline.run` → `https://wayline.run` (301, preserve path and query string).
+
+## Agent access
+
+`worker/agents/` makes wayline.run usable by AI agents (checked with https://isitagentready.com):
+
+| Path | What |
+|---|---|
+| `/mcp` | Public MCP server (Streamable HTTP, stateless JSON, no auth). Tool `plan_route` goes through `/api/route`, so it shares its per-IP rate limit (20/min for non-browser callers) and Stadia → FOSSGIS fallback |
+| `/` with `Accept: text/markdown`, `/index.md` | Markdown home page; HTML `/` carries an RFC 8288 `Link` header to the documents below |
+| `/llms.txt` | llms.txt summary |
+| `/.well-known/api-catalog`, `/.well-known/mcp/server-card.json`, `/.well-known/ai-catalog.json`, `/.well-known/agent-skills/index.json` (+ `SKILL.md`), `/.well-known/security.txt` | Discovery documents; any other `/.well-known/*` path is a real 404 |
+| `public/robots.txt`, `public/sitemap.xml` | Crawl rules with Content Signals; AI crawlers kept out of `/api/` and shared rooms `/r/` |
+
+Text lives in `worker/agents/content.ts`; keep its free/Pro lists in step with `src/lib/planCopy.ts`.
 
 ## Deploying to Vercel (legacy until cutover)
 

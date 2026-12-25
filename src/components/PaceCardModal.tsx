@@ -8,6 +8,7 @@ import { flattenSegmentCoords } from '../lib/routeProfile';
 import { formatClockDuration, formatPace, formatPaceSummary } from '../lib/paceCalculator';
 import {
   computePaceCard,
+  formatDurationInput,
   layoutPaceCard,
   loadPaceInputs,
   paceModelLabel,
@@ -117,9 +118,10 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
 
   const coords = useMemo(() => flattenSegmentCoords(segments), [segments]);
   const elevationPending = segments.some((s) => s.elevationPending);
+  const routeMeters = useMemo(() => segments.reduce((acc, s) => acc + s.distanceMeters, 0), [segments]);
   const result = useMemo(
-    () => computePaceCard({ coords, sport, unit, inputs, comments }),
-    [coords, sport, unit, inputs, comments]
+    () => computePaceCard({ coords, sport, unit, inputs, comments, totalMeters: routeMeters }),
+    [coords, sport, unit, inputs, comments, routeMeters]
   );
 
   const set = (patch: Partial<PaceCardInputs>) => setInputs((prev) => ({ ...prev, ...patch }));
@@ -239,7 +241,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                       placeholder="5:30"
                       value={inputs.paceText}
                       aria-invalid={invalid === 'pace'}
-                      onChange={(e) => set({ paceText: e.target.value })}
+                      onChange={(e) => set({ paceText: formatDurationInput(e.target.value) })}
                     />
                     <span className="pace-unit-suffix">/{unit}</span>
                   </span>
@@ -248,28 +250,31 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
             ) : (
               <label className="field-group">
                 <span className="field-label">Finish time</span>
-                <input
-                  id="pace-finish-input"
-                  className="text-input mono"
-                  inputMode="numeric"
-                  placeholder="1:45:00"
-                  value={inputs.finishText}
-                  aria-invalid={invalid === 'finish'}
-                  onChange={(e) => set({ finishText: e.target.value })}
-                />
+                <span className="pace-input-row">
+                  <input
+                    id="pace-finish-input"
+                    className="text-input mono"
+                    inputMode="numeric"
+                    placeholder="1:45:00"
+                    value={inputs.finishText}
+                    aria-invalid={invalid === 'finish'}
+                    onChange={(e) => set({ finishText: formatDurationInput(e.target.value) })}
+                  />
+                </span>
               </label>
             )}
             <label className="field-group">
-              <span className="field-label">
-                Start time <span className="field-hint">optional</span>
+              <span className="field-label">Start time</span>
+              <span className="pace-input-row">
+                <input
+                  id="pace-start-input"
+                  className="text-input mono"
+                  type="time"
+                  value={inputs.startText}
+                  onChange={(e) => set({ startText: e.target.value })}
+                />
               </span>
-              <input
-                id="pace-start-input"
-                className="text-input mono"
-                type="time"
-                value={inputs.startText}
-                onChange={(e) => set({ startText: e.target.value })}
-              />
+              <span className="field-hint">Optional, adds clock times</span>
             </label>
           </div>
 
@@ -299,12 +304,14 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                   </div>
                 )}
               </div>
-              <div className="pace-model-note">
-                {paceModelLabel(result.plan)}
-                {inputs.mode === 'finish' &&
-                  ` Flat-equivalent pace: ${formatPace(result.plan.flatPaceSecondsPerKm, unit)}.`}
-                {elevationPending && ' Elevation is still loading, so climbs are not counted yet.'}
-              </div>
+              <details className="pace-model-note">
+                <summary>
+                  {elevationPending ? 'Elevation still loading: climbs not counted yet' : 'Adjusted for hills'}
+                  {inputs.mode === 'finish' &&
+                    ` · flat-equivalent pace ${formatPace(result.plan.flatPaceSecondsPerKm, unit)}`}
+                </summary>
+                <div>{paceModelLabel(result.plan)}</div>
+              </details>
 
               <div className="field-group">
                 <div className="pace-section-title">

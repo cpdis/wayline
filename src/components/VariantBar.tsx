@@ -1,8 +1,10 @@
-import { Fragment, memo, useEffect, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useVotingAvailable, VotingControls } from './VotingControls';
 import {
   Bike,
   Check,
   ChevronDown,
+  Pencil,
   Compass,
   Footprints,
   GitBranch,
@@ -16,6 +18,7 @@ import {
   Sparkles,
   Trash2,
   Trees,
+  ThumbsUp,
   Wand2,
   Zap,
 } from 'lucide-react';
@@ -48,6 +51,17 @@ interface VariantBarProps {
   onChangeTool: (tool: ActiveTool) => void;
   isRouting: boolean;
   onNotify: (message: string) => void;
+  /**
+   * View-first on touch (lib/viewFirst.ts): an Edit button while only looking, Done while editing.
+   * Null when the room didn't open view-first.
+   */
+  viewFirst?: {
+    viewing: boolean;
+    /** A blocked tap just happened: draw the eye to Edit. */
+    nudge: boolean;
+    onEdit: () => void;
+    onDone: () => void;
+  } | null;
 }
 
 function summarizeSegments(segments: RouteSegment[] | undefined): {
@@ -79,6 +93,7 @@ export const VariantBar = memo(function VariantBar({
   onChangeTool,
   isRouting,
   onNotify,
+  viewFirst = null,
 }: VariantBarProps) {
   const { meta, waypoints, mainWaypoints, variants, activeVariantId, activeVariant, role, voting } =
     useRoomDocument();
@@ -102,13 +117,35 @@ export const VariantBar = memo(function VariantBar({
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
-  const [openMenu, setOpenMenu] = useState<'none' | 'spice' | 'mode'>('none');
+  const [openMenu, setOpenMenu] = useState<'none' | 'spice' | 'mode' | 'vote'>('none');
   const [spicingMode, setSpicingMode] = useState<SpiceMode | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const spiceAbortRef = useRef<AbortController | null>(null);
 
+  // Desktop: centre the Spice / Vote popover under the button that opened it (clamped to
+  // the screen). Phones centre it on the screen in CSS instead.
+  const [popX, setPopX] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (openMenu !== 'spice' && openMenu !== 'vote') return;
+    const wrap = wrapRef.current;
+    const btn = document.getElementById(openMenu === 'spice' ? 'spice-menu-btn' : 'vote-menu-btn');
+    if (!wrap || !btn) return;
+    const w = wrap.getBoundingClientRect();
+    const b = btn.getBoundingClientRect();
+    const half = 150;
+    const centre = Math.min(
+      Math.max(b.left + b.width / 2, half + 12),
+      window.innerWidth - half - 12,
+    );
+    setPopX(Math.round(centre - w.left));
+  }, [openMenu]);
+  const popStyle =
+    popX === null ? undefined : ({ '--pop-x': `${popX}px` } as CSSProperties);
+
   const spiceOpen = openMenu === 'spice';
   const modeOpen = openMenu === 'mode';
+  const voteOpen = openMenu === 'vote';
+  const votingAvailable = useVotingAvailable();
 
   useEffect(() => {
     if (editingId && editingId !== activeVariantId) {
@@ -307,7 +344,36 @@ export const VariantBar = memo(function VariantBar({
   return (
     <div className="variant-bar-wrap" ref={wrapRef}>
       <div className="hud-pill variant-bar" role="tablist" aria-label="Route tools and variants">
-        {canEdit && (
+        {canEdit && viewFirst && (
+          <>
+            {viewFirst.viewing ? (
+              <button
+                id="view-edit-btn"
+                type="button"
+                className={`hud-btn view-first-chip edit ${viewFirst.nudge ? 'nudge' : ''}`}
+                onClick={viewFirst.onEdit}
+                title="Edit the route: add, move or remove points"
+              >
+                <Pencil size={13} />
+                <span>Edit</span>
+              </button>
+            ) : (
+              <button
+                id="view-done-btn"
+                type="button"
+                className="hud-btn view-first-chip done"
+                onClick={viewFirst.onDone}
+                title="Done editing: taps on the map no longer change the route"
+              >
+                <Check size={13} />
+                <span>Done</span>
+              </button>
+            )}
+            {viewFirst.viewing && <div className="hud-divider" />}
+          </>
+        )}
+
+        {canEdit && !viewFirst?.viewing && (
           <>
             {/* Mobile-only unified mode & tool chip (replaces stacked Row 2 toolbar on phones) */}
             <button
@@ -500,6 +566,22 @@ export const VariantBar = memo(function VariantBar({
               <span className="hide-xs">Branch</span>
             </button>
 
+            {/* Voting on the options lives with the options (it used to be in Share). */}
+            {votingAvailable && variants.length > 0 && (
+              <button
+                id="vote-menu-btn"
+                type="button"
+                className={`hud-btn variant-action-btn ${voteOpen || voting.enabled ? 'open' : ''}`}
+                aria-expanded={voteOpen}
+                aria-haspopup="menu"
+                onClick={() => setOpenMenu((m) => (m === 'vote' ? 'none' : 'vote'))}
+                title="Let everyone in the room vote on the route options"
+              >
+                <ThumbsUp size={13.5} />
+                <span className="hide-xs">Vote</span>
+              </button>
+            )}
+
             {/* Serendipity, Road Tuning & Route Spicers popover trigger */}
             <button
               id="spice-menu-btn"
@@ -545,7 +627,7 @@ export const VariantBar = memo(function VariantBar({
         <div className="spice-popover mobile-mode-popover" role="menu" aria-label="Routing mode and tools">
           <div className="mobile-mode-group">
             <div className="spice-section-head">
-              <span>Routing Mode</span>
+              <span>Routing mode</span>
             </div>
             <div className="segmented mobile-mode-seg" role="group" aria-label="Routing mode">
               <button
@@ -631,7 +713,7 @@ export const VariantBar = memo(function VariantBar({
             onClick={handleToggleChaos}
           >
             <div className="spice-toggle-copy">
-              <div className="spice-toggle-title">Chaos Mode</div>
+              <div className="spice-toggle-title">Chaos mode</div>
               <div className="spice-toggle-sub">Draw live together on Main with tethers</div>
             </div>
             <span className={`spice-switch ${meta.chaosMode ? 'on' : ''}`} aria-hidden="true">
@@ -641,8 +723,28 @@ export const VariantBar = memo(function VariantBar({
         </div>
       )}
 
+      {voteOpen && (
+        <div
+          className="spice-popover vote-popover anchored"
+          style={popStyle}
+          role="menu"
+          aria-label="Voting on route options"
+        >
+          <VotingControls onNotify={onNotify} />
+        </div>
+      )}
+
       {spiceOpen && (
-        <div className="spice-popover" role="menu" aria-label="Routing tuning and spicers">
+        <div
+          className="spice-popover anchored"
+          style={popStyle}
+          role="menu"
+          aria-label="Routing preferences and route ideas"
+        >
+          <div className="spice-section-head">
+            <span>Routing preferences</span>
+            <span className="spice-section-hint">Apply as you draw</span>
+          </div>
           <button
             id="prefer-roads-toggle"
             type="button"
@@ -652,9 +754,9 @@ export const VariantBar = memo(function VariantBar({
             onClick={handleTogglePreferRoads}
           >
             <div className="spice-toggle-copy">
-              <div className="spice-toggle-title">Stick to Roads</div>
+              <div className="spice-toggle-title">Stick to roads</div>
               <div className="spice-toggle-sub">
-                Follow road centerlines &amp; avoid crosswalk zigzags
+                Follow the road, not zigzags across crossings
               </div>
             </div>
             <span className={`spice-switch ${meta.preferRoads ? 'on' : ''}`} aria-hidden="true">
@@ -671,9 +773,9 @@ export const VariantBar = memo(function VariantBar({
             onClick={handleTogglePreferLaneways}
           >
             <div className="spice-toggle-copy">
-              <div className="spice-toggle-title">Prefer Laneways &amp; Cut-Throughs</div>
+              <div className="spice-toggle-title">Prefer laneways and cut-throughs</div>
               <div className="spice-toggle-sub">
-                Favor alleys, PAWs &amp; footpaths between streets
+                Favor alleys and footpaths between streets
               </div>
             </div>
             <span className={`spice-switch ${meta.preferLaneways ? 'on' : ''}`} aria-hidden="true">
@@ -681,12 +783,12 @@ export const VariantBar = memo(function VariantBar({
             </span>
           </button>
 
-          <div className="spice-divider" />
+          <div className="spice-divider spice-divider-strong" />
 
           <div className="spice-section-head">
-            <span>Spice Current Route</span>
+            <span>Make an alternative</span>
             <span className="spice-section-hint">
-              {canSpiceRoute ? 'Creates alternate' : 'Plot 2+ pts first'}
+              {canSpiceRoute ? 'Adds a new variant' : 'Add 2 points first'}
             </span>
           </div>
 
@@ -706,8 +808,8 @@ export const VariantBar = memo(function VariantBar({
                 )}
               </span>
               <span className="spice-option-copy">
-                <span className="spice-option-title">+ Laneways</span>
-                <span className="spice-option-sub">Weave through nearby alleys &amp; PAWs</span>
+                <span className="spice-option-title">Add laneways</span>
+                <span className="spice-option-sub">Weave through nearby alleys and footpaths</span>
               </span>
             </button>
 
@@ -726,8 +828,8 @@ export const VariantBar = memo(function VariantBar({
                 )}
               </span>
               <span className="spice-option-copy">
-                <span className="spice-option-title">+ Trails</span>
-                <span className="spice-option-sub">Pull in nearby dirt paths &amp; park trails</span>
+                <span className="spice-option-title">Add trails</span>
+                <span className="spice-option-sub">Pull in nearby dirt paths and park trails</span>
               </span>
             </button>
 
@@ -746,7 +848,7 @@ export const VariantBar = memo(function VariantBar({
                 )}
               </span>
               <span className="spice-option-copy">
-                <span className="spice-option-title">+ Hills</span>
+                <span className="spice-option-title">Add hills</span>
                 <span className="spice-option-sub">Detour over nearby climbs for extra gain</span>
               </span>
             </button>

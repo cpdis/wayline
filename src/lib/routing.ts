@@ -1,3 +1,4 @@
+import { buildSignatureIndex, findBySignature } from '../../shared/segmentCachePolicy';
 import type {
   ApiKeysConfig,
   RouteManeuver,
@@ -130,6 +131,28 @@ export function deserializeSegment(raw: SyncedRouteSegment): RouteSegment {
   };
 }
 
+/** Smallest angle between two bearings, 0-180. */
+function bearingGap(a: number, b: number): number {
+  const d = Math.abs((((a - b) % 360) + 360) % 360);
+  return d > 180 ? 360 - d : d;
+}
+
+/** A sharper turn than this at a point is read as "turn around here" (an out-and-back's far end). */
+const TURNAROUND_DEGREES = 150;
+
+/**
+ * True when the route doubles back at `at`: the next point lies (almost) the way it came in.
+ * Runners turn on the spot, so routing must allow a U-turn there instead of looping round a block.
+ */
+export function isTurnaround(prev: Waypoint | undefined, at: Waypoint, next: Waypoint | undefined): boolean {
+  if (!prev || !next) return false;
+  if (haversineMeters(prev.lng, prev.lat, at.lng, at.lat) < 1) return false;
+  if (haversineMeters(at.lng, at.lat, next.lng, next.lat) < 1) return false;
+  const inBearing = computeBearingDegrees(prev.lng, prev.lat, at.lng, at.lat);
+  const outBearing = computeBearingDegrees(at.lng, at.lat, next.lng, next.lat);
+  return bearingGap(inBearing, outBearing) >= TURNAROUND_DEGREES;
+}
+
 function fmtCoord(wp: Waypoint): string {
   return `${wp.lng.toFixed(5)},${wp.lat.toFixed(5)}`;
 }
@@ -169,7 +192,12 @@ export function buildLegKey(
   const nextWp = waypoints[legIndex + 2];
   const next = nextWp && nextWp.modeFromPrev === mode ? fmtCoord(nextWp) : '_';
 
-  return `v5|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}${formatPrefsSuffix(prefs)}`;
+  // Legs touching a turnaround get their own key: they used to be routed without a U-turn, and
+  // the shared cache never replaces an entry, so the old looping geometry would stick.
+  const uturn =
+    isTurnaround(prevWp, from, to) || isTurnaround(from, to, nextWp) ? '|ut' : '';
+
+  return `v5|${prev}|${fmtCoord(from)}->${fmtCoord(to)}|${next}|${mode}|${sport}${formatPrefsSuffix(prefs)}${uturn}`;
 }
 
 /**
@@ -369,15 +397,23 @@ function buildValhallaRunPayload(
 ) {
   const locations: ValhallaLocation[] = runWaypoints.map((wp, idx) => {
     const isEnd = idx === 0 || idx === runWaypoints.length - 1;
+    // break_through forbids U-turns; a point where the route doubles back must allow one.
+    const uturn = !isEnd && isTurnaround(runWaypoints[idx - 1], wp, runWaypoints[idx + 1]);
     const loc: ValhallaLocation = {
       lon: wp.lng,
       lat: wp.lat,
-      type: isEnd ? 'break' : 'break_through',
+      type: isEnd || uturn ? 'break' : 'break_through',
     };
     if (allowLowReachability) {
       loc.minimum_reachability = 0;
     }
-    if (idx === 0 && typeof initialHeading === 'number') {
+    // The carried-over heading keeps a run flowing on from the previous leg, but when the next
+    // point is back the way we came (turning around), it would force a loop to face the other way.
+    const next = runWaypoints[1];
+    const headingAllowed =
+      typeof initialHeading === 'number' &&
+      !(next && bearingGap(initialHeading, computeBearingDegrees(wp.lng, wp.lat, next.lng, next.lat)) >= TURNAROUND_DEGREES);
+    if (idx === 0 && headingAllowed && typeof initialHeading === 'number') {
       loc.heading = initialHeading;
       loc.heading_tolerance = 60;
     }
@@ -462,7 +498,7 @@ async function postValhallaJson(
         signal,
       });
       signal?.throwIfAborted();
-      if (proxyRes.status === 404 || proxyRes.status === 405) {
+      if (import.meta.env.DEV && (proxyRes.status === 404 || proxyRes.status === 405)) {
         serverProxyUnavailable = true;
       } else {
         const headerProv = proxyRes.headers.get('X-Wayline-Provider');
@@ -472,6 +508,14 @@ async function postValhallaJson(
       }
     } catch (err) {
       if (isAbortError(err) || signal?.aborted) throw err;
+      // Live pages never call the shared public router themselves: only the server can keep the
+      // whole site to the rate it allows. The engine retries this instead.
+      if (!import.meta.env.DEV) {
+        throw new RoutingError(
+          'transient',
+          err instanceof Error ? err.message : 'Network error contacting the routing proxy'
+        );
+      }
       // Network error against local proxy — fall through to direct endpoint
     }
   }
@@ -1427,6 +1471,17 @@ export interface ImmediateSegmentsResult {
  * - `stale`: endpoint key hit only (display known snapped geometry while re-fetching for break_through continuity)
  * - `missing`: neither hit (display temporary dashed placeholder while fetching)
  */
+const signatureIndexes = new WeakMap<object, Map<string, string>>();
+/** Built once per shared-cache object (a new object arrives whenever the cache changes). */
+function signatureIndexFor(cache: Record<string, RouteSegment>): Map<string, string> {
+  let index = signatureIndexes.get(cache);
+  if (!index) {
+    index = buildSignatureIndex(Object.keys(cache));
+    signatureIndexes.set(cache, index);
+  }
+  return index;
+}
+
 export function getImmediateSegments(
   waypoints: Waypoint[],
   sport: Sport,
@@ -1469,6 +1524,18 @@ export function getImmediateSegments(
       segments[i] = committed.displaySegment;
       statuses[i] = 'fresh';
       continue;
+    }
+
+    // Same leg cached under an older neighbour context (a neighbour moved, or the cache was
+    // written before this key existed): keep that geometry instead of re-routing the leg.
+    if (sharedCache) {
+      const sameLeg = findBySignature(sharedCache, contextKey, signatureIndexFor(sharedCache));
+      if (sameLeg && !sameLeg.elevationPending) {
+        const committed = commitLocalSegment(sameLeg, endpointKey, contextKey);
+        segments[i] = committed.displaySegment;
+        statuses[i] = 'fresh';
+        continue;
+      }
     }
 
     const staleHit = lruGet(endpointCache, endpointKey);

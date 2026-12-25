@@ -263,7 +263,7 @@ async function proDesktop(browser) {
   check('the loop generator entry is in the tools area', (await page.locator('#loop-generator-btn').count()) === 1);
   await page.locator('#loop-generator-btn').click();
   await page.waitForSelector('#loop-generator-panel');
-  check('the start defaults to the route start', (await page.locator('[data-testid=loop-start-label]').innerText()).includes('Route start'));
+  check('the start defaults to the route start', (await page.locator('.loop-start-seg .seg-item.active').innerText()).includes('Route start'));
   check('a start marker is shown', (await page.locator('.loop-start-marker').count()) === 1);
   check('distance defaults to 10 km for running', (await page.locator('#loop-distance-input').inputValue()) === '10');
   check('five preference chips', (await page.locator('.loop-chip').count()) === 5);
@@ -274,7 +274,7 @@ async function proDesktop(browser) {
   const markerBox = await page.locator('.loop-start-marker').boundingBox();
   await clickMap(page, 640, 520);
   await eventually(async () => (await page.locator('#loop-generator-panel').count()) === 1, 'panel back');
-  check('the picked start is used', (await page.locator('[data-testid=loop-start-label]').innerText()).includes('Picked on map'));
+  check('the picked start is used', (await page.locator('.loop-start-seg .seg-item.active').innerText()).includes('Picked'));
   const markerAfter = await page.locator('.loop-start-marker').boundingBox();
   check('the start marker moved to the tapped point', Math.abs(markerAfter.x + markerAfter.width / 2 - 640) < 3 && Math.abs(markerAfter.y + markerAfter.height / 2 - 520) < 3, JSON.stringify({ markerBox, markerAfter }));
   check('picking the start did not add a waypoint to Main', JSON.stringify((await roomDoc(page, room)).waypoints) === mainBefore);
@@ -289,7 +289,8 @@ async function proDesktop(browser) {
   check(`generation stayed inside the call bound (${generationCalls} /api/route calls, bound 9)`, generationCalls > 0 && generationCalls <= 9);
   check('the fake forced one rescale per loop (exactly 6 calls)', generationCalls === 6, String(generationCalls));
   const badges = await page.locator('[data-testid=loop-tolerance]').allInnerTexts();
-  check('all three are within tolerance', badges.length === 3 && badges.every((b) => b === 'Within 8%'), badges.join('|'));
+  const okBadges = await page.locator('[data-testid=loop-tolerance].ok').count();
+  check('all three are within tolerance (and say how far off the target they are)', badges.length === 3 && okBadges === 3 && badges.every((b) => b === 'On target' || / vs /.test(b)), badges.join('|'));
   const names = await page.locator('[data-testid=loop-card-name]').allInnerTexts();
   check('names are compass + kind + distance', names.length === 3 && names.every((n) => /^(North|Northeast|East|Southeast|South|Southwest|West|Northwest) Trail Loop \d+\.\d km$/.test(n)), names.join('|'));
   check('names are distinct', new Set(names).size === 3);
@@ -350,7 +351,7 @@ async function proPhone(browser) {
   await page.evaluate(() => document.getElementById('loop-generator-mobile-btn').click());
   await page.waitForSelector('#loop-generator-panel');
 
-  check('phone: no route yet, so the start is the map centre', (await page.locator('[data-testid=loop-start-label]').innerText()).includes('Map centre'));
+  check('phone: no route yet, so the start is the map centre', (await page.locator('.loop-start-seg .seg-item.active').innerText()).includes('Map centre'));
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/phone-panel.png` });
   await page.locator('#loop-pref-flat').click();
   await page.locator('#loop-generate-btn').click();

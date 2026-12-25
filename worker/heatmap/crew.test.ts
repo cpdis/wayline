@@ -9,6 +9,8 @@ function deps(overrides: Partial<CrewDeps> = {}): CrewDeps & { aggregated: numbe
     aggregated: 0,
     clock,
     isSharer: async () => true,
+    hasOwnTracks: async () => true,
+    isInRoom: async () => true,
     aggregate: async () => {
       state.aggregated += 1;
       return { sharers: 3, contributors: 3, truncated: false, tracks: [{ s: 'run', p: '_p~iF~ps|U_ulLnnqC' }] };
@@ -87,6 +89,18 @@ describe('crewHeatmap', () => {
     const d = deps({ isSharer: async () => false });
     const result = await crewHeatmap('room-crew', USER, d);
     expect(result).toMatchObject({ status: 403, code: 'not_sharing' });
+    expect(d.aggregated).toBe(0);
+  });
+
+  it('refuses a sharer with no tracks of their own, without aggregating', async () => {
+    const d = deps({ hasOwnTracks: async () => false });
+    expect(await crewHeatmap('room-crew', USER, d)).toMatchObject({ status: 403, code: 'not_sharing' });
+    expect(d.aggregated).toBe(0);
+  });
+
+  it('refuses a sharer who is not in the room right now, without aggregating', async () => {
+    const d = deps({ isInRoom: async () => false });
+    expect(await crewHeatmap('room-crew', USER, d)).toMatchObject({ status: 403, code: 'not_in_room' });
     expect(d.aggregated).toBe(0);
   });
 

@@ -24,6 +24,7 @@ import {
   type GarminTokens,
   waitForNewerConnection,
 } from './_garminAccount.js';
+import { readTextCapped } from './_body.js';
 import { checkRateLimit, guardApiRequest } from './_guard.js';
 
 const GARMIN_AUTHORIZE_URL = 'https://connect.garmin.com/oauth2Confirm';
@@ -993,14 +994,8 @@ function validateAndSanitizeCourseBody(raw: unknown): SanitizedCoursePayload | s
 }
 
 async function readCourseBody(request: Request): Promise<SanitizedCoursePayload | Response> {
-  let rawText: string;
-  try {
-    rawText = await request.text();
-  } catch {
-    return jsonWithCookies({ error: 'Unable to read request body' }, 400);
-  }
-
-  if (!rawText || rawText.length > MAX_COURSE_BODY_BYTES) {
+  const rawText = await readTextCapped(request, MAX_COURSE_BODY_BYTES);
+  if (!rawText) {
     return jsonWithCookies({ error: 'Course payload is empty or too large' }, 400);
   }
 
@@ -1434,10 +1429,9 @@ async function handleWebhook(request: Request): Promise<Response> {
   // Nothing is looked up here: cookie sessions hold their own tokens, and both they and
   // account rows (Pro) are cleared on the next API call that Garmin answers with 401/412.
   try {
-    const text = await request.text();
-    if (text && text.length <= 256_000) {
-      JSON.parse(text);
-    }
+    // Read at most 256 KB; a larger body is dropped unread but still acknowledged.
+    const text = await readTextCapped(request, 256_000);
+    if (text) JSON.parse(text);
   } catch {
     // Still acknowledge to prevent Garmin retry storms on malformed probe bodies
   }

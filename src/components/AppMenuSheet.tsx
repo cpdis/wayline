@@ -1,5 +1,19 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Bike, ChevronRight, Cloud, CreditCard, Footprints, LogOut, Plus, Search, Settings, Sparkles } from 'lucide-react';
+import {
+  Bike,
+  ChevronRight,
+  Cloud,
+  CreditCard,
+  FileUp,
+  Flame,
+  Footprints,
+  LogOut,
+  Plus,
+  Search,
+  Settings,
+  Sparkles,
+  Timer,
+} from 'lucide-react';
 import type { DistanceUnit } from '../types/route';
 import { DEFAULT_LIBRARY_FILTER, filterSavedRoutes, type SavedRouteSummary } from '../lib/savedRoutes';
 import { formatDistance, formatElevation } from '../lib/geo';
@@ -7,9 +21,14 @@ import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { describePlan } from '../lib/planCopy';
 import { AvatarFace } from './AvatarFace';
+import { RouteRowMenu } from './RouteRowMenu';
+import { DUPLICATE_IS_PRO } from './RoutesModal';
+import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
+import { setHeatmapPanelOpen } from '../lib/heatmap/store';
+import { OPEN_PACE_CARD_EVENT } from './PaceCardLauncher';
 
-/** How many routes the sheet lists before "See all". */
-const RECENT_LIMIT = 6;
+/** How many recent routes the sheet lists; "More routes" opens the rest. */
+const RECENT_LIMIT = 5;
 
 /** DOM id of the panel, for the menu button's aria-controls. */
 export const APP_MENU_SHEET_ID = 'app-menu-sheet';
@@ -30,11 +49,21 @@ interface AppMenuSheetProps {
   isCloudEnabled: boolean;
   authLoading: boolean;
   onSelectRoom: (roomId: string) => void;
+  /** Removes a route from the saved list (the row's ⋯ menu). */
+  onRemoveRoute?: (roomId: string) => void;
+  onNotify?: (message: string) => void;
+  /** Duplicates the open route (shown on the current row's ⋯ menu). */
+  /** Copies the given route (opening it first if it isn't open). */
+  onDuplicateRoute?: (roomId: string) => void;
   onCreateNewRoom: () => void;
   /** Full route library dialog (filters, folders, import, sign-in). */
   onOpenRoutes: () => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
+  /** Omit to hide Import (view-only rooms, hosts without billing). */
+  onImportFile?: (file: File) => void;
+  /** Whether the open route has a line to build a pace card from. */
+  hasRoute: boolean;
 }
 
 /**
@@ -56,12 +85,18 @@ export const AppMenuSheet = memo(function AppMenuSheet({
   isCloudEnabled,
   authLoading,
   onSelectRoom,
+  onRemoveRoute,
+  onNotify,
+  onDuplicateRoute,
   onCreateNewRoom,
   onOpenRoutes,
   onOpenSettings,
   onSignOut,
+  onImportFile,
+  hasRoute,
 }: AppMenuSheetProps) {
   const billing = useBilling();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
   const sheetRef = useRef<HTMLElement | null>(null);
   const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
@@ -97,6 +132,8 @@ export const AppMenuSheet = memo(function AppMenuSheet({
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target || sheetRef.current?.contains(target) || button?.contains(target)) return;
+      // A route row's ⋯ menu is portalled to <body>, outside the sheet.
+      if ((target as Element).closest?.('.route-row-menu')) return;
       onClose();
     };
     window.addEventListener('keydown', onKey);
@@ -124,6 +161,16 @@ export const AppMenuSheet = memo(function AppMenuSheet({
     : plan.title.startsWith(PRO_PREFIX)
       ? `${plan.title.slice(PRO_PREFIX.length)}${plan.badge === 'Active' ? '' : ` (${plan.badge})`}`
       : 'Free plan';
+  const showDuplicate =
+    Boolean(onDuplicateRoute) && (!DUPLICATE_IS_PRO || billing.isPro || billing.billingAvailable);
+  const duplicateLocked = DUPLICATE_IS_PRO && !billing.isPro;
+  const handleDuplicate = (roomId: string) => {
+    if (!onDuplicateRoute) return;
+    onClose();
+    if (duplicateLocked) openUpgrade('route-library');
+    else onDuplicateRoute(roomId);
+  };
+
   const then = (fn: () => void) => () => {
     onClose();
     fn();
@@ -146,7 +193,37 @@ export const AppMenuSheet = memo(function AppMenuSheet({
         }
       >
         <div className="app-menu-section-head">
-          <span>My routes{routes.length > 0 ? ` · ${routes.length}` : ''}</span>
+          <span id="menu-recent-head">Recent runs</span>
+          <span className="app-menu-head-actions">
+          {onImportFile && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={TRACK_FILE_ACCEPT}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  onClose();
+                  onImportFile(file);
+                }}
+              />
+              <button
+                id="menu-import-btn"
+                type="button"
+                className="hud-btn"
+                style={{ height: 30, padding: '0 9px', fontSize: 12.5 }}
+                onClick={() => fileInputRef.current?.click()}
+                title="Import a GPX, TCX or FIT file (or drop it on the map)"
+              >
+                <FileUp size={14} />
+                <span>Import</span>
+                {!billing.isPro && <span className="pro-badge">Pro</span>}
+              </button>
+            </>
+          )}
           <button
             id="menu-new-route-btn"
             type="button"
@@ -157,9 +234,10 @@ export const AppMenuSheet = memo(function AppMenuSheet({
             <Plus size={13.5} />
             <span>New</span>
           </button>
+          </span>
         </div>
 
-        {routes.length > 0 && (
+        {routes.length > RECENT_LIMIT && (
           <div className="library-search">
             <Search size={14} />
             <input
@@ -187,35 +265,84 @@ export const AppMenuSheet = memo(function AppMenuSheet({
             visible.map((r) => {
               const isCurrent = r.roomId === currentRoomId;
               return (
-                <button
-                  key={r.roomId}
-                  type="button"
-                  className={`app-menu-route ${isCurrent ? 'current' : ''}`}
-                  aria-current={isCurrent ? 'page' : undefined}
-                  onClick={then(() => {
-                    if (!isCurrent) onSelectRoom(r.roomId);
-                  })}
-                >
-                  <span className="app-menu-route-icon">
-                    {r.sport === 'bike' ? <Bike size={15} /> : <Footprints size={15} />}
-                  </span>
-                  <span className="app-menu-route-text">
-                    <span className="app-menu-route-title">{r.title}</span>
-                    <span className="app-menu-route-meta mono">
-                      {formatDistance(r.distanceMeters, unit)} · ↗ {formatElevation(r.ascentMeters, unit)}
-                      {r.updatedAt ? ` · ${formatRelativeTime(r.updatedAt)}` : ''}
+                <div key={r.roomId} className={`app-menu-route-row ${onRemoveRoute ? 'has-more' : ''}`}>
+                  <button
+                    type="button"
+                    className={`app-menu-route ${isCurrent ? 'current' : ''}`}
+                    aria-current={isCurrent ? 'page' : undefined}
+                    onClick={then(() => {
+                      if (!isCurrent) onSelectRoom(r.roomId);
+                    })}
+                  >
+                    <span className="app-menu-route-icon">
+                      {r.sport === 'bike' ? <Bike size={15} /> : <Footprints size={15} />}
                     </span>
-                  </span>
-                </button>
+                    <span className="app-menu-route-text">
+                      <span className="app-menu-route-title">
+                        <span className="app-menu-route-title-text">{r.title}</span>
+                        {isCurrent && <span className="app-menu-current-badge">Current</span>}
+                      </span>
+                      <span className="app-menu-route-meta mono">
+                        {formatDistance(r.distanceMeters, unit)} · ↗ {formatElevation(r.ascentMeters, unit)}
+                        {r.updatedAt ? ` · ${formatRelativeTime(r.updatedAt)}` : ''}
+                      </span>
+                    </span>
+                  </button>
+                  {onRemoveRoute && (
+                    <RouteRowMenu
+                      roomId={r.roomId}
+                      title={r.title}
+                      onRemove={onRemoveRoute}
+                      onNotify={onNotify ?? (() => {})}
+                      onDuplicate={showDuplicate ? () => handleDuplicate(r.roomId) : undefined}
+                      duplicateLocked={duplicateLocked}
+                    />
+                  )}
+                </div>
               );
             })
           )}
         </div>
 
-        <button id="menu-all-routes-btn" type="button" className="app-menu-link" onClick={then(onOpenRoutes)}>
-          <span>{routes.length > RECENT_LIMIT ? `See all ${routes.length} routes` : 'Open route library'}</span>
-          <ChevronRight size={15} />
-        </button>
+        {/* The way into the full library (folders, tags, filters, sync), with every route counted. */}
+        {routes.length > 0 && (
+          <button
+            id="menu-all-routes-btn"
+            type="button"
+            className="app-menu-link"
+            onClick={then(onOpenRoutes)}
+            title="Open the full route library"
+          >
+            <span>More routes ({routes.length})</span>
+            <ChevronRight size={15} />
+          </button>
+        )}
+
+        {billing.billingAvailable && (
+          <div className="app-menu-tools" aria-label="Tools">
+            <button
+              id="menu-heatmap-btn"
+              type="button"
+              className="app-menu-item"
+              onClick={then(() => setHeatmapPanelOpen(true))}
+            >
+              <Flame size={15} />
+              <span>Heatmap of your runs</span>
+            </button>
+            <button
+              id="menu-pace-card-btn"
+              type="button"
+              className="app-menu-item"
+              disabled={billing.isPro && !hasRoute}
+              title={billing.isPro && !hasRoute ? 'Draw a route first' : 'Splits and stop ETAs to print or save'}
+              onClick={then(() => window.dispatchEvent(new Event(OPEN_PACE_CARD_EVENT)))}
+            >
+              <Timer size={15} />
+              <span>Race-day pace card</span>
+              {!billing.isPro && <span className="pro-badge">Pro</span>}
+            </button>
+          </div>
+        )}
 
         <div className="app-menu-account">
           <div className="app-menu-profile">
@@ -225,7 +352,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
             <span style={{ minWidth: 0 }}>
               <span className="app-menu-profile-name">{profileName}</span>
               <span className="field-hint app-menu-profile-sub">
-                {userEmail ?? (isCloudEnabled ? 'Not signed in' : 'Saved on this device')}
+                {userEmail ?? 'Routes are saved in this browser'}
                 {planLine && userEmail ? ` · ${planLine}` : ''}
               </span>
             </span>
@@ -234,7 +361,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
           {isCloudEnabled && !userEmail && !authLoading && (
             <button type="button" className="app-menu-item" onClick={then(onOpenRoutes)}>
               <Cloud size={15} />
-              <span>Sign in to sync routes</span>
+              <span>Sign in to sync across devices</span>
             </button>
           )}
           <button id="menu-settings-btn" type="button" className="app-menu-item" onClick={then(onOpenSettings)}>

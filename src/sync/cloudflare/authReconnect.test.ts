@@ -27,7 +27,7 @@ const fake = vi.hoisted(() => {
 
 vi.mock('../../lib/supabase', () => ({ supabase: fake.client, isSupabaseConfigured: true }));
 
-const OFFER = { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding Runner', interval: 'year' };
+const OFFER = { planCode: 'founding_999', priceUsd: 9.99, label: 'Founding member', interval: 'year' };
 const USER: Session = { access_token: 'jwt-1', user: { id: 'user-1' } };
 
 function emitAuth(event: string, session: Session) {

@@ -49,9 +49,11 @@ function replaceMetaTag(html: string, attr: 'property' | 'name', key: string, co
   );
   const replacement = `<meta ${attr}="${key}" content="${escaped}" />`;
   if (re.test(html)) {
-    return html.replace(re, replacement);
+    // Replacer callbacks, never replacement strings: a title holding `$\`` or `$'` would otherwise
+    // splice in the page around the match and grow the document on every pass.
+    return html.replace(re, () => replacement);
   }
-  return html.replace('</head>', `  ${replacement}\n  </head>`);
+  return html.replace('</head>', () => `  ${replacement}\n  </head>`);
 }
 
 function buildStandaloneHtml(meta: {
@@ -97,10 +99,13 @@ export async function GET(request: Request): Promise<Response> {
 /** Crawler-facing room page with route-specific Open Graph tags; the index.html source is injected. */
 export async function renderRoomMeta(
   request: Request,
-  loadIndexHtml: IndexHtmlLoader
+  loadIndexHtml: IndexHtmlLoader,
+  /** The id the link was shared with, when it differs from the room's (a read-only view id). */
+  publicId?: string
 ): Promise<Response> {
   const reqUrl = new URL(request.url);
   const roomId = (reqUrl.searchParams.get('room') || '').trim();
+  const linkId = publicId ?? roomId;
   const origin =
     reqUrl.hostname === 'wayline.run' || reqUrl.hostname.endsWith('.vercel.app')
       ? reqUrl.origin
@@ -112,7 +117,7 @@ export async function renderRoomMeta(
   ]);
 
   const canonicalUrl = ROOM_ID_RE.test(roomId)
-    ? `${CANONICAL_ORIGIN}/r/${encodeURIComponent(roomId)}`
+    ? `${CANONICAL_ORIGIN}/r/${encodeURIComponent(linkId)}`
     : `${CANONICAL_ORIGIN}/`;
 
   let pageTitle = 'Wayline — Multiplayer Running & Cycling Route Studio';
@@ -136,14 +141,15 @@ export async function renderRoomMeta(
     pageTitle = `${cleanTitle} — Wayline`;
     ogTitle = `${cleanTitle} (${dist}) — Wayline`;
     description = `${dist} · ${ascent} climb${duration} · ${sportNoun}${variantSuffix} — Open & collaborate live on Wayline.`;
-    image = `${CANONICAL_ORIGIN}/api/og?room=${encodeURIComponent(roomId)}&v=${version}`;
+    image = `${CANONICAL_ORIGIN}/api/og?room=${encodeURIComponent(linkId)}&v=${version}`;
     imageType = 'image/png';
     imageAlt = `${cleanTitle}: ${dist} ${sportNoun.toLowerCase()} route with ${ascent} elevation gain mapped on Wayline.`;
   }
 
   let html: string;
   if (baseHtml) {
-    html = baseHtml.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(pageTitle)}</title>`);
+    const titleTag = `<title>${escapeHtml(pageTitle)}</title>`;
+    html = baseHtml.replace(/<title>[\s\S]*?<\/title>/i, () => titleTag);
     html = replaceMetaTag(html, 'name', 'description', description);
     html = replaceMetaTag(html, 'property', 'og:url', canonicalUrl);
     html = replaceMetaTag(html, 'property', 'og:title', ogTitle);

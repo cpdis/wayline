@@ -10,7 +10,7 @@ import {
 } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import type * as GeoJSON from 'geojson';
-import { Trash2 } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, Trash2 } from 'lucide-react';
 import type {
   ActiveTool,
   ApiKeysConfig,
@@ -22,7 +22,8 @@ import type {
   Waypoint,
 } from '../types/route';
 import { resolveMapStyle } from '../lib/mapStyles';
-import { buildDistanceMarkers, findClosestSegmentIndex, haversineMeters } from '../lib/geo';
+import { buildDistanceMarkers, findClosestSegmentIndex, formatDistance, haversineMeters } from '../lib/geo';
+import { buildRoutePath, projectOntoPath } from '../lib/routeProfile';
 import {
   MAIN_ROUTE_COLOR,
   selectSlowOthers,
@@ -32,6 +33,8 @@ import {
   useRoomActions,
   useRoomDocument,
 } from '../sync/RoomContext';
+import { VIEW_FIRST_BLOCKED_EVENT } from '../lib/viewFirst';
+import { ROUTE_LOCKED_EVENT } from '../sync/routeLock';
 import { CommentPopover } from './CommentPopover';
 import { MapOverlay, type OverlayLine } from './MapOverlay';
 import {
@@ -41,13 +44,33 @@ import {
 } from './distanceMarkerLayers';
 import { isProOverlayHit, MapProLayers } from './MapProLayers';
 import { HeatmapLayers } from './heatmapLayer';
+import { StravaLayers } from './stravaLayer';
+
+
+/** Menus and popovers that float over the map and close on a tap outside them. */
+const OPEN_MENU_SELECTOR = [
+  '.spice-popover',
+  '.mobile-tool-popover',
+  '.map-display-popover',
+  '.route-row-menu',
+  '.app-menu-sheet',
+  '.comment-more-menu',
+  // The waypoint menu; not the place popover, which stays open until its close button.
+  '.wp-menu:not(.poi-popover)',
+].join(', ');
 
 export interface MapCanvasHandle {
   zoomIn: () => void;
   zoomOut: () => void;
   resetNorth: () => void;
   fitRoute: () => void;
-  flyToLocation: (lng: number, lat: number) => void;
+  /**
+   * Centres the map on a point inside the unobscured area (clear of the HUD and drawer), without
+   * changing the map's persistent padding. Used by live location follow mode.
+   */
+  centerOn: (lng: number, lat: number, opts: { zoom?: number; duration: number }) => void;
+  /** Hides the one-shot "you are here" dot (live location draws its own). */
+  clearUserLocation: () => void;
   setHoverPoint: (lngLat: [number, number] | null) => void;
   /** Frames arbitrary [lng, lat] coordinates (e.g. an imported track preview). */
   fitCoords: (coords: [number, number][]) => void;
@@ -64,6 +87,8 @@ export interface BackgroundVariantOverlay {
 }
 
 interface MapCanvasProps {
+  /** The open room: switching rooms frames the new route once it arrives. */
+  roomId?: string;
   activeTool: ActiveTool;
   basemap: BasemapId;
   isDark?: boolean;
@@ -78,6 +103,54 @@ interface MapCanvasProps {
   importGhost?: [number, number][] | null;
   /** Numbered 1 km / 1 mi markers along the active route in this unit; null hides them. */
   distanceMarkerUnit?: DistanceUnit | null;
+  /** Display unit, for labels such as a comment's place along the route. */
+  unit?: DistanceUnit;
+  /**
+   * View-first (touch): this device is only looking at the route until the person taps Edit.
+   * Taps and drags can't change the route; a tap that would have added a point says why.
+   */
+  viewFirst?: boolean;
+}
+
+/**
+ * Map padding that keeps a fitted route inside the part of the map nothing covers: below the top
+ * bar and option chips, above the stats bar, clear of the side controls. Measured from the live
+ * layout, so phones (where the bottom bar and buttons take a big share) fit as well as desktops.
+ */
+function unobscuredPadding(): { top: number; bottom: number; left: number; right: number } {
+  const fallback = { top: 110, bottom: 160, left: 72, right: 72 };
+  if (typeof document === 'undefined') return fallback;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const rect = (sel: string) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? r : null;
+  };
+  const phone = vw <= 900;
+  let top = 24;
+  for (const sel of ['.top-hud', '.variant-bar-wrap', '.status-banner-wrap']) {
+    const r = rect(sel);
+    if (r && r.top < vh / 2) top = Math.max(top, r.bottom + 16);
+  }
+  let bottomEdge = vh - 24;
+  for (const sel of ['.elevation-drawer', ...(phone ? ['.left-tools', '.right-map-controls'] : [])]) {
+    const r = rect(sel);
+    if (r && r.top > vh / 2) bottomEdge = Math.min(bottomEdge, r.top - 16);
+  }
+  let left = phone ? 28 : 72;
+  let right = phone ? 28 : 72;
+  if (!phone) {
+    const l = rect('.left-tools');
+    if (l) left = Math.max(left, l.right + 24);
+    const rc = rect('.right-map-controls');
+    if (rc && rc.top < vh / 2) right = Math.max(right, vw - rc.left + 24);
+  }
+  const bottom = vh - bottomEdge;
+  // Never ask for more padding than the map has: fall back when the screen is too small.
+  if (top + bottom > vh - 80 || left + right > vw - 80) return fallback;
+  return { top, bottom, left, right };
 }
 
 const DEFAULT_CENTER: [number, number] = [115.842, -31.956]; // Perth, Australia (Kings Park / Swan River)
@@ -379,6 +452,7 @@ function shortestBearingDelta(fromDeg: number, toDeg: number): number {
 export const MapCanvas = memo(
   forwardRef<MapCanvasHandle, MapCanvasProps>(function MapCanvas(
     {
+      roomId,
       activeTool: requestedTool,
       basemap,
       isDark = false,
@@ -391,6 +465,8 @@ export const MapCanvas = memo(
       onToolUsed,
       importGhost = null,
       distanceMarkerUnit = null,
+      unit = 'km',
+      viewFirst = false,
     },
     ref
   ) {
@@ -398,7 +474,14 @@ export const MapCanvas = memo(
     // View-only: the map behaves as in Pan/Inspect mode whatever tool is selected, waypoints
     // cannot be dragged or opened for editing, and comment threads are read-only.
     const canEdit = role === 'edit';
-    const activeTool: ActiveTool = canEdit ? requestedTool : 'select';
+    // Route lock: the route can't be drawn on, dragged or edited, but comments still work.
+    // View-first behaves like a lock that only this device sees.
+    const canEditRoute = canEdit && !meta.routeLocked && !viewFirst;
+    const activeTool: ActiveTool = canEditRoute
+      ? requestedTool
+      : canEdit && requestedTool === 'comment'
+        ? 'comment'
+        : 'select';
     const {
       setActiveVariantId,
       updatePresence,
@@ -406,6 +489,7 @@ export const MapCanvas = memo(
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
+      keepRouteSection,
       setWaypointMode,
       addComment,
       replyComment,
@@ -422,6 +506,7 @@ export const MapCanvas = memo(
     const mapRef = useRef<maplibregl.Map | null>(null);
     const overlayRef = useRef<MapOverlay | null>(null);
     const heatmapLayersRef = useRef<HeatmapLayers | null>(null);
+    const stravaLayersRef = useRef<StravaLayers | null>(null);
     const styleLoadedRef = useRef(false);
     // Map instance for <MapProLayers> (child effects run before this component's init effect).
     const [proLayersMap, setProLayersMap] = useState<maplibregl.Map | null>(null);
@@ -454,7 +539,9 @@ export const MapCanvas = memo(
 
     // Refs for latest state & callbacks inside MapLibre DOM listeners without re-binding
     const activeToolRef = useRef(activeTool);
-    const canEditRef = useRef(canEdit);
+    const canEditRef = useRef(canEditRoute);
+    const routeLockBlocksDrawRef = useRef(false);
+    const viewFirstBlocksDrawRef = useRef(false);
     const isDarkMap = isDark && basemap === 'outdoors';
     const isDarkMapRef = useRef(isDarkMap);
     const waypointsRef = useRef(waypoints);
@@ -481,10 +568,19 @@ export const MapCanvas = memo(
     const [selectedWpId, setSelectedWpId] = useState<string | null>(null);
     const [projectionTick, setProjectionTick] = useState(0);
     const hasOpenPopoverRef = useRef(false);
+    /** A room's route usually arrives after the map loads: frame it once when it does, unless the person moved the map first. */
+    const awaitingRouteFitRef = useRef(true);
+    const prevWaypointCountRef = useRef(waypoints.length);
+    const prevRoomIdRef = useRef(roomId);
+    const lastWaypointsRef = useRef(waypoints);
+    const staleWaypointsRef = useRef<typeof waypoints | null>(null);
 
     useEffect(() => {
       activeToolRef.current = activeTool;
-      canEditRef.current = canEdit;
+      canEditRef.current = canEditRoute;
+      routeLockBlocksDrawRef.current = canEdit && meta.routeLocked && requestedTool === 'draw';
+      viewFirstBlocksDrawRef.current =
+        canEdit && !meta.routeLocked && viewFirst && requestedTool === 'draw';
       isDarkMapRef.current = isDarkMap;
       waypointsRef.current = waypoints;
       segmentsRef.current = segments;
@@ -502,6 +598,38 @@ export const MapCanvas = memo(
       hasOpenPopoverRef.current =
         selectedCommentId !== null || draftCommentCoord !== null || selectedWpId !== null;
     });
+
+    // Opening a route: the map loads before the room's points sync, so it started wherever the
+    // last view was. When the points arrive all at once (none to two or more, which drawing never
+    // does), frame the whole route. Drawing the first point, or moving the map, cancels this.
+    useEffect(() => {
+      // Where the map stays mounted across rooms, a new room counts as starting from nothing; the
+      // previous room's points can still be showing for a render, so wait for a different list.
+      const previousList = lastWaypointsRef.current;
+      lastWaypointsRef.current = waypoints;
+      if (prevRoomIdRef.current !== roomId) {
+        prevRoomIdRef.current = roomId;
+        awaitingRouteFitRef.current = true;
+        staleWaypointsRef.current = previousList;
+        prevWaypointCountRef.current = 0;
+      }
+      if (waypoints === staleWaypointsRef.current) return;
+      staleWaypointsRef.current = null;
+      const prev = prevWaypointCountRef.current;
+      prevWaypointCountRef.current = waypoints.length;
+      if (!awaitingRouteFitRef.current || prev !== 0 || waypoints.length === 0) return;
+      awaitingRouteFitRef.current = false;
+      const map = mapRef.current;
+      const first = waypoints[0];
+      if (!map || !styleLoadedRef.current || waypoints.length < 2 || !first) return;
+      const bounds = new maplibregl.LngLatBounds([first.lng, first.lat], [first.lng, first.lat]);
+      for (const w of waypoints) bounds.extend([w.lng, w.lat]);
+      programmaticMoveDepthRef.current += 1;
+      map.once('moveend', () => {
+        programmaticMoveDepthRef.current = Math.max(0, programmaticMoveDepthRef.current - 1);
+      });
+      map.fitBounds(bounds, { padding: unobscuredPadding(), duration: 0, maxZoom: 15.5 });
+    }, [waypoints, roomId]);
 
     // Paint properties sync (only runs when activeColor or isDarkMap changes)
     const syncPaintToMap = useCallback(() => {
@@ -776,15 +904,20 @@ export const MapCanvas = memo(
         setHoverPoint: (lngLat: [number, number] | null) => {
           overlayRef.current?.setDot(lngLat, activeColorRef.current);
         },
-        flyToLocation: (lng: number, lat: number) => {
-          userLocationRef.current = [lng, lat];
-          saveLastLocation(lng, lat);
-          syncUserLocationToMap();
-          mapRef.current?.flyTo({
+        centerOn: (lng: number, lat: number, opts: { zoom?: number; duration: number }) => {
+          const map = mapRef.current;
+          if (!map) return;
+          const pad = unobscuredPadding();
+          map.easeTo({
             center: [lng, lat],
-            zoom: Math.max(mapRef.current.getZoom(), 14.2),
-            duration: 650,
+            zoom: opts.zoom,
+            duration: opts.duration,
+            offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2],
           });
+        },
+        clearUserLocation: () => {
+          userLocationRef.current = null;
+          syncUserLocationToMap();
         },
         fitCoords: (coords: [number, number][]) => {
           const map = mapRef.current;
@@ -793,7 +926,7 @@ export const MapCanvas = memo(
           const bounds = new maplibregl.LngLatBounds(first, first);
           for (const p of coords) bounds.extend(p);
           map.fitBounds(bounds, {
-            padding: { top: 110, bottom: 160, left: 72, right: 72 },
+            padding: unobscuredPadding(),
             duration: 500,
             maxZoom: 16,
           });
@@ -816,7 +949,7 @@ export const MapCanvas = memo(
           const bounds = new maplibregl.LngLatBounds(pts[0], pts[0]);
           for (const p of pts) bounds.extend(p);
           map.fitBounds(bounds, {
-            padding: { top: 110, bottom: 160, left: 72, right: 72 },
+            padding: unobscuredPadding(),
             duration: 500,
             maxZoom: 16,
           });
@@ -839,7 +972,7 @@ export const MapCanvas = memo(
         ? [firstInitialWp.lng, firstInitialWp.lat]
         : savedLoc ?? DEFAULT_CENTER;
 
-      const isMobileViewport = window.innerWidth <= 600;
+      const isMobileViewport = window.innerWidth <= 900;
       const map = new maplibregl.Map({
         container: containerRef.current,
         style: resolveMapStyle(basemap, apiKeys, isDark),
@@ -856,6 +989,12 @@ export const MapCanvas = memo(
         new maplibregl.AttributionControl({ compact: true }),
         isMobileViewport ? 'bottom-right' : 'bottom-left'
       );
+      if (isMobileViewport) {
+        // Phone: put the (i) inside the locate/layers pill instead of on its own row.
+        const attrib = containerRef.current.querySelector('.maplibregl-ctrl-attrib');
+        const slot = document.getElementById('map-attrib-slot');
+        if (attrib && slot) slot.appendChild(attrib);
+      }
 
       mapRef.current = map;
       setProLayersMap(map);
@@ -883,7 +1022,7 @@ export const MapCanvas = memo(
         syncDistanceMarkersToMap();
 
         // Keep compact attribution collapsed to the clean (i) button by default on all viewports
-        const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
+        const attribEl = document.querySelector('.maplibregl-ctrl-attrib');
         attribEl?.classList.remove('maplibregl-compact-show');
         attribEl?.removeAttribute('open');
 
@@ -891,6 +1030,7 @@ export const MapCanvas = memo(
           initialViewportResolved = true;
           const wps = waypointsRef.current;
           const firstWp = wps[0];
+          if (wps.length > 0) awaitingRouteFitRef.current = false;
           if (wps.length >= 2 && firstWp) {
             const bounds = new maplibregl.LngLatBounds(
               [firstWp.lng, firstWp.lat],
@@ -898,7 +1038,7 @@ export const MapCanvas = memo(
             );
             for (const w of wps) bounds.extend([w.lng, w.lat]);
             map.fitBounds(bounds, {
-              padding: { top: 110, bottom: 160, left: 72, right: 72 },
+              padding: unobscuredPadding(),
               duration: 0,
               maxZoom: 15.5,
             });
@@ -939,11 +1079,13 @@ export const MapCanvas = memo(
       map.on('style.load', onStyleReady);
       // Heatmap layers (Pro): after onStyleReady, so they are inserted beneath the route layers.
       heatmapLayersRef.current = new HeatmapLayers(map, isDarkMapRef.current || basemap === 'satellite');
+      // The athlete's own Strava runs (free, owner-only view): same placement as the heatmap.
+      stravaLayersRef.current = new StravaLayers(map, isDarkMapRef.current || basemap === 'satellite');
 
       // MapLibre's AttributionControl adds `maplibregl-compact-show` when the first source metadata
       // arrives (`sourcedata`); collapse it once automatically so it starts minimized to (i).
       const onInitialAttribution = () => {
-        const attribEl = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
+        const attribEl = document.querySelector('.maplibregl-ctrl-attrib');
         if (!attribEl || !attribEl.classList.contains('maplibregl-compact-show')) return;
         attribEl.classList.remove('maplibregl-compact-show');
         attribEl.removeAttribute('open');
@@ -1049,15 +1191,32 @@ export const MapCanvas = memo(
       map.on('movestart', (e) => {
         if (e.originalEvent) {
           userHasInteracted = true;
+          awaitingRouteFitRef.current = false;
           if (followingIdRef.current !== null && programmaticMoveDepthRef.current === 0) {
             onStopFollowingRef.current();
           }
         }
       });
 
+      // A tap on the map while a menu or popover is open only closes it (each closes itself on an
+      // outside pointerdown); it must not also add a waypoint. Captured before those close.
+      map.getCanvasContainer().addEventListener(
+        'pointerdown',
+        () => {
+          if (document.querySelector(OPEN_MENU_SELECTOR)) {
+            suppressNextMapClickUntilRef.current = performance.now() + 1500;
+          }
+        },
+        { capture: true }
+      );
+
       // Main map click handler: draw waypoint, insert on route line (20px box), switch variant, or drop comment pin
       map.on('click', (e) => {
-        if (performance.now() < suppressNextMapClickUntilRef.current) return;
+        if (performance.now() < suppressNextMapClickUntilRef.current) {
+          suppressNextMapClickUntilRef.current = 0;
+          setSelectedWpId(null);
+          return;
+        }
         // Pro overlay features (water/toilets/cafes) handle their own clicks in MapProLayers.
         if (isProOverlayHit(map, e.point)) return;
         // Placing a heatmap privacy zone takes the click instead of the active tool.
@@ -1109,7 +1268,14 @@ export const MapCanvas = memo(
           }
         }
 
-        if (activeToolRef.current !== 'draw') return;
+        if (activeToolRef.current !== 'draw') {
+          // A tap that would have added a point on a locked route: say why nothing happened.
+          if (routeLockBlocksDrawRef.current) window.dispatchEvent(new Event(ROUTE_LOCKED_EVENT));
+          else if (viewFirstBlocksDrawRef.current) {
+            window.dispatchEvent(new Event(VIEW_FIRST_BLOCKED_EVENT));
+          }
+          return;
+        }
 
         addWaypointRef.current(e.lngLat.lng, e.lngLat.lat);
       });
@@ -1126,6 +1292,8 @@ export const MapCanvas = memo(
         overlayRef.current = null;
         heatmapLayersRef.current?.dispose();
         heatmapLayersRef.current = null;
+        stravaLayersRef.current?.dispose();
+        stravaLayersRef.current = null;
         map.remove();
         mapRef.current = null;
         setProLayersMap(null);
@@ -1177,6 +1345,7 @@ export const MapCanvas = memo(
 
     useEffect(() => {
       heatmapLayersRef.current?.setBright(isDarkMap || basemap === 'satellite');
+      stravaLayersRef.current?.setBright(isDarkMap || basemap === 'satellite');
     }, [isDarkMap, basemap]);
 
     // Split MapLibre sync effects (Phase 2a):
@@ -1604,9 +1773,14 @@ export const MapCanvas = memo(
           ? `${peerLock.name} is moving ${roleLabel}`
           : `${roleLabel} · Drag to move or tap for leg mode / delete`;
 
+        // A loop finishes where it starts: nudge the finish flag aside so both stay visible.
+        const first = waypoints[0];
+        const endOnStart =
+          isEnd && first !== undefined && haversineMeters(wp.lng, wp.lat, first.lng, first.lat) < 30;
         const className = [
           'waypoint-marker',
           isStart ? 'start' : isEnd ? 'end' : '',
+          endOnStart ? 'end-on-start' : '',
           idx > 0 && wp.modeFromPrev === 'manual' ? 'manual-leg' : '',
           peerLock ? 'locked-by-peer' : '',
         ]
@@ -1635,7 +1809,7 @@ export const MapCanvas = memo(
           applyMarkerStyle(dotEl);
           rootEl.appendChild(dotEl);
 
-          marker = new maplibregl.Marker({ element: rootEl, draggable: canEdit && !peerLock })
+          marker = new maplibregl.Marker({ element: rootEl, draggable: canEditRoute && !peerLock })
             .setLngLat([displayLng, displayLat])
             .addTo(map);
 
@@ -1755,7 +1929,7 @@ export const MapCanvas = memo(
             return;
           }
 
-          marker.setDraggable(canEdit && !peerLock);
+          marker.setDraggable(canEditRoute && !peerLock);
           const curPos = marker.getLngLat();
           if (
             Math.abs(curPos.lng - displayLng) > 1e-6 ||
@@ -1765,7 +1939,7 @@ export const MapCanvas = memo(
           }
         }
       });
-    }, [waypoints, segments, activeColor, peerLocksByWpId, setDragPreviewLine, presenceStore, canEdit]);
+    }, [waypoints, segments, activeColor, peerLocksByWpId, setDragPreviewLine, presenceStore, canEditRoute]);
 
     // Reconcile Comment Pin markers
     useEffect(() => {
@@ -1828,6 +2002,21 @@ export const MapCanvas = memo(
       [comments, selectedCommentId]
     );
 
+    // Where a comment sits, in runner terms: "2.4 km along the route", not raw coordinates.
+    const selectedCommentPlace = useMemo(() => {
+      if (!selectedComment) return null;
+      const coords = segments.flatMap((s) => s.coords);
+      if (coords.length < 2) return null;
+      const path = buildRoutePath(coords);
+      const proj = projectOntoPath(path, selectedComment.lng, selectedComment.lat);
+      if (!proj) return null;
+      if (proj.offRouteMeters > 150) return `${formatDistance(proj.offRouteMeters, unit)} off the route`;
+      // Scale to the summed leg distances so this matches the stats bar and the km markers.
+      const legTotal = segments.reduce((acc, s) => acc + s.distanceMeters, 0);
+      const along = path.totalMeters > 0 && legTotal > 0 ? (proj.alongMeters * legTotal) / path.totalMeters : proj.alongMeters;
+      return `${formatDistance(along, unit)} along the route`;
+    }, [selectedComment, segments, unit]);
+
     // Derive waypoint popover live from current waypoints (automatically closes on variant switch or delete)
     const selectedWpMenu = useMemo(() => {
       if (!selectedWpId) return null;
@@ -1835,14 +2024,29 @@ export const MapCanvas = memo(
       if (index === -1) return null;
       const wp = waypoints[index];
       if (!wp) return null;
+      // Distance along the route to this point, from the routed legs that end at or before it.
+      let distanceMeters = 0;
+      let distanceKnown = true;
+      for (let i = 1; i <= index; i++) {
+        const leg = segments.find((sg) => sg.toId === waypoints[i]?.id && sg.fromId === waypoints[i - 1]?.id);
+        if (!leg) {
+          distanceKnown = false;
+          break;
+        }
+        distanceMeters += leg.distanceMeters;
+      }
       return {
         id: wp.id,
         index,
+        count: waypoints.length,
+        firstId: waypoints[0]?.id ?? wp.id,
+        lastId: waypoints[waypoints.length - 1]?.id ?? wp.id,
+        distanceLabel: distanceKnown ? formatDistance(distanceMeters, unit) : null,
         lng: wp.lng,
         lat: wp.lat,
         modeFromPrev: wp.modeFromPrev,
       };
-    }, [waypoints, selectedWpId]);
+    }, [waypoints, selectedWpId, segments, unit]);
 
     const commentAnchorScreen = useMemo(() => {
       void projectionTick;
@@ -1893,6 +2097,7 @@ export const MapCanvas = memo(
         {(selectedComment || draftCommentCoord) && (
           <CommentPopover
             comment={selectedComment}
+            placeLabel={selectedCommentPlace}
             draftCoord={draftCommentCoord}
             screenPos={commentAnchorScreen}
             onClose={() => {
@@ -1913,13 +2118,18 @@ export const MapCanvas = memo(
         )}
 
         {/* Waypoint Mode / Delete Menu (tap or right-click) */}
-        {canEdit && selectedWpMenu && wpMenuScreen && (
+        {canEditRoute && selectedWpMenu && wpMenuScreen && (
           <div
             className="wp-menu"
             style={{ left: wpMenuScreen.left, top: wpMenuScreen.top }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="wp-menu-title">Waypoint #{selectedWpMenu.index + 1}</div>
+            <div className="wp-menu-title">
+              Point {selectedWpMenu.index + 1}
+              {selectedWpMenu.distanceLabel && (
+                <span className="wp-menu-distance"> · {selectedWpMenu.distanceLabel}</span>
+              )}
+            </div>
             {selectedWpMenu.index > 0 && (
               <div style={{ marginBottom: 6 }}>
                 <div style={{ fontSize: 11, color: 'var(--ink-500)', padding: '0 6px 4px' }}>
@@ -1945,6 +2155,36 @@ export const MapCanvas = memo(
                 </div>
               </div>
             )}
+            {selectedWpMenu.count >= 3 && selectedWpMenu.index > 0 && (
+              <button
+                id="wp-start-here-btn"
+                type="button"
+                className="hud-btn"
+                style={{ width: '100%', justifyContent: 'flex-start' }}
+                onClick={() => {
+                  keepRouteSection(selectedWpMenu.id, selectedWpMenu.lastId);
+                  setSelectedWpId(null);
+                }}
+              >
+                <ArrowLeftToLine size={14} />
+                <span>Start route here</span>
+              </button>
+            )}
+            {selectedWpMenu.count >= 3 && selectedWpMenu.index < selectedWpMenu.count - 1 && (
+              <button
+                id="wp-end-here-btn"
+                type="button"
+                className="hud-btn"
+                style={{ width: '100%', justifyContent: 'flex-start' }}
+                onClick={() => {
+                  keepRouteSection(selectedWpMenu.firstId, selectedWpMenu.id);
+                  setSelectedWpId(null);
+                }}
+              >
+                <ArrowRightToLine size={14} />
+                <span>End route here</span>
+              </button>
+            )}
             <button
               type="button"
               className="hud-btn danger"
@@ -1955,7 +2195,7 @@ export const MapCanvas = memo(
               }}
             >
               <Trash2 size={14} />
-              <span>Remove waypoint</span>
+              <span>Remove point</span>
             </button>
           </div>
         )}

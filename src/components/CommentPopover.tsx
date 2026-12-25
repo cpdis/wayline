@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, Send, Trash2, X } from 'lucide-react';
+import { Check, CheckCircle2, MoreHorizontal, Send, Trash2, X } from 'lucide-react';
 import type { MapComment } from '../types/route';
 
 interface CommentPopoverProps {
@@ -14,6 +14,8 @@ interface CommentPopoverProps {
   onDelete: (commentId: string) => void;
   /** View-only: the thread can be read, but not replied to, resolved or deleted. */
   readOnly?: boolean;
+  /** Where the pin sits relative to the route, e.g. "2.4 km along the route". */
+  placeLabel?: string | null;
 }
 
 function formatTime(ts: number): string {
@@ -35,8 +37,11 @@ export function CommentPopover({
   onToggleResolve,
   onDelete,
   readOnly = false,
+  placeLabel = null,
 }: CommentPopoverProps) {
   const [text, setText] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (!comment && !draftCoord) return null;
   // A viewer has nothing to do with a draft pin.
@@ -61,56 +66,71 @@ export function CommentPopover({
   return (
     <div
       className="comment-popover"
-      style={{ left, top }}
+      style={{ '--pop-left': `${left}px`, '--pop-top': `${top}px` } as React.CSSProperties}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="comment-popover-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
           <span style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>
-            {comment ? (comment.resolved ? 'Resolved Note' : 'Route Comment') : 'New Pin Comment'}
+            {comment ? (comment.resolved ? 'Resolved comment' : 'Comment') : 'New comment'}
           </span>
-          {comment && (
-            <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-400)', whiteSpace: 'nowrap' }}>
-              {comment.lat.toFixed(4)}, {comment.lng.toFixed(4)}
-            </span>
+          {comment && placeLabel && (
+            <span style={{ fontSize: 11, color: 'var(--ink-500)', whiteSpace: 'nowrap' }}>{placeLabel}</span>
           )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, position: 'relative' }}>
           {comment && !readOnly && (
             <>
               <button
+                id="comment-resolve-btn"
                 type="button"
-                className="hud-btn icon-only"
-                style={{ width: 26, height: 26 }}
+                className={`hud-btn comment-resolve-btn ${comment.resolved ? 'resolved' : ''}`}
                 onClick={() => onToggleResolve(comment.id)}
-                title={comment.resolved ? 'Reopen comment' : 'Resolve comment'}
               >
-                {comment.resolved ? (
-                  <CheckCircle2 size={14.5} style={{ color: 'var(--success)' }} />
-                ) : (
-                  <Check size={14.5} />
-                )}
+                {comment.resolved ? <CheckCircle2 size={13.5} /> : <Check size={13.5} />}
+                <span>{comment.resolved ? 'Reopen' : 'Resolve'}</span>
               </button>
               <button
                 type="button"
-                className="hud-btn icon-only danger"
-                style={{ width: 26, height: 26 }}
+                className="hud-btn icon-only"
+                style={{ width: 28, height: 28 }}
                 onClick={() => {
-                  onDelete(comment.id);
-                  onClose();
+                  setMenuOpen((v) => !v);
+                  setConfirmDelete(false);
                 }}
-                title="Delete comment"
+                aria-label="More comment actions"
+                aria-expanded={menuOpen}
               >
-                <Trash2 size={14} />
+                <MoreHorizontal size={15} />
               </button>
+              {menuOpen && (
+                <div className="comment-more-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="danger"
+                    onClick={() => {
+                      if (!confirmDelete) {
+                        setConfirmDelete(true);
+                        return;
+                      }
+                      onDelete(comment.id);
+                      onClose();
+                    }}
+                  >
+                    <Trash2 size={13.5} />
+                    <span>{confirmDelete ? 'Delete for everyone?' : 'Delete comment'}</span>
+                  </button>
+                </div>
+              )}
             </>
           )}
           <button
             type="button"
             className="hud-btn icon-only"
-            style={{ width: 26, height: 26 }}
+            style={{ width: 28, height: 28 }}
             onClick={onClose}
-            title="Close"
+            aria-label="Close"
           >
             <X size={14.5} />
           </button>

@@ -60,6 +60,8 @@ export const MAX_VOTE_FRAME_BYTES = 96;
 export const MAX_VOTE_TALLY_ENTRIES = 4096;
 
 export const CLOSE_FRAME_TOO_LARGE = 1009;
+/** The socket exceeded its message budget (worker/room/budget.ts); the client reconnects. */
+export const CLOSE_POLICY_VIOLATION = 1008;
 
 export type RoomRole = 'edit' | 'view';
 
@@ -67,6 +69,7 @@ export const ERROR_FRAME_TOO_LARGE = 'frame_too_large';
 export const ERROR_DOC_TOO_LARGE = 'doc_too_large';
 export const ERROR_READ_ONLY = 'read_only';
 export const ERROR_BAD_FRAME = 'bad_frame';
+export const ERROR_RATE_LIMITED = 'rate_limited';
 /**
  * A vote frame was refused. Every such code starts with `vote_`; the room follows it with a
  * fresh votes frame so an optimistic client can fall back to the server's state.

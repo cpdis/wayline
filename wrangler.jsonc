@@ -15,7 +15,8 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/r/*", "/"]
+    // "/mcp", "/.well-known/*", "/llms.txt" and "/index.md" are agent access (worker/agents).
+    "run_worker_first": ["/api/*", "/r/*", "/", "/mcp", "/.well-known/*", "/llms.txt", "/index.md"]
   },
   // Bundled Inter fonts for the OG renderer (worker/lib/og.ts). *.wasm is CompiledWasm by default.
   "rules": [{ "type": "Data", "globs": ["**/*.woff"], "fallthrough": true }],

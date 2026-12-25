@@ -73,6 +73,19 @@ export function savePaceInputs(roomId: string, inputs: PaceCardInputs): void {
   }
 }
 
+/**
+ * Adds the colons to a duration as it is typed, because the iPhone number pad has
+ * none: `530` → `5:30`, `14500` → `1:45:00`. Colons typed by hand stay where they
+ * are until a group after one overflows two digits (`1:450` → `14:50`).
+ */
+export function formatDurationInput(text: string): string {
+  if (!/^[\d:]+$/.test(text)) return text;
+  const groups = text.split(':');
+  const overflows = groups.length === 1 ? text.length > 2 : groups.slice(1).some((g) => g.length > 2);
+  if (!overflows) return text;
+  return groups.join('').replace(/\B(?=(?:\d{2}){1,2}$)/g, ':');
+}
+
 /** `m:ss` (or `h:mm:ss`) → seconds; null when malformed or not positive. */
 export function parseDuration(text: string): number | null {
   const t = text.trim();
@@ -169,6 +182,8 @@ export interface PaceCardPlanInput {
   inputs: PaceCardInputs;
   comments: readonly MapComment[];
   now?: Date;
+  /** Route distance from the routed legs, so the card matches the route stats. */
+  totalMeters?: number;
 }
 
 export type PaceCardComputation =
@@ -185,6 +200,7 @@ export function computePaceCard(input: PaceCardPlanInput): PaceCardComputation {
     sport: input.sport,
     unit: input.unit,
     startTime,
+    totalMeters: input.totalMeters,
   });
   if (!(plan.totalDistanceMeters > 0)) return { ok: false, field: 'route', message: 'Plot a route first' };
   return { ok: true, plan, stops: selectEtaStops(plan, input.comments) };

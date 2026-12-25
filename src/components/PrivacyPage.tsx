@@ -1,4 +1,5 @@
 import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { LegalToc } from './LegalToc';
 
 export function PrivacyPage() {
   return (
@@ -25,14 +26,19 @@ export function PrivacyPage() {
           </div>
         </header>
 
-        <article className="privacy-card">
+        <article className="privacy-card" id="privacy-article">
           <div className="privacy-title-row">
             <ShieldCheck size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
               <h1>Privacy Policy</h1>
-              <p className="privacy-updated">Last updated: December 10, 2026 · wayline.run</p>
+              <p className="privacy-updated">Last updated: December 12, 2026 · wayline.run</p>
             </div>
           </div>
+
+          <LegalToc articleId="privacy-article" />
+          <p className="legal-crosslink">
+            See also the <a href="/terms">Terms of Service</a>.
+          </p>
 
           <section className="privacy-section">
             <h2>1. Overview</h2>
@@ -53,8 +59,8 @@ export function PrivacyPage() {
             <ul>
               <li>
                 <strong>Local profile preferences:</strong> Your chosen display name, cursor color,
-                distance unit (km/mi), appearance theme, and last map center are stored locally in
-                your browser (<code>localStorage</code>).
+                distance unit (km/mi), appearance theme, and last map center are saved in your
+                browser on this device, not on our servers.
               </li>
               <li>
                 <strong>Profile photo (optional):</strong> If you are signed in and add a photo, it
@@ -82,12 +88,17 @@ export function PrivacyPage() {
                 <strong>Imported files:</strong> GPX, TCX and FIT files you import are read
                 inside your browser. The file itself is not uploaded. Only the route you choose
                 to create from it (waypoints and the track geometry) is saved to the room, like
-                any route you draw.
+                any route you draw. If you search for an address to start it from, that text is sent
+                to our address search provider. We do not save it, though a small sample of server
+                requests, which may include the text, is kept for up to 7 days to diagnose
+                problems. The start you pick becomes a point of the route.
               </li>
               <li>
                 <strong>Optional location access:</strong> If you grant browser geolocation
-                permission, your coordinates are used solely to center the map on your current
-                location. Wayline does not track or store background location history.
+                permission, your coordinates are used only on your device: to center the map
+                and, when you turn on Show my location, to draw your position and direction on the
+                map. They are never sent to Wayline&apos;s server or to other people in the room,
+                and Wayline does not track or store location history.
               </li>
               <li>
                 <strong>Map and routing requests:</strong> Drawing a route sends its coordinates
@@ -143,12 +154,20 @@ export function PrivacyPage() {
                 proxied through Wayline&apos;s server functions.
               </li>
               <li>
+                <strong>Geoapify</strong> — address search when you look up a start for an imported
+                route. It receives the text you search for and the area the file is in, from
+                Wayline&apos;s server, not from your browser.
+              </li>
+              <li>
                 <strong>OpenStreetMap data services (Geofabrik Postpass, Overpass API)</strong> —
                 the water, toilet and cafe overlay. They receive the map area requested, from
                 Wayline&apos;s server, not from your browser.
               </li>
               <li>
                 <strong>Garmin</strong> — only if you connect your Garmin account (see section 4).
+              </li>
+              <li>
+                <strong>Strava</strong> — only if you connect your Strava account (see section 6).
               </li>
             </ul>
           </section>
@@ -267,18 +286,59 @@ export function PrivacyPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>6. Access, Correction, Export &amp; Deletion</h2>
+            <h2>6. Strava</h2>
+            <p>
+              If you connect your Strava account, Wayline can draw the activities you recorded on
+              Strava as a layer on your map, so you can see where you have already run while you
+              plan. It is optional, free, and off until you connect.
+            </p>
+            <ul>
+              <li>
+                <strong>What Wayline asks Strava for:</strong> read access to your profile and to
+                activities you can see on Strava (the <em>read</em> and <em>activity:read</em>{' '}
+                permissions). That excludes activities set to <em>Only You</em> and the parts of
+                an activity inside your Strava privacy zones.
+              </li>
+              <li>
+                <strong>What is stored:</strong> Only your Strava login tokens, encrypted before
+                they are stored, in your Wayline account at <strong>Supabase</strong>. Your
+                activities are not stored by Wayline. When the layer is on, your browser fetches
+                each activity&apos;s map line, sport and start time from Strava through
+                Wayline&apos;s server, and keeps that copy on your device for at most six days.
+              </li>
+              <li>
+                <strong>Who can see it:</strong> Only you, signed in to your own account. Strava
+                activities are never added to your heatmap, never shared in a room or a view
+                link, and never shown to anyone else.
+              </li>
+              <li>
+                <strong>No AI processing:</strong> Wayline does not send Strava data to AI
+                systems, including Wayline&apos;s own agent interface, and never uses it to train
+                or evaluate any model.
+              </li>
+              <li>
+                <strong>Disconnecting:</strong> Disconnect from the Strava section of the heatmap
+                panel, or in Strava under <em>Settings → My Apps</em>. Wayline then revokes its
+                access, deletes the stored tokens and clears the copy on your device. Activities
+                you delete or make private on Strava disappear from the layer the next time it
+                loads.
+              </li>
+            </ul>
+          </section>
+
+          <section className="privacy-section">
+            <h2>7. Access, Correction, Export &amp; Deletion</h2>
             <p>
               You can access, edit, or delete your saved routes at any time from the{' '}
-              <em>My Routes</em> menu, export any route in standard GPX or TCX formats directly from
+              <em>My routes</em> menu, export any route in standard GPX or TCX formats directly from
               the workspace, delete your heatmap data from the heatmap panel, clear local browser
               preferences via your browser settings, and withdraw
-              Garmin consent at any time as described above. You can cancel a Pro subscription at
+              Garmin or Strava consent at any time as described above. You can cancel a Pro subscription at
               any time from the billing portal (see our <a href="/terms">Terms of Service</a>).
               For privacy questions, a copy of your data, or full account deletion, email{' '}
               <a href="mailto:hello@wayline.run">hello@wayline.run</a> from the address on your
               account. Deleting your account removes your saved route list, subscription record,
-              stored Garmin tokens, heatmap data and profile photo. Shared rooms are not tied to
+              stored Garmin and Strava tokens, heatmap data and profile photo. Shared rooms are not tied to
               one account and stay available to the people who have the link; tell us which rooms
               you want removed. Payment and invoice records are held by Polar, which keeps them
               for as long as tax law requires.
@@ -286,7 +346,7 @@ export function PrivacyPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>7. Where Data Is Kept, and For How Long</h2>
+            <h2>8. Where Data Is Kept, and For How Long</h2>
             <p>
               Account data (saved routes, subscription status, heatmaps) is stored by Supabase in
               Australia. Rooms and profile photos are stored on Cloudflare&apos;s network, which
@@ -299,7 +359,7 @@ export function PrivacyPage() {
           </section>
 
           <section className="privacy-section">
-            <h2>8. Changes to This Policy</h2>
+            <h2>9. Changes to This Policy</h2>
             <p>
               If we change how Wayline handles personal information, we will update this page and
               the date at the top.

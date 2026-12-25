@@ -141,12 +141,17 @@ export async function upsertRoutePreview(record: RoutePreviewRecord): Promise<bo
     updated_at: new Date().toISOString(),
   };
 
+  // Writes go through the service role where it is configured (the Worker), so the table can
+  // refuse anon writes: otherwise anyone could skip the Worker's edit check (worker/room/preview.ts)
+  // by calling PostgREST with the publishable key. Migration 20261210120000 drops those policies.
+  const writeKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim() || cfg.key;
+
   try {
     const res = await fetch(`${cfg.url}/rest/v1/route_previews?on_conflict=room_id`, {
       method: 'POST',
       headers: {
-        apikey: cfg.key,
-        Authorization: `Bearer ${cfg.key}`,
+        apikey: writeKey,
+        Authorization: `Bearer ${writeKey}`,
         'Content-Type': 'application/json',
         Prefer: 'resolution=merge-duplicates,return=minimal',
         'x-wayline-room-id': record.roomId,

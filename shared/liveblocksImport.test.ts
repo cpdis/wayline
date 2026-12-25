@@ -39,6 +39,7 @@ const CURRENT_JSON = {
   chaosMode: true,
   preferLaneways: true,
   preferRoads: false,
+  routeLocked: false,
   waypointOrder: ['wp_a', 'wp_b', 'wp_c'],
   waypointsById: {
     wp_a: wp('wp_a', 115.83, -31.96),
@@ -111,6 +112,7 @@ describe('normalizeLiveblocksStorage', () => {
       ...legacy,
       preferLaneways: false,
       preferRoads: false,
+      routeLocked: false,
       variants: {},
       segmentCache: {},
     });
@@ -233,6 +235,7 @@ describe('room defaults', () => {
       chaosMode: false,
       preferLaneways: false,
       preferRoads: false,
+      routeLocked: false,
       waypointOrder: [],
       waypointsById: {},
       variants: {},

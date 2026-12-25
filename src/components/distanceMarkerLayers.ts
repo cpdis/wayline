@@ -51,6 +51,14 @@ export function distanceMarkersGeoJSON(markers: readonly DistanceMarker[]): GeoJ
   };
 }
 
+/**
+ * Markers are dark badges with white numbers, not route-coloured dots: waypoints are white dots
+ * ringed in the route colour, and the two kept being mistaken for each other.
+ */
+function markerFill(isDarkMap: boolean): string {
+  return isDarkMap ? '#4b5563' : '#1f2937';
+}
+
 function casingColor(isDarkMap: boolean): string {
   return isDarkMap ? '#0b1120' : '#ffffff';
 }
@@ -59,9 +67,9 @@ function casingColor(isDarkMap: boolean): string {
 function drawLabelImage(label: string): ImageData | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  const fontPx = 9.5 * IMAGE_PIXEL_RATIO;
-  canvas.width = Math.ceil((label.length * 6.2 + 4) * IMAGE_PIXEL_RATIO);
-  canvas.height = Math.ceil(13 * IMAGE_PIXEL_RATIO);
+  const fontPx = 11 * IMAGE_PIXEL_RATIO;
+  canvas.width = Math.ceil((label.length * 7.2 + 4) * IMAGE_PIXEL_RATIO);
+  canvas.height = Math.ceil(15 * IMAGE_PIXEL_RATIO);
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.font = `700 ${fontPx}px Inter, system-ui, -apple-system, sans-serif`;
@@ -84,7 +92,7 @@ function registerImageHandler(map: maplibregl.Map): void {
   });
 }
 
-function ensureLayers(map: maplibregl.Map, color: string, isDarkMap: boolean): void {
+function ensureLayers(map: maplibregl.Map, isDarkMap: boolean): void {
   if (!map.getSource(DISTANCE_MARKER_SOURCE_ID)) {
     map.addSource(DISTANCE_MARKER_SOURCE_ID, {
       type: 'geojson',
@@ -100,10 +108,10 @@ function ensureLayers(map: maplibregl.Map, color: string, isDarkMap: boolean): v
         type: 'circle',
         source: DISTANCE_MARKER_SOURCE_ID,
         paint: {
-          'circle-radius': ['case', ['>=', ['get', 'count'], 100], 10, ['>=', ['get', 'count'], 10], 8.5, 7.5],
-          'circle-color': color,
+          'circle-radius': ['case', ['>=', ['get', 'count'], 100], 12.5, ['>=', ['get', 'count'], 10], 11, 9.5],
+          'circle-color': markerFill(isDarkMap),
           'circle-stroke-color': casingColor(isDarkMap),
-          'circle-stroke-width': 1.75,
+          'circle-stroke-width': 2,
           'circle-opacity': VISIBLE_AT_ZOOM,
           'circle-stroke-opacity': VISIBLE_AT_ZOOM,
         },
@@ -137,12 +145,12 @@ function ensureLayers(map: maplibregl.Map, color: string, isDarkMap: boolean): v
 export function setDistanceMarkers(
   map: maplibregl.Map,
   markers: readonly DistanceMarker[],
-  color: string,
+  _routeColor: string,
   isDarkMap: boolean
 ): void {
   registerImageHandler(map);
-  ensureLayers(map, color, isDarkMap);
-  map.setPaintProperty(DOT_LAYER, 'circle-color', color);
+  ensureLayers(map, isDarkMap);
+  map.setPaintProperty(DOT_LAYER, 'circle-color', markerFill(isDarkMap));
   map.setPaintProperty(DOT_LAYER, 'circle-stroke-color', casingColor(isDarkMap));
   const src = map.getSource(DISTANCE_MARKER_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
   src?.setData(distanceMarkersGeoJSON(markers));

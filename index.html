@@ -2,7 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- maximum-scale=1 stops iOS Safari zooming the page when a text field gets focus (iOS still
+         lets people pinch-zoom). The map takes pinch gestures, so a page zoom could not be undone. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover"
+    />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="color-scheme" content="light dark" />
@@ -24,9 +29,14 @@
       } catch (e) {}
     </script>
     <title>Wayline — Multiplayer Running & Cycling Route Studio</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
+    <!-- Agent discovery (worker/agents): Markdown version, llms.txt, AI catalog, MCP server card -->
+    <link rel="alternate" type="text/markdown" href="/index.md" />
+    <link rel="help" type="text/plain" href="/llms.txt" />
+    <link rel="ai-catalog" type="application/json" href="/.well-known/ai-catalog.json" />
+    <link rel="mcp-server-card" type="application/json" href="/.well-known/mcp/server-card.json" />
     <meta
       name="description"
       content="A collaborative, multiplayer route building experience. Plan running and cycling courses together in real time with live cursors, trail & laneway routing, elevation profiles, and Garmin GPX export."
