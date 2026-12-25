@@ -5,6 +5,8 @@
 
 # Routing / elevation (Stadia Valhalla). Unset: public FOSSGIS Valhalla.
 STADIA_API_KEY=
+# Address search when importing a file (Geoapify free plan). Unset: search is unavailable.
+GEOAPIFY_API_KEY=
 # OG image map background (Mapbox Static Images). Unset: plain grid background.
 MAPBOX_TOKEN=
 # Route previews for link unfurls (route_previews table).

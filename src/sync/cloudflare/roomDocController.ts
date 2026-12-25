@@ -1,6 +1,7 @@
 import type { RouteVersionSnapshot } from '../../../shared/routeHistory';
 import { keysToPrune } from '../../../shared/segmentCachePolicy';
 import * as Y from 'yjs';
+import { insertPointsBefore } from '../../lib/insertPoints';
 import { keepRouteRange, type TrimEnd } from '../../lib/routeTrim';
 import {
   getRoomRoots,
@@ -424,6 +425,32 @@ export class RoomDocController {
         return;
       }
       this.updateVariant(variantId, (v) => ({ ...v, waypoints: [...v.waypoints, ...added] }));
+    });
+  }
+
+  insertWaypoints(
+    variantId: string,
+    beforeId: string,
+    points: readonly { lng: number; lat: number; mode: RoutingMode }[],
+    nextMode?: RoutingMode
+  ): void {
+    this.edit(() => {
+      const makeId = () => createId('wp');
+      if (variantId === MAIN_VARIANT_ID) {
+        const { waypointOrder, waypointsById } = this.roots;
+        const index = orderedIds(waypointOrder).indexOf(beforeId);
+        const before = waypointsById.get(beforeId);
+        if (index < 0 || !before) return;
+        const next = insertPointsBefore([before], beforeId, points, nextMode, makeId);
+        if (!next) return;
+        for (const wp of next) if (wp !== before) waypointsById.set(wp.id, wp);
+        waypointOrder.insert(index, next.slice(0, -1).map((wp) => wp.id));
+        return;
+      }
+      this.updateVariant(variantId, (v) => {
+        const next = insertPointsBefore(v.waypoints, beforeId, points, nextMode, makeId);
+        return next ? { ...v, waypoints: next } : null;
+      });
     });
   }
 

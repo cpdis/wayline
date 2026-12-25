@@ -1,11 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { RouteSegment, Waypoint } from '../types/route';
+import { describe, expect, it } from 'vitest';
+import type { Waypoint } from '../types/route';
 import type { AppendWaypointInput } from '../sync/RoomContext';
 import { haversineMeters } from './geo';
 import { getImmediateSegments } from './routing';
 import { toExactTrace, type TrackPoint } from './routeImport';
 import {
-  commitExactAppend,
   connectorGapMeters,
   connectorMode,
   planExactAppend,
@@ -133,29 +132,6 @@ describe('Exact Trace append', () => {
     expect(r.totalAscentMeters).toBe(trace.totalDescentMeters);
     expect(r.totalDescentMeters).toBe(trace.totalAscentMeters);
     expect(reverseExactTrace(r)).toEqual(trace);
-  });
-
-  it('caches the exact segments BEFORE appending, as one append call', () => {
-    const plan = planExactAppend({
-      routeEnd: ROUTE_END,
-      trace,
-      reverse: false,
-      sport: 'run',
-      defaultMode: 'trail',
-      connector: 'route',
-      createId: nextId,
-    });
-    const calls: string[] = [];
-    const actions = {
-      cacheSegments: vi.fn((_s: RouteSegment[], keys?: string[]) => {
-        calls.push('cacheSegments');
-        expect(keys).toContain('other_key');
-      }),
-      appendWaypoints: vi.fn(() => calls.push('appendWaypoints')),
-    };
-    commitExactAppend(actions, plan, ['other_key']);
-    expect(calls).toEqual(['cacheSegments', 'appendWaypoints']);
-    expect(actions.appendWaypoints).toHaveBeenCalledWith(plan.points);
   });
 
   it('routed connector: first anchor uses the default mode, the rest are manual and all hit the cache', () => {

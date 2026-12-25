@@ -1,4 +1,5 @@
 import { readTextCapped } from './_body.js';
+import { takeFossgisTurn } from './_fossgis.js';
 import { buildSanitizedValhalla400, guardApiRequest } from './_guard.js';
 import { OSM_USER_AGENT } from './_overpass.js';
 
@@ -83,6 +84,10 @@ export async function POST(request: Request): Promise<Response> {
   let lastStatus = 502;
 
   for (const target of targets) {
+    if (target.url === FOSSGIS_ELEVATION_URL && !(await takeFossgisTurn())) {
+      lastStatus = 503;
+      continue;
+    }
     const t0 = performance.now();
     try {
       const upstream = await fetch(target.url, {

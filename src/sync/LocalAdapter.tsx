@@ -1,6 +1,7 @@
 import { keysToPrune } from '../../shared/segmentCachePolicy';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { reverseWaypoints } from '../lib/routeReverse';
+import { insertPointsBefore } from '../lib/insertPoints';
 import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
 import type {
   Collaborator,
@@ -604,6 +605,15 @@ export function LocalRoomShell({
     [updateTargetWaypoints]
   );
 
+  const insertWaypoints = useCallback(
+    (beforeId: string, points: AppendWaypointInput[], nextMode?: RoutingMode) => {
+      updateTargetWaypoints(
+        (list) => insertPointsBefore(list, beforeId, points, nextMode, () => createId('wp')) ?? list
+      );
+    },
+    [updateTargetWaypoints]
+  );
+
   const insertWaypointAt = useCallback(
     (index: number, lng: number, lat: number, mode?: RoutingMode) => {
       updateTargetWaypoints((list, d) => {
@@ -890,6 +900,7 @@ export function LocalRoomShell({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
@@ -926,6 +937,7 @@ export function LocalRoomShell({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,

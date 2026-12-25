@@ -20,6 +20,7 @@ import {
 import '../liveblocks.config';
 import { RouteLockProvider } from './RouteLockProvider';
 import { reverseWaypoints } from '../lib/routeReverse';
+import { insertPointsBefore } from '../lib/insertPoints';
 import { keepRouteRange, type TrimEnd } from '../lib/routeTrim';
 import type {
   Collaborator,
@@ -539,6 +540,44 @@ function LiveblocksBridge({
     [appendWaypointsMut]
   );
 
+  const insertWaypointsMut = useMutation(
+    (
+      { storage },
+      variantId: string,
+      beforeId: string,
+      points: AppendWaypointInput[],
+      nextMode?: RoutingMode
+    ) => {
+      const makeId = () => createId('wp');
+      if (variantId === MAIN_VARIANT_ID) {
+        const byId = storage.get('waypointsById');
+        const order = ensureWaypointOrderList(storage);
+        const index = order.indexOf(beforeId);
+        const before = byId.get(beforeId);
+        if (index < 0 || !before) return;
+        const next = insertPointsBefore([before], beforeId, points, nextMode, makeId);
+        if (!next) return;
+        for (const wp of next) if (wp !== before) byId.set(wp.id, wp);
+        next.slice(0, -1).forEach((wp, i) => order.insert(wp.id, index + i));
+        return;
+      }
+
+      const varMap = ensureVariantsMap(storage);
+      const existing = varMap.get(variantId);
+      if (!existing) return;
+      const next = insertPointsBefore(existing.waypoints, beforeId, points, nextMode, makeId);
+      if (next) varMap.set(variantId, { ...existing, waypoints: next });
+    },
+    []
+  );
+
+  const insertWaypoints = useCallback(
+    (beforeId: string, points: AppendWaypointInput[], nextMode?: RoutingMode) => {
+      insertWaypointsMut(activeVariantIdRef.current, beforeId, points, nextMode);
+    },
+    [insertWaypointsMut]
+  );
+
   const insertWaypointAtMut = useMutation(
     (
       { storage },
@@ -1016,6 +1055,7 @@ function LiveblocksBridge({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,
@@ -1052,6 +1092,7 @@ function LiveblocksBridge({
       adoptVariantAsMain,
       addWaypoint,
       appendWaypoints,
+      insertWaypoints,
       insertWaypointAt,
       moveWaypoint,
       removeWaypoint,

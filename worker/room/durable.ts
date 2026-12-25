@@ -24,6 +24,7 @@ import {
   type ControlMessage,
   type RoomRole,
 } from '../../shared/protocol';
+import { TurnQueue } from '../../api/_fossgis';
 import { roomDocToJson } from '../../shared/roomDoc';
 import { isValidRoomId, USER_ID_PATTERN } from '../../shared/roomId';
 import {
@@ -125,7 +126,7 @@ const VIEW_ID_KEY = 'viewLinkId';
 /** Key under which a `view:<viewId>` index object keeps the room it stands for. */
 const VIEW_TARGET_KEY = 'viewTarget';
 
-/** One instance per room (`env.ROUTE_ROOMS.idFromName(roomId)`), plus `view:<viewId>` index objects. */
+/** One instance per room (`env.ROUTE_ROOMS.idFromName(roomId)`), plus `view:<viewId>` index objects and the one `gate:fossgis` object. */
 export class RouteRoomDO extends DurableObject<RoomEnv> {
   /** In-memory only: rebuilt lazily from SQLite after every wake from hibernation. */
   private room: PersistedRoomDoc | null = null;
@@ -136,6 +137,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
   private alarmKnown = false;
   /** Latest presence name and colour per connection, for history attribution. */
   private readonly presenceNames = new Map<number, { name: string; color: string; at: number }>();
+  private readonly fossgisTurns = new TurnQueue();
   private initialized = false;
   /** Diagnostic only: changes whenever the object was evicted (hibernation) and woken again. */
   private readonly startedAt = Date.now();
@@ -165,6 +167,10 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         return this.handleViewLink(url);
       case '/view-target':
         return this.handleViewTarget(request);
+      case '/fossgis-turn':
+        // Only on the `gate:fossgis` object (worker/lib/fossgisGate.ts). In memory: it is evicted
+        // only when idle, long after the last turn has passed.
+        return Response.json({ waitMs: this.fossgisTurns.take(Date.now()) }, { headers: NO_STORE });
       case '/history':
         return this.handleHistory(request);
       default:

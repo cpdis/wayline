@@ -54,6 +54,24 @@ function stitchManualCoords(
   return out;
 }
 
+function pathMeters(coords: readonly [number, number, number][]): number {
+  let sum = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1]!;
+    const b = coords[i]!;
+    sum += haversineMeters(a[0], a[1], b[0], b[1]);
+  }
+  return sum;
+}
+
+/** An imported exact leg follows its own line; a drawn manual leg is straight between its ends. */
+function followsOwnLine(coords: readonly [number, number, number][]): boolean {
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  if (!first || !last || coords.length < 3) return false;
+  return pathMeters(coords) > haversineMeters(first[0], first[1], last[0], last[1]) * 1.0005 + 0.5;
+}
+
 export interface VariantInput {
   id: string;
   waypoints: Waypoint[];
@@ -489,15 +507,19 @@ export class RouteEngine {
 
       let stitchedSeg = st.stitchedManual.get(cacheKey);
       if (!stitchedSeg) {
-        const coords = stitchManualCoords(
-          seg.coords,
-          startAnchor,
-          endAnchor,
-          !seg.elevationPending
-        );
-        const distanceMeters = Math.round(
-          haversineMeters(startAnchor[0], startAnchor[1], endAnchor[0], endAnchor[1])
-        );
+        // An exact leg keeps its line and gains a short hop to its neighbour; redrawing it straight
+        // would throw the imported track away.
+        const exact = followsOwnLine(seg.coords);
+        const coords = exact
+          ? [
+              ...(startAnchor === origStart ? [] : [startAnchor]),
+              ...seg.coords,
+              ...(endAnchor === origEnd ? [] : [endAnchor]),
+            ]
+          : stitchManualCoords(seg.coords, startAnchor, endAnchor, !seg.elevationPending);
+        const distanceMeters = exact
+          ? Math.round((seg.distanceMeters + pathMeters([startAnchor, origStart]) + pathMeters([origEnd, endAnchor])) * 10) / 10
+          : Math.round(haversineMeters(startAnchor[0], startAnchor[1], endAnchor[0], endAnchor[1]));
         stitchedSeg = {
           ...seg,
           coords,

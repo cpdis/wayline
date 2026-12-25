@@ -15,6 +15,7 @@ export const MUTATING_ACTIONS = [
   'adoptVariantAsMain',
   'addWaypoint',
   'appendWaypoints',
+  'insertWaypoints',
   'insertWaypointAt',
   'moveWaypoint',
   'removeWaypoint',

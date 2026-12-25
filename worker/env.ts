@@ -19,6 +19,8 @@ export interface Env {
   GARMIN_CLIENT_SECRET?: string;
   GARMIN_REDIRECT_URI?: string;
   GARMIN_TOKEN_SECRET?: string;
+  /** Address search on import (worker/geocode). Unset: search is unavailable, map picking still works. */
+  GEOAPIFY_API_KEY?: string;
   LIVEBLOCKS_SECRET_KEY?: string;
   MAPBOX_TOKEN?: string;
   POLAR_ACCESS_TOKEN?: string;

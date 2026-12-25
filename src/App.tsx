@@ -1048,6 +1048,8 @@ function RouteStudioWorkspace({
     setImportGhost(info.mode === 'remix' ? { coords: info.ghost, label: info.name } : null);
   }, []);
   const handleCloseImport = useCallback(() => setImportFile(null), []);
+  /** The import dialog has stepped aside for a tap that sets the route's start. */
+  const [importPicking, setImportPicking] = useState(false);
 
   // Smart loop generator (Pro): hidden where billing is absent and in view-only rooms.
   const [loopOpenRequested, setLoopOpenRequested] = useState(false);
@@ -1231,7 +1233,7 @@ function RouteStudioWorkspace({
       <MapCanvas
         ref={mapRef}
         roomId={roomId}
-        activeTool={loopOpen && loopPicking ? 'select' : activeTool}
+        activeTool={(loopOpen && loopPicking) || importPicking ? 'select' : activeTool}
         basemap={basemap}
         isDark={theme.isDark}
         apiKeys={apiKeys}
@@ -1517,6 +1519,9 @@ function RouteStudioWorkspace({
               apiKeys={apiKeys}
               unit={unit}
               getActiveSegmentKeys={getActiveSegmentKeys}
+              routeSegments={activeSegments}
+              getMap={getLoopMap}
+              onPickingChange={setImportPicking}
               onPreview={handleImportPreview}
               onImported={handleImported}
               onClose={handleCloseImport}

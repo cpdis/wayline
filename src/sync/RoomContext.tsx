@@ -329,6 +329,12 @@ export interface RoomActionsContextValue extends RoomAccessActions, RoomVotingAc
    * separate `addWaypoint` calls would mean N undo steps (and overflow the Local 40-step history).
    */
   appendWaypoints: (points: AppendWaypointInput[]) => void;
+  /**
+   * Same, but placed before the point `beforeId` of the active route. `nextMode` replaces the mode
+   * of the leg into that point, which now starts at the last inserted one. Does nothing when the
+   * point no longer exists.
+   */
+  insertWaypoints: (beforeId: string, points: AppendWaypointInput[], nextMode?: RoutingMode) => void;
   insertWaypointAt: (index: number, lng: number, lat: number, mode?: RoutingMode) => void;
   moveWaypoint: (id: string, lng: number, lat: number) => void;
   removeWaypoint: (id: string) => void;
