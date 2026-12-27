@@ -1,8 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Check, LogOut, Monitor, Moon, Sun, X } from 'lucide-react';
-import type { DistanceUnit, UserProfile } from '../types/route';
+import type { DistanceUnit, FlatSpeeds, UserProfile } from '../types/route';
 import { prepareAvatarImage, removeAvatar, uploadAvatar, useAvatarService } from '../lib/avatar';
 import { COLLABORATOR_COLORS } from '../lib/config';
+import {
+  formatDurationInput,
+  formatRideSpeedInput,
+  formatRunPaceInput,
+  parseRideSpeed,
+  parseRunPace,
+} from '../lib/paceCard';
 import type { EffectiveTheme, ThemePreference } from '../lib/theme';
 import { AccountPlanSection } from './AccountPlanSection';
 import { AvatarFace } from './AvatarFace';
@@ -17,6 +24,8 @@ interface SetupModalProps {
   onChangeTheme: (pref: ThemePreference) => void;
   unit: DistanceUnit;
   onChangeUnit: (unit: DistanceUnit) => void;
+  flatSpeeds: FlatSpeeds;
+  onChangeFlatSpeeds: (speeds: FlatSpeeds) => void;
   onSaveProfile: (profile: UserProfile) => void;
   /** Asks only for a name and colour, the first time someone shares or comments. */
   nameOnly?: boolean;
@@ -30,6 +39,52 @@ interface SetupModalProps {
   onNotify: (message: string) => void;
 }
 
+interface FlatSpeedRowProps {
+  id: string;
+  label: string;
+  suffix: string;
+  inputMode: 'numeric' | 'decimal';
+  /** The saved value, formatted for the field. */
+  saved: string;
+  /** Tidies the text as it is typed. */
+  tidy?: (text: string) => string;
+  /** Saves the text if it is valid; false when it is not. */
+  onCommit: (text: string) => boolean;
+}
+
+/** Saves as you type, like the rest of Settings. Leaving the field on something invalid restores the saved value. */
+function FlatSpeedRow({ id, label, suffix, inputMode, saved, tidy, onCommit }: FlatSpeedRowProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <div className="settings-row">
+      <label className="settings-row-label" htmlFor={id}>
+        {label}
+      </label>
+      <span className="pace-input-row settings-speed-field">
+        <input
+          id={id}
+          className="text-input mono"
+          inputMode={inputMode}
+          autoComplete="off"
+          value={draft ?? saved}
+          aria-invalid={invalid}
+          onChange={(e) => {
+            const text = tidy ? tidy(e.target.value) : e.target.value;
+            setDraft(text);
+            setInvalid(!onCommit(text));
+          }}
+          onBlur={() => {
+            setDraft(null);
+            setInvalid(false);
+          }}
+        />
+        <span className="pace-unit-suffix">{suffix}</span>
+      </span>
+    </div>
+  );
+}
+
 export function SetupModal({
   open,
   onClose,
@@ -38,6 +93,8 @@ export function SetupModal({
   onChangeTheme,
   unit,
   onChangeUnit,
+  flatSpeeds,
+  onChangeFlatSpeeds,
   onSaveProfile,
   nameOnly = false,
   userEmail,
@@ -294,6 +351,34 @@ export function SetupModal({
                   ))}
                 </div>
               </div>
+
+              <FlatSpeedRow
+                id="run-pace-input"
+                label="Run pace on the flat"
+                suffix={`/${unit}`}
+                inputMode="numeric"
+                saved={formatRunPaceInput(flatSpeeds.runSecondsPerKm, unit)}
+                tidy={formatDurationInput}
+                onCommit={(text) => {
+                  const runSecondsPerKm = parseRunPace(text, unit);
+                  if (runSecondsPerKm === null) return false;
+                  onChangeFlatSpeeds({ ...flatSpeeds, runSecondsPerKm });
+                  return true;
+                }}
+              />
+              <FlatSpeedRow
+                id="ride-speed-input"
+                label="Ride speed on the flat"
+                suffix={unit === 'mi' ? 'mph' : 'km/h'}
+                inputMode="decimal"
+                saved={formatRideSpeedInput(flatSpeeds.rideKmh, unit)}
+                onCommit={(text) => {
+                  const rideKmh = parseRideSpeed(text, unit);
+                  if (rideKmh === null) return false;
+                  onChangeFlatSpeeds({ ...flatSpeeds, rideKmh });
+                  return true;
+                }}
+              />
 
               {/* Account: who you're signed in as and your plan, or sign in right here. */}
               {isCloudEnabled && (

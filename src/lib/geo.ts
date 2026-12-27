@@ -1,4 +1,4 @@
-import type { DistanceUnit, ElevationSample, RouteSegment, Sport } from '../types/route';
+import type { DistanceUnit, ElevationSample, FlatSpeeds, RouteSegment, Sport } from '../types/route';
 
 const EARTH_RADIUS_M = 6371000;
 
@@ -338,21 +338,28 @@ export function formatElevation(meters: number, unit: DistanceUnit): string {
   return `${Math.round(meters).toLocaleString()} m`;
 }
 
+export const DEFAULT_FLAT_SPEEDS: FlatSpeeds = { runSecondsPerKm: 300, rideKmh: 24 };
+
+/**
+ * Naismith-style moving time: flat time plus a climbing penalty. The penalty is 90 s per 100 m
+ * (run) or 1 h per 600 m (ride) at the default speeds, and scales with the chosen speed so that
+ * someone twice as fast on the flat also climbs twice as fast.
+ */
 export function estimateMovingTimeSeconds(
   distanceMeters: number,
   ascentMeters: number,
-  sport: Sport
+  sport: Sport,
+  speeds: FlatSpeeds = DEFAULT_FLAT_SPEEDS
 ): number {
   if (distanceMeters <= 0) return 0;
   if (sport === 'bike') {
-    // ~24 km/h flat + climbing penalty (Naismith-style for cycling)
-    const flatSec = (distanceMeters / 1000 / 24) * 3600;
-    const climbSec = (ascentMeters / 600) * 3600;
+    const flatSec = (distanceMeters / 1000 / speeds.rideKmh) * 3600;
+    const climbSec = (ascentMeters / 600) * 3600 * (DEFAULT_FLAT_SPEEDS.rideKmh / speeds.rideKmh);
     return Math.round(flatSec + climbSec);
   }
-  // Running: ~5:30/km flat + climbing penalty
-  const flatSec = (distanceMeters / 1000) * 330;
-  const climbSec = (ascentMeters / 100) * 90;
+  const flatSec = (distanceMeters / 1000) * speeds.runSecondsPerKm;
+  const climbSec =
+    (ascentMeters / 100) * 90 * (speeds.runSecondsPerKm / DEFAULT_FLAT_SPEEDS.runSecondsPerKm);
   return Math.round(flatSec + climbSec);
 }
 

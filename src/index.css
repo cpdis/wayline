@@ -5324,6 +5324,12 @@ a,
   justify-content: space-between;
   gap: 12px;
 }
+.settings-row .settings-speed-field .text-input {
+  width: 72px;
+}
+.settings-speed-field .pace-unit-suffix {
+  width: 34px;
+}
 .settings-row-label,
 .settings-section-title {
   font-size: 13px;

@@ -1,10 +1,12 @@
-import type { ApiKeysConfig, DistanceUnit, UserProfile } from '../types/route';
+import type { ApiKeysConfig, DistanceUnit, FlatSpeeds, UserProfile } from '../types/route';
 import { toAvatarRef } from '../../shared/avatar';
+import { DEFAULT_FLAT_SPEEDS } from './geo';
 import { getLastOpenedRoomId } from './savedRoutes';
 
 const STORAGE_KEYS_CONFIG = 'wayline:api_keys_v1';
 const STORAGE_USER_PROFILE = 'wayline:user_profile_v1';
 const STORAGE_UNIT = 'wayline:distance_unit_v1';
+const STORAGE_FLAT_SPEEDS = 'wayline:flat_speeds_v1';
 const STORAGE_ONBOARDING = 'wayline:onboarding_v1';
 const STORAGE_DISTANCE_MARKERS = 'wayline:distance_markers_v1';
 
@@ -173,6 +175,31 @@ export function loadDistanceUnit(): DistanceUnit {
 
 export function saveDistanceUnit(unit: DistanceUnit): void {
   localStorage.setItem(STORAGE_UNIT, unit);
+}
+
+/** Run pace and ride speed for the estimated time; anything missing or implausible is the default. */
+export function loadFlatSpeeds(): FlatSpeeds {
+  const within = (v: unknown, min: number, max: number, fallback: number) =>
+    typeof v === 'number' && v >= min && v <= max ? v : fallback;
+  try {
+    const p = JSON.parse(localStorage.getItem(STORAGE_FLAT_SPEEDS) ?? '{}') as Partial<
+      Record<keyof FlatSpeeds, unknown>
+    >;
+    return {
+      runSecondsPerKm: within(p.runSecondsPerKm, 60, 1800, DEFAULT_FLAT_SPEEDS.runSecondsPerKm),
+      rideKmh: within(p.rideKmh, 3, 200, DEFAULT_FLAT_SPEEDS.rideKmh),
+    };
+  } catch {
+    return DEFAULT_FLAT_SPEEDS;
+  }
+}
+
+export function saveFlatSpeeds(speeds: FlatSpeeds): void {
+  try {
+    localStorage.setItem(STORAGE_FLAT_SPEEDS, JSON.stringify(speeds));
+  } catch {
+    // Ignore storage quota or private mode restrictions
+  }
 }
 
 /** Numbered km / mi markers along the route: on unless this device turned them off. */

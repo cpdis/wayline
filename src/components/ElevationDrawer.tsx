@@ -2,7 +2,7 @@ import React, { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TrimEnd } from '../lib/routeTrim';
 import { pointVerb } from '../lib/pointer';
 import { ChevronDown, ChevronUp, Mountain, Scissors } from 'lucide-react';
-import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
+import type { DistanceUnit, FlatSpeeds, RouteSegment, Sport } from '../types/route';
 import {
   buildElevationSamples,
   estimateMovingTimeSeconds,
@@ -13,6 +13,7 @@ import {
   interpolatePointAtDistance,
   type ElevationSampleWithGap,
 } from '../lib/geo';
+import { formatRideSpeedInput, formatRunPaceInput } from '../lib/paceCard';
 import { MAIN_ROUTE_COLOR } from '../sync/RoomContext';
 import { PaceCardLauncher } from './PaceCardLauncher';
 
@@ -28,9 +29,10 @@ interface ElevationDrawerProps {
   comparisonSeries?: ComparisonVariantSeries[];
   accentColor?: string;
   activeLabel?: string;
-  waypointCount: number;
   sport: Sport;
   unit: DistanceUnit;
+  /** Run pace and ride speed the estimated time is based on. */
+  flatSpeeds: FlatSpeeds;
   expanded: boolean;
   onToggleExpanded: () => void;
   /** Imperative hover dot callback — updates MapOverlay directly without triggering parent React renders */
@@ -109,9 +111,9 @@ export const ElevationDrawer = memo(function ElevationDrawer({
   comparisonSeries = [],
   accentColor = MAIN_ROUTE_COLOR,
   activeLabel,
-  waypointCount,
   sport,
   unit,
+  flatSpeeds,
   expanded,
   onToggleExpanded,
   onHoverPoint,
@@ -166,9 +168,9 @@ export const ElevationDrawer = memo(function ElevationDrawer({
         descent += s.descentMeters;
       }
     }
-    const estSec = estimateMovingTimeSeconds(dist, ascent, sport);
+    const estSec = estimateMovingTimeSeconds(dist, ascent, sport, flatSpeeds);
     return { dist, ascent, descent, estSec };
-  }, [segments, sport]);
+  }, [segments, sport, flatSpeeds]);
 
   const samples = useMemo(() => buildElevationSamples(segments), [segments]);
   const stations = useMemo(() => pointStations(segments, trimPoints), [segments, trimPoints]);
@@ -430,6 +432,11 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     return out;
   })();
 
+  const flatSpeedLabel =
+    sport === 'bike'
+      ? `${formatRideSpeedInput(flatSpeeds.rideKmh, unit)} ${unit === 'mi' ? 'mph' : 'km/h'}`
+      : `${formatRunPaceInput(flatSpeeds.runSecondsPerKm, unit)} /${unit}`;
+
   return (
     <section
       ref={sectionRef}
@@ -457,7 +464,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
             <dt>Loss</dt>
             <StatValue text={formatElevation(stats.descent, unit)} />
           </div>
-          <div className="drawer-stat drawer-stat-time" title={`Estimated moving time across ${waypointCount} ${waypointCount === 1 ? 'point' : 'points'}`}>
+          <div className="drawer-stat drawer-stat-time" title={`Estimated moving time at ${flatSpeedLabel} on the flat, plus time for climbing`}>
             <dt>Time</dt>
             <StatValue text={`~${formatDuration(stats.estSec)}`} />
           </div>
