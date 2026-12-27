@@ -16,6 +16,8 @@ interface CommentPopoverProps {
   readOnly?: boolean;
   /** Where the pin sits relative to the route, e.g. "2.4 km along the route". */
   placeLabel?: string | null;
+  /** Runs before posting; true means it took over (asking for a name), so the text stays unsent. */
+  onBeforePost?: () => boolean;
 }
 
 function formatTime(ts: number): string {
@@ -38,6 +40,7 @@ export function CommentPopover({
   onDelete,
   readOnly = false,
   placeLabel = null,
+  onBeforePost,
 }: CommentPopoverProps) {
   const [text, setText] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -54,7 +57,7 @@ export function CommentPopover({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || onBeforePost?.()) return;
     if (comment) {
       onReply(comment.id, trimmed);
     } else if (draftCoord) {
@@ -164,7 +167,7 @@ export function CommentPopover({
             autoFocus
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={comment ? 'Reply to thread…' : 'Leave a note about this spot…'}
+            placeholder={comment ? 'Reply' : 'Add a comment'}
             onKeyDown={(e) => {
               if (e.key === 'Escape') onClose();
             }}

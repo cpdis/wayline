@@ -34,11 +34,11 @@ export function RoomSeedApplier({ onNotify }: { onNotify: (message: string) => v
         current.comments.length === 0;
       if (!isEmpty) {
         // Never overwrite someone's room (e.g. an id collision or a second tab got there first).
-        notifyRef.current('Could not duplicate: the new room already has content.');
+        notifyRef.current('Could not duplicate: the new route already has points.');
         return;
       }
       applyRoomSeed(seed, actionsRef.current);
-      notifyRef.current('Duplicated — you are now editing the copy.');
+      notifyRef.current('Duplicated. You are editing the copy.');
     }, 80);
     return () => window.clearTimeout(timer);
   }, [roomId]);

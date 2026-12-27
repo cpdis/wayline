@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Clock, Sparkles, X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import {
   openBillingPortal,
   startCheckout,
@@ -7,9 +7,7 @@ import {
   type ProFeature,
 } from '../lib/entitlements';
 import {
-  DEFAULT_PRO_HEADLINE,
   describePlan,
-  FEATURE_HEADLINES,
   FEATURE_PROMPTS,
   formatOfferPrice,
   PRO_FEATURE_GROUPS,
@@ -92,16 +90,13 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
         );
       })}
       {comingSoon.length > 0 && (
-        <div className="field-hint" style={{ display: 'flex', gap: 6 }}>
-          <Clock size={13} style={{ flexShrink: 0, marginTop: 2 }} />
-          <span>On the way, included with Pro: {comingSoon.map((f) => f.text).join(' · ')}</span>
-        </div>
+        <div className="field-hint">Coming to Pro: {comingSoon.map((f) => f.text).join(', ')}</div>
       )}
     </div>
   );
 
-  // Free and signed-out: a focused paywall. Headline from the control that opened it, four
-  // benefits, the price, one button, and what stays free. The full list folds away.
+  // Free and signed-out: four benefits (the one that opened the dialog first), the price, one
+  // button and the renewal terms. The full list folds away.
   if (canBuy) {
     return (
       <div className="modal-backdrop" onClick={onClose}>
@@ -113,17 +108,13 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
           onClick={(e) => e.stopPropagation()}
         >
           <div className="modal-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Sparkles size={17} style={{ color: 'var(--accent)' }} />
-              <h2>Wayline Pro</h2>
-            </div>
+            <h2>Wayline Pro</h2>
             <button type="button" className="hud-btn icon-only" onClick={onClose} aria-label="Close">
               <X size={16} />
             </button>
           </div>
 
           <div className="modal-body upgrade-body">
-            <h3 className="upgrade-headline">{feature ? FEATURE_HEADLINES[feature] : DEFAULT_PRO_HEADLINE}</h3>
             {hasPlan && <div className="field-hint">{plan.detail}</div>}
             <ul className="upgrade-highlights">
               {proHighlights(feature).map((line) => (
@@ -142,7 +133,6 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
               <div className="upgrade-price">
                 <span className="upgrade-price-num">{formatOfferPrice(offer.priceUsd)}</span>
                 <span className="upgrade-price-per">USD a year</span>
-                <span className="status-pill upgrade-offer-pill">{offer.label}</span>
               </div>
             )}
 
@@ -164,15 +154,9 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
               </span>
             </button>
             <div className="upgrade-reassure">
-              Planning together, GPX export and Send to Garmin stay free.{' '}
-              {plan.action === 'sign-in'
-                ? 'No password: we email you an 8-digit code. Renews yearly, cancel any time.'
-                : 'Renews each year. Cancel any time and keep Pro to the end of the year you paid for.'}
-              {offer?.planCode === 'founding_999' && ' The Founding member price stays at every renewal.'}
+              {offer?.planCode === 'founding_999' ? 'Renews yearly at this price.' : 'Renews yearly.'} Cancel any
+              time.
             </div>
-            <button type="button" className="upgrade-not-now" onClick={onClose}>
-              Not now
-            </button>
             {feature && <span className="visually-hidden">{FEATURE_PROMPTS[feature]}</span>}
           </div>
         </div>
@@ -192,9 +176,8 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Sparkles size={17} style={{ color: 'var(--accent)' }} />
             <h2>Wayline Pro</h2>
-            {hasPlan && (
+            {hasPlan && plan.tone === 'warn' && (
               <span className={`status-pill ${plan.tone}`}>{plan.badge}</span>
             )}
           </div>
@@ -212,70 +195,11 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
 
           {hasPlan && (
             <div className="sync-card">
-              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-950)' }}>{plan.title}</div>
-              <div className="field-hint" style={{ marginTop: 3 }}>
-                {plan.detail}
-              </div>
+              <div className="field-hint">{plan.detail}</div>
             </div>
           )}
 
-          {canBuy && offer && (
-            <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
-              <span
-                className="mono"
-                style={{ fontSize: 26, fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--ink-950)' }}
-              >
-                {formatOfferPrice(offer.priceUsd)}
-              </span>
-              <span style={{ fontSize: 12.5, color: 'var(--ink-500)' }}>USD/year</span>
-              <span className="status-pill" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
-                {offer.label}
-              </span>
-            </div>
-          )}
-
-          <div className="pro-feature-groups">
-            {PRO_FEATURE_GROUPS.map((group) => {
-              const lines = included.filter((f) => f.group === group);
-              if (lines.length === 0) return null;
-              return (
-                <div key={group} className="pro-feature-group">
-                  <div className="pro-feature-group-head">{group}</div>
-                  <ul>
-                    {lines.map((f) => {
-                      const highlighted = Boolean(feature && f.features.includes(feature));
-                      return (
-                        <li key={f.text} className={highlighted ? 'highlighted' : undefined}>
-                          <Check size={14} aria-hidden="true" />
-                          <span>{f.text}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
-
-          {comingSoon.length > 0 && (
-            <div className="info-box" style={{ padding: '10px 12px' }}>
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: 'var(--ink-800)', marginBottom: 5 }}
-              >
-                <Clock size={13} />
-                <span>On the way, included with Pro</span>
-              </div>
-              <div className="field-hint">{comingSoon.map((f) => f.text).join(' · ')}</div>
-            </div>
-          )}
-
-          {canBuy && (
-            <div className="field-hint">
-              Planning together, GPX export and Send to Garmin stay free for everyone.
-              {offer?.planCode === 'founding_999' &&
-                ' The Founding member price is kept at every renewal for as long as you stay subscribed.'}
-            </div>
-          )}
+          {fullList}
 
           {error && (
             <div role="alert" style={{ fontSize: 12, color: 'var(--danger)' }}>
@@ -284,16 +208,9 @@ export function UpgradeModal({ billing, feature, onClose, onRequestSignIn }: Upg
           )}
         </div>
 
-        {canBuy && (
-          <div className="upgrade-terms-note">
-            {plan.action === 'sign-in'
-              ? 'No password: we email you an 8-digit code. Renews yearly, cancel any time.'
-              : 'Renews automatically each year. Cancel any time and keep Pro until the end of the year you paid for.'}
-          </div>
-        )}
         <div className="modal-footer">
           <button type="button" className="hud-btn" style={{ height: 34 }} onClick={onClose}>
-            {canBuy ? 'Not now' : 'Close'}
+            Close
           </button>
           <button
             id="upgrade-primary-btn"

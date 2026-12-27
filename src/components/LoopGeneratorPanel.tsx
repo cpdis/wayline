@@ -8,7 +8,6 @@ import {
   Loader2,
   Lock,
   MapPin,
-  Orbit,
   Plus,
   X,
 } from 'lucide-react';
@@ -106,7 +105,6 @@ export function LoopGeneratorPanel({
   const [run, setRun] = useState<RunState>({ kind: 'idle' });
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [added, setAdded] = useState<Set<string>>(() => new Set());
-  const [upgradeAsked, setUpgradeAsked] = useState(false);
   /** With results on screen the form folds into one summary line, leaving room for the map. */
   const [editing, setEditing] = useState(true);
 
@@ -259,7 +257,6 @@ export function LoopGeneratorPanel({
   const handleGenerate = async () => {
     if (!canGenerate || !start) return;
     if (!isPro) {
-      setUpgradeAsked(true);
       openUpgrade('loop-generator');
       return;
     }
@@ -330,8 +327,8 @@ export function LoopGeneratorPanel({
     });
     onNotify(
       fresh.length === 1
-        ? `Added "${fresh[0]!.name}" as a variant`
-        : `Added ${fresh.length} loops as variants`
+        ? `Added "${fresh[0]!.name}" as an alternative`
+        : `Added ${fresh.length} loops as alternatives`
     );
   };
 
@@ -364,8 +361,7 @@ export function LoopGeneratorPanel({
     <section className="loop-panel" role="dialog" aria-label="Loop generator" id="loop-generator-panel">
       <header className="loop-panel-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Orbit size={16} style={{ color: 'var(--accent)' }} />
-          <h2>Loop generator</h2>
+          <h2>Generate loops</h2>
           {!isPro && <span className="pro-badge">Pro</span>}
         </div>
         <button type="button" className="hud-btn icon-only" onClick={onClose} aria-label="Close loop generator">
@@ -376,8 +372,12 @@ export function LoopGeneratorPanel({
       <div className="loop-panel-body">
         {(result || running) && !editing ? (
           <div className="loop-summary" data-testid="loop-summary">
-            <span>
-              {startLabel} · {distanceText} {unit} · {plan.label}
+            <span className="spaced-row">
+              <span>{startLabel}</span>
+              <span>
+                {distanceText} {unit}
+              </span>
+              <span>{plan.label}</span>
             </span>
             <button type="button" className="hud-btn" id="loop-edit-btn" onClick={() => setEditing(true)}>
               Edit
@@ -512,9 +512,7 @@ export function LoopGeneratorPanel({
           <div className="info-box loop-upgrade-note" style={{ display: 'flex', gap: 8 }}>
             <Lock size={14} style={{ flexShrink: 0, marginTop: 2, color: 'var(--accent)' }} />
             <span>
-              {upgradeAsked
-                ? 'Generating loops is part of Wayline Pro. Upgrade, then generate again.'
-                : 'Generating loops is part of Wayline Pro.'}
+              Generating loops is part of Wayline Pro.
             </span>
           </div>
         )}
@@ -525,7 +523,7 @@ export function LoopGeneratorPanel({
             <span>
               Routing loops
               {run.progress
-                ? ` · ${run.progress.candidatesDone}/${run.progress.candidateCount} done`
+                ? `: ${run.progress.candidatesDone}/${run.progress.candidateCount} done`
                 : '…'}
             </span>
             <button type="button" className="hud-btn" onClick={handleCancelRun}>
@@ -568,15 +566,13 @@ export function LoopGeneratorPanel({
                         {loop.name}
                       </strong>
                       <span className="loop-card-meta">
-                        <span className="mono">{formatDistance(loop.distanceMeters, unit)}</span>
-                        <span className="mono">↗ {formatElevation(loop.ascentMeters, unit)}</span>
-                        <span
-                          className={`status-pill ${loop.withinTolerance ? 'ok' : 'warn'}`}
-                          data-testid="loop-tolerance"
-                          title={`Target ${formatDistance(loop.targetDistanceMeters, unit)}`}
-                        >
-                          {distanceDelta(loop.distanceMeters, loop.targetDistanceMeters, unit)}
-                        </span>
+                        <span>{formatDistance(loop.distanceMeters, unit)}</span>
+                        <span>↗ {formatElevation(loop.ascentMeters, unit)}</span>
+                        {!loop.withinTolerance && (
+                          <span className="status-pill warn" data-testid="loop-tolerance">
+                            {distanceDelta(loop.distanceMeters, loop.targetDistanceMeters, unit)}
+                          </span>
+                        )}
                       </span>
                     </span>
                   </button>

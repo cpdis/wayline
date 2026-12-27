@@ -31,7 +31,7 @@ export function PrivacyPage() {
             <ShieldCheck size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
               <h1>Privacy Policy</h1>
-              <p className="privacy-updated">Last updated: December 12, 2026 · wayline.run</p>
+              <p className="privacy-updated">Last updated: December 26, 2026 · wayline.run</p>
             </div>
           </div>
 
@@ -255,8 +255,8 @@ export function PrivacyPage() {
                 generous radius.
               </li>
               <li>
-                <strong>Crew heatmaps are shared, not anonymous:</strong> A heatmap is private
-                until you turn on <em>Share my heatmap in this room</em>. From then on, the other
+                <strong>Group heatmaps are shared, not anonymous:</strong> A heatmap is private
+                until you turn on <em>Share my heatmap on this route</em>. From then on, the other
                 people in that room who share their own heatmap can see your tracks merged with
                 everyone else&apos;s. Names and dates are left out, but people who know you may
                 recognise your routes, and when only two or three people share, it is easy to tell

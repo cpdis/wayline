@@ -2,13 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as maplibregl from 'maplibre-gl';
 import {
   AlertTriangle,
-  Crosshair,
-  FileUp,
-  GitBranch,
-  Link2,
   Lock,
   MapPin,
-  Shuffle,
   X,
 } from 'lucide-react';
 import type { ApiKeysConfig, DistanceUnit, RouteSegment, Sport } from '../types/route';
@@ -53,9 +48,11 @@ import {
   type TrackBody,
 } from '../lib/connectImport';
 import { getAccessToken, openUpgrade, useEntitlements } from '../lib/entitlements';
+import { UNTITLED_STORED } from '../lib/routeTitle';
 import { searchPlaces, type PlaceResult } from '../lib/geocodeClient';
 import { pointVerb } from '../lib/pointer';
 import { useRoomActions, useRoomDocument } from '../sync/RoomContext';
+import { InfoTip } from './InfoTip';
 
 /**
  * Where the imported track goes: a new variant (or Main in an empty room), joined to the active
@@ -129,7 +126,6 @@ export function ImportRouteDialog({
   const [mode, setMode] = useState<ImportMode>('remix');
   const [switchSport, setSwitchSport] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
-  const [upgradeAsked, setUpgradeAsked] = useState(false);
   const [destination, setDestination] = useState<ImportDestination>('variant');
   const [connector, setConnector] = useState<ConnectorChoice>('route');
   const [reverseChoice, setReverseChoice] = useState<boolean | null>(null);
@@ -295,12 +291,22 @@ export function ImportRouteDialog({
     };
   }, [picking, getMap]);
 
+  const handleCancel = useCallback(() => {
+    onPreview(null);
+    onClose();
+  }, [onPreview, onClose]);
+
+  /** This dialog closes first: with both open, the prompt would sit behind it. */
+  const handOverToUpgrade = useCallback(() => {
+    handleCancel();
+    openUpgrade('route-import');
+  }, [handleCancel]);
+
   const handleSearch = useCallback(async () => {
     const q = query.trim();
     if (q.length < 2) return;
     if (!isPro) {
-      setUpgradeAsked(true);
-      openUpgrade('route-import');
+      handOverToUpgrade();
       return;
     }
     searchAbortRef.current?.abort();
@@ -320,18 +326,12 @@ export function ImportRouteDialog({
     } catch {
       // Aborted: a newer search or a closed dialog.
     }
-  }, [query, isPro, fileStart]);
-
-  const handleCancel = () => {
-    onPreview(null);
-    onClose();
-  };
+  }, [query, isPro, fileStart, handOverToUpgrade]);
 
   const handleImport = async () => {
     if (!parsed || !trace || !remix || busy) return;
     if (!isPro) {
-      setUpgradeAsked(true);
-      openUpgrade('route-import');
+      handOverToUpgrade();
       return;
     }
     setBusy(true);
@@ -369,7 +369,7 @@ export function ImportRouteDialog({
           // Exact geometry is cached before the points that use it are written.
           seedConnectPlan(plan, actions, getActiveSegmentKeys());
           commitImportedWaypoints(actions, toWaypoints(plan.points), name, asMain);
-          if (asMain && (!meta.title.trim() || meta.title.trim() === 'Untitled Course')) actions.setTitle(name);
+          if (asMain && (!meta.title.trim() || meta.title.trim() === UNTITLED_STORED)) actions.setTitle(name);
           onNotify(`Imported "${name}" from your new start.${flat}`);
         } else {
           let plan: InsertPlan | null = null;
@@ -380,7 +380,7 @@ export function ImportRouteDialog({
           seedConnectPlan(plan, actions, getActiveSegmentKeys());
           if (plan.beforeId === null) actions.appendWaypoints(plan.points);
           else actions.insertWaypoints(plan.beforeId, plan.points, plan.nextMode);
-          onNotify(`Connected "${name}" to ${routeLabel}.${flat}`);
+          onNotify(`Joined "${name}" to ${routeLabel}.${flat}`);
         }
         onImported({ mode, destination, name, ghost: remix.ghost });
         return;
@@ -396,16 +396,16 @@ export function ImportRouteDialog({
         seedExactSegments(route, actions, getActiveSegmentKeys());
         commitImportedWaypoints(actions, route.waypoints, name, asMain);
         if (!trace.hasElevation && !filled) {
-          onNotify(`Imported "${name}" — elevation lookup failed, so the profile is flat.`);
+          onNotify(`Imported "${name}". The elevation lookup failed, so it is flat.`);
         } else {
-          onNotify(`Imported "${name}" as an exact trace`);
+          onNotify(`Imported "${name}"`);
         }
       } else {
         const remixWaypoints = buildRemixWaypoints(remix, remixRoutingMode(meta.defaultMode));
         commitImportedWaypoints(actions, remixWaypoints, name, asMain);
-        onNotify(`Imported "${name}" — routing ${remixWaypoints.length} keypoints…`);
+        onNotify(`Imported "${name}"`);
       }
-      if (asMain && (!meta.title.trim() || meta.title.trim() === 'Untitled Course')) {
+      if (asMain && (!meta.title.trim() || meta.title.trim() === UNTITLED_STORED)) {
         actions.setTitle(name);
       }
       onImported({ mode, destination: 'variant', name, ghost: remix.ghost });
@@ -453,6 +453,22 @@ export function ImportRouteDialog({
       {label}
     </button>
   );
+  const option = (o: { id: string; label: string; selected: boolean; onSelect: () => void; tip?: string }) => (
+    <div className={`import-option ${o.selected ? 'selected' : ''}`}>
+      <button
+        id={o.id}
+        type="button"
+        role="radio"
+        aria-checked={o.selected}
+        className={`layer-radio-row ${o.selected ? 'selected' : ''}`}
+        onClick={o.onSelect}
+      >
+        <span className="layer-radio-dot" aria-hidden="true" />
+        <span>{o.label}</span>
+      </button>
+      {o.tip && <InfoTip id={`${o.id}-tip`} about={o.label} text={o.tip} />}
+    </div>
+  );
   const joinedTo = newStart ? 'your start' : place === 'closest' ? 'your route' : place === 'end' ? "your route's end" : "your route's start";
 
   return (
@@ -467,9 +483,8 @@ export function ImportRouteDialog({
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <FileUp size={17} style={{ color: 'var(--accent)' }} />
             <h2>Import route</h2>
-            {!isPro && <span className="status-pill muted">Pro</span>}
+            {!isPro && <span className="pro-badge">Pro</span>}
           </div>
           <button
             type="button"
@@ -489,18 +504,14 @@ export function ImportRouteDialog({
             {parse.kind === 'parsing' && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <div className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
-                <span className="field-hint">Reading file in your browser…</span>
+                <span className="field-hint">Reading the file…</span>
               </div>
             )}
             {parsed && trace && (
-              <div className="saved-route-meta mono" data-testid="import-stats">
-                <span className="status-pill muted">{parsed.format.toUpperCase()}</span>
+              <div className="saved-route-meta spaced-row" data-testid="import-stats">
                 <span data-testid="import-distance">
                   {formatDistance(trace.totalDistanceMeters, unit)}
                 </span>
-                <span>·</span>
-                <span>{parsed.stats.sourcePointCount.toLocaleString()} points</span>
-                <span>·</span>
                 <span>
                   {trace.hasElevation
                     ? `↗ ${formatElevation(trace.totalAscentMeters, unit)}`
@@ -522,8 +533,7 @@ export function ImportRouteDialog({
               {sportDiffers && fileSport && (
                 <label className="checkbox-row" style={{ gap: 10 }}>
                   <span>
-                    This file looks like {SPORT_LABEL[fileSport]}; the room is set to{' '}
-                    {SPORT_LABEL[meta.sport]}. Switch the room to {SPORT_LABEL[fileSport]}?
+                    Switch this route to {SPORT_LABEL[fileSport]}, like the file
                   </span>
                   <input
                     type="checkbox"
@@ -533,98 +543,46 @@ export function ImportRouteDialog({
                 </label>
               )}
 
-              <div className="import-group-head">How to bring it in</div>
-              <div className="import-modes" role="radiogroup" aria-label="How to bring it in">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === 'remix'}
-                  className={`import-mode-option ${mode === 'remix' ? 'selected' : ''}`}
-                  onClick={() => setMode('remix')}
-                >
-                  <Shuffle size={16} />
-                  <span className="import-mode-text">
-                    <strong>Make it editable</strong>
-                    <span className="field-hint">
-                      Redrawn through {remix.waypoints.length} points on real paths, so you can drag
-                      and change it. It may differ a little from the file, which stays on the map as
-                      a dashed line.
-                    </span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === 'exact'}
-                  className={`import-mode-option ${mode === 'exact' ? 'selected' : ''}`}
-                  onClick={() => setMode('exact')}
-                >
-                  <Crosshair size={16} />
-                  <span className="import-mode-text">
-                    <strong>Keep the exact line</strong>
-                    <span className="field-hint">
-                      Uses the recorded line as it is, with no redrawing. Best for race courses and
-                      routes you have to follow exactly.
-                    </span>
-                  </span>
-                </button>
+              <div className="import-group-head" id="import-line-head">Route line</div>
+              <div className="import-modes" role="radiogroup" aria-labelledby="import-line-head">
+                {option({
+                  id: 'import-mode-remix-btn',
+                  label: 'Editable, follows paths',
+                  selected: mode === 'remix',
+                  onSelect: () => setMode('remix'),
+                  tip: 'Redrawn on real paths so you can drag points. It may differ a little from the file.',
+                })}
+                {option({
+                  id: 'import-mode-exact-btn',
+                  label: 'Exact line from the file',
+                  selected: mode === 'exact',
+                  onSelect: () => setMode('exact'),
+                  tip: 'Keeps the recorded line as it is. Best for races and routes you have to follow exactly.',
+                })}
               </div>
 
-              <div className="import-group-head">Where to put it</div>
-              <div className="import-modes" role="radiogroup" aria-label="Where to put it">
-                <button
-                  id="import-dest-variant-btn"
-                  type="button"
-                  role="radio"
-                  aria-checked={!connecting && !newStart}
-                  className={`import-mode-option ${!connecting && !newStart ? 'selected' : ''}`}
-                  onClick={() => setDestination('variant')}
-                >
-                  <GitBranch size={16} />
-                  <span className="import-mode-text">
-                    <strong>{roomEmpty ? 'As it is' : 'As an alternative'}</strong>
-                    <span className="field-hint">
-                      {roomEmpty
-                        ? "Becomes this room's main route."
-                        : 'Shown next to your route, which stays as it is.'}
-                    </span>
-                  </span>
-                </button>
-                {canConnect && (
-                  <button
-                    id="import-dest-connect-btn"
-                    type="button"
-                    role="radio"
-                    aria-checked={connecting}
-                    className={`import-mode-option ${connecting ? 'selected' : ''}`}
-                    onClick={() => setDestination('connect')}
-                  >
-                    <Link2 size={16} />
-                    <span className="import-mode-text">
-                      <strong>Connect it to {routeLabel}</strong>
-                      <span className="field-hint">
-                        Makes one longer route out of both. One undo removes it again.
-                      </span>
-                    </span>
-                  </button>
-                )}
-                <button
-                  id="import-dest-start-btn"
-                  type="button"
-                  role="radio"
-                  aria-checked={newStart}
-                  className={`import-mode-option ${newStart ? 'selected' : ''}`}
-                  onClick={() => setDestination('new-start')}
-                >
-                  <MapPin size={16} />
-                  <span className="import-mode-text">
-                    <strong>Start from somewhere else</strong>
-                    <span className="field-hint">
-                      Runs from an address or a spot you pick to the file, then along it.
-                      {roomEmpty ? '' : ' Added as an alternative.'}
-                    </span>
-                  </span>
-                </button>
+              <div className="import-group-head" id="import-dest-head">Add to this map</div>
+              <div className="import-modes" role="radiogroup" aria-labelledby="import-dest-head">
+                {option({
+                  id: 'import-dest-variant-btn',
+                  label: roomEmpty ? 'As the main route' : 'As an alternative',
+                  selected: !connecting && !newStart,
+                  onSelect: () => setDestination('variant'),
+                })}
+                {canConnect &&
+                  option({
+                    id: 'import-dest-connect-btn',
+                    label: `Joined to ${routeLabel}`,
+                    selected: connecting,
+                    onSelect: () => setDestination('connect'),
+                  })}
+                {option({
+                  id: 'import-dest-start-btn',
+                  label: 'From a different start',
+                  selected: newStart,
+                  onSelect: () => setDestination('new-start'),
+                  tip: 'Runs from an address or a spot on the map to the file, then along it.',
+                })}
               </div>
 
               {(connecting || newStart) && (
@@ -781,16 +739,6 @@ export function ImportRouteDialog({
                 </div>
               )}
 
-              {!isPro && (
-                <div className="info-box" style={{ display: 'flex', gap: 8 }}>
-                  <Lock size={14} style={{ flexShrink: 0, marginTop: 2, color: 'var(--accent)' }} />
-                  <span>
-                    {upgradeAsked
-                      ? 'Importing routes is part of Wayline Pro. Upgrade, then import this file again.'
-                      : 'Previewing is free. Adding imported routes to a room is part of Wayline Pro.'}
-                  </span>
-                </div>
-              )}
             </>
           )}
 
@@ -823,8 +771,8 @@ export function ImportRouteDialog({
                   : roomEmpty
                     ? 'Import route'
                     : connecting
-                      ? 'Connect to route'
-                      : 'Import as variant'}
+                      ? `Join to ${routeLabel}`
+                      : 'Import as alternative'}
             </span>
           </button>
         </div>

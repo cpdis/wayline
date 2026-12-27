@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { Eye, Link2, Loader2, Lock, RefreshCw, UserPlus } from 'lucide-react';
 import { openUpgrade, useBilling } from '../lib/entitlements';
-import { useRoomActions, useRoomDocument, type RoomAccessOutcome } from '../sync/RoomContext';
+import {
+  selectSlowOthers,
+  slowPeersEqual,
+  usePresence,
+  useRoomActions,
+  useRoomDocument,
+  type RoomAccessOutcome,
+} from '../sync/RoomContext';
 
 interface ShareControlProps {
   /** The existing share flow (publishes the preview, native share sheet on touch, else clipboard). */
   onCopyShareLink: () => void;
   onNotify?: (message: string) => void;
+  /** Called once a link has been copied. */
+  onShared?: () => void;
 }
 
 type Busy = 'lock' | 'view' | 'invite' | 'reset' | null;
@@ -16,7 +25,7 @@ export function ViewOnlyBadge({ className = '' }: { className?: string }) {
   return (
     <span
       className={`view-only-badge ${className}`}
-      title="This room is view-only for you. You can still explore the map and export the route."
+      title="You can view and export this route, not edit it."
     >
       <Eye size={13} />
       <span>View only</span>
@@ -29,9 +38,12 @@ export function ViewOnlyBadge({ className = '' }: { className?: string }) {
  * button: one click copies the room link. On the Cloudflare transport it opens a popover with
  * the room link for everyone, and the lock, view link and co-edit invite for the room's Pro owner.
  */
-export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
-  const { accessControl, role, locked, isOwner } = useRoomDocument();
-  const { lockRoom, unlockRoom, getViewLink, getEditInviteLink } = useRoomActions();
+export function ShareControl({ onCopyShareLink, onNotify, onShared }: ShareControlProps) {
+  const { accessControl, role, locked, isOwner, meta } = useRoomDocument();
+  const { lockRoom, unlockRoom, getViewLink, getEditInviteLink, setChaosMode } = useRoomActions();
+  const others = usePresence(selectSlowOthers, slowPeersEqual);
+  // Chaos needs company, so it shows once someone else is here (or while it is on).
+  const showChaos = role === 'edit' && (meta.chaosMode || others.length > 0);
   const { signedIn, isPro, billingAvailable } = useBilling();
 
   const [open, setOpen] = useState(false);
@@ -62,8 +74,9 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
   // Locking is Pro. Where this host has no billing it could only lead to an upgrade prompt that
   // cannot open, so the popover is skipped (one click copies the link, as on Liveblocks) unless
   // the room is locked or owned: an owner can always unlock, and guests see why they cannot edit.
-  const withPopover = accessControl && (billingAvailable || locked || isOwner);
-  const showViewLink = canManage && !lockedBySomeoneElse && !locked;
+  const showAccess = accessControl && (billingAvailable || locked || isOwner);
+  const withPopover = showAccess || showChaos;
+  const showViewLink = showAccess && canManage && !lockedBySomeoneElse && !locked;
 
   // Keyed by the action that fetched it, which changes with the room, so a link never outlives its room.
   const [fetchedViewLink, setFetchedViewLink] = useState<{ from: typeof getViewLink; link: string } | null>(null);
@@ -91,8 +104,9 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
     try {
       await navigator.clipboard.writeText(text);
       notify(done);
+      onShared?.();
     } catch {
-      notify('Could not copy — your browser blocked clipboard access.');
+      notify('Could not copy. Your browser blocked it.');
     }
   };
 
@@ -109,7 +123,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
       reportFailure(outcome);
       return;
     }
-    notify(locked ? 'Room unlocked — anyone with the link can edit.' : 'Room locked — guests are now view-only.');
+    notify(locked ? 'Anyone with the link can edit.' : 'Only people you invite can edit.');
   };
 
   const handleCopyViewLink = async () => {
@@ -117,8 +131,8 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
     setBusy('view');
     // Usually fetched when the popover opened, so the copy stays inside the tap (Safari needs that).
     const link = viewLink ?? (await getViewLink());
-    if (link) await copy(link, 'View link copied — opens the route read-only.');
-    else notify('Could not create a view link. Please try again.');
+    if (link) await copy(link, 'View-only link copied');
+    else notify('Could not create a view-only link. Please try again.');
     setBusy(null);
   };
 
@@ -134,8 +148,8 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
     await copy(
       outcome.url,
       reset
-        ? 'New co-edit invite copied — the old invite link no longer works.'
-        : 'Co-edit invite copied — only share it with people who should edit.'
+        ? 'New edit invite copied. The old one no longer works.'
+        : 'Edit invite copied'
     );
     setBusy(null);
   };
@@ -148,7 +162,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
       aria-haspopup={withPopover ? 'menu' : undefined}
       aria-expanded={withPopover ? open : undefined}
       onClick={withPopover ? () => setOpen((v) => !v) : onCopyShareLink}
-      title={withPopover ? 'Share this room' : 'Copy secret room link to invite a friend'}
+      title={withPopover ? 'Share this route' : 'Copy the link to this route'}
     >
       {locked ? <Lock size={14.5} /> : <Link2 size={15} />}
       <span className="hide-sm">Share</span>
@@ -161,7 +175,9 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
     <div className="collab-wrap" ref={wrapRef}>
       {button}
       {open && (
-        <div className="spice-popover collab-popover" role="menu" aria-label="Share this room">
+        <div className="spice-popover collab-popover" role="menu" aria-label="Share this route">
+          {showAccess && (
+          <>
           <div className="spice-section-head">
             <span>Who can edit</span>
           </div>
@@ -178,7 +194,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
             <div role="radiogroup" aria-label="Who can edit" className="collab-access-group" id="lock-room-toggle">
               {(
                 [
-                  { value: false, title: 'Anyone with the link', sub: 'Everyone who opens it can edit' },
+                  { value: false, title: 'Anyone with the link', sub: null },
                   { value: true, title: 'Only people you invite', sub: 'Everyone else can view and export' },
                 ] as const
               ).map((opt) => {
@@ -206,7 +222,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
                         {opt.title}
                         {opt.value && !canManage && <span className="pro-badge">Pro</span>}
                       </span>
-                      <span className="collab-access-sub">{opt.sub}</span>
+                      {opt.sub && <span className="collab-access-sub">{opt.sub}</span>}
                     </span>
                   </button>
                 );
@@ -215,6 +231,8 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
           )}
 
           <div className="spice-divider" />
+          </>
+          )}
 
           <button
             id="collab-copy-link-btn"
@@ -229,10 +247,7 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
               <Link2 size={14} />
             </span>
             <span className="spice-option-copy">
-              <span className="spice-option-title">Copy room link</span>
-              <span className="spice-option-sub">
-                {locked ? 'Opens view-only for anyone not invited' : 'Anyone with it can edit'}
-              </span>
+              <span className="spice-option-title">Copy link</span>
             </span>
           </button>
 
@@ -249,12 +264,11 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
               </span>
               <span className="spice-option-copy">
                 <span className="spice-option-title">Copy view-only link</span>
-                <span className="spice-option-sub">For people who should look but not edit</span>
               </span>
             </button>
           )}
 
-          {canManage && isOwner && locked && (
+          {showAccess && canManage && isOwner && locked && (
             <>
               <button
                 id="collab-copy-invite-btn"
@@ -268,7 +282,6 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
                 </span>
                 <span className="spice-option-copy">
                   <span className="spice-option-title">Copy edit invite</span>
-                  <span className="spice-option-sub">Lets the person you send it to edit</span>
                 </span>
               </button>
               <button
@@ -283,7 +296,29 @@ export function ShareControl({ onCopyShareLink, onNotify }: ShareControlProps) {
                 </span>
                 <span className="spice-option-copy">
                   <span className="spice-option-title">Reset edit invite</span>
-                  <span className="spice-option-sub">The old invite stops working straight away</span>
+                  <span className="spice-option-sub">The old invite stops working</span>
+                </span>
+              </button>
+            </>
+          )}
+
+          {showChaos && (
+            <>
+              <div className="spice-divider" />
+              <button
+                id="chaos-mode-btn"
+                type="button"
+                role="switch"
+                aria-checked={meta.chaosMode}
+                className={`spice-toggle-row ${meta.chaosMode ? 'on' : ''}`}
+                onClick={() => setChaosMode(!meta.chaosMode)}
+              >
+                <div className="spice-toggle-copy">
+                  <div className="spice-toggle-title">Chaos</div>
+                  <div className="spice-toggle-sub">Everyone draws on Main together</div>
+                </div>
+                <span className={`spice-switch ${meta.chaosMode ? 'on' : ''}`} aria-hidden="true">
+                  <span className="spice-switch-thumb" />
                 </span>
               </button>
             </>

@@ -294,7 +294,7 @@ export const MapProLayers = memo(function MapProLayers({ map, segments, isDarkMa
           if (!result.ok) {
             failure =
               result.status === 503 || result.status === 429
-                ? 'OpenStreetMap is busy — try again in a minute'
+                ? 'OpenStreetMap is busy. Try again in a minute.'
                 : result.status === 401 || result.status === 402
                   ? 'Sign in with Wayline Pro to load places'
                   : 'Could not load places';
@@ -311,7 +311,7 @@ export const MapProLayers = memo(function MapProLayers({ map, segments, isDarkMa
             if (oldest === undefined) break;
             memoTiles.delete(oldest);
           }
-          if (result.missingTiles.size > 0) failure = 'Some places could not be loaded — OpenStreetMap is busy';
+          if (result.missingTiles.size > 0) failure = 'Some places did not load. OpenStreetMap is busy.';
           publish();
         }
         if (controller === ctrl) setPoiStatus(failure ? { kind: 'error', message: failure } : { kind: 'idle' });
@@ -456,7 +456,7 @@ export const MapProLayers = memo(function MapProLayers({ map, segments, isDarkMa
             <span className="poi-dot" style={{ background: POI_COLORS[visiblePoi.type] }} />
             <div className="poi-popover-copy">
               <div className="poi-popover-name">{visiblePoi.name || POI_LABELS[visiblePoi.type]}</div>
-              <div className="poi-popover-type">{POI_LABELS[visiblePoi.type]} · OpenStreetMap</div>
+              <div className="poi-popover-type">{visiblePoi.name ? `${POI_LABELS[visiblePoi.type]}, ` : ''}from OpenStreetMap</div>
             </div>
             <button
               type="button"
@@ -481,7 +481,7 @@ export const MapProLayers = memo(function MapProLayers({ map, segments, isDarkMa
               }}
             >
               <MapPin size={14} />
-              <span>{pinnedIds.has(visiblePoi.id) ? 'Pinned' : 'Pin to route'}</span>
+              <span>{pinnedIds.has(visiblePoi.id) ? 'Added' : 'Add as comment'}</span>
             </button>
           )}
         </div>

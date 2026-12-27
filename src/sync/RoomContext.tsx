@@ -216,7 +216,7 @@ export const INERT_ROOM_ACCESS: RoomAccessState = {
 const unsupported = async (): Promise<RoomAccessOutcome<never>> => ({
   ok: false,
   code: 'unsupported',
-  message: 'Room locking is not available on this connection.',
+  message: 'Choosing who can edit is not available here.',
 });
 
 /** Owner actions for transports that never lock: they do nothing and say so. */

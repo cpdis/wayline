@@ -154,7 +154,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
     drawPaceCard(canvas, layout);
     canvas.toBlob((blob) => {
       if (!blob) {
-        setNotice('Could not render the PNG');
+        setNotice('Could not save the pace card');
         return;
       }
       const url = URL.createObjectURL(blob);
@@ -179,12 +179,12 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
         className="modal-card pace-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Race-day pace card"
+        aria-label="Pace card"
         id="pace-card-modal"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2>Race-day pace card</h2>
+          <h2>Pace card</h2>
           <button type="button" className="hud-btn icon-only" onClick={onClose} aria-label="Close pace card">
             <X size={16} />
           </button>
@@ -264,7 +264,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
               </label>
             )}
             <label className="field-group">
-              <span className="field-label">Start time</span>
+              <span className="field-label">Start time (optional)</span>
               <span className="pace-input-row">
                 <input
                   id="pace-start-input"
@@ -274,7 +274,6 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                   onChange={(e) => set({ startText: e.target.value })}
                 />
               </span>
-              <span className="field-hint">Optional, adds clock times</span>
             </label>
           </div>
 
@@ -287,20 +286,16 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
               <div className="pace-summary" id="pace-summary">
                 <div className="pace-stat">
                   <span className="pace-stat-val" id="pace-total-time">{formatClockDuration(result.plan.totalSeconds)}</span>
-                  <span className="pace-stat-lbl">finish time</span>
+                  <span className="pace-stat-lbl">Finish time</span>
                 </div>
                 <div className="pace-stat">
                   <span className="pace-stat-val">{formatPace(result.plan.averagePaceSecondsPerKm, unit)}</span>
-                  <span className="pace-stat-lbl">average pace</span>
-                </div>
-                <div className="pace-stat">
-                  <span className="pace-stat-val">{formatDistance(result.plan.totalDistanceMeters, unit)}</span>
-                  <span className="pace-stat-lbl">distance</span>
+                  <span className="pace-stat-lbl">Average pace</span>
                 </div>
                 {hasClock && (
                   <div className="pace-stat">
                     <span className="pace-stat-val">{clock(result.plan.finishTimeMs)}</span>
-                    <span className="pace-stat-lbl">finish clock</span>
+                    <span className="pace-stat-lbl">Finish at</span>
                   </div>
                 )}
               </div>
@@ -308,7 +303,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                 <summary>
                   {elevationPending ? 'Elevation still loading: climbs not counted yet' : 'Adjusted for hills'}
                   {inputs.mode === 'finish' &&
-                    ` · flat-equivalent pace ${formatPace(result.plan.flatPaceSecondsPerKm, unit)}`}
+                    `, ${formatPace(result.plan.flatPaceSecondsPerKm, unit)} on the flat`}
                 </summary>
                 <div>{paceModelLabel(result.plan)}</div>
               </details>
@@ -344,16 +339,9 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                 </div>
               </div>
 
-              <div className="field-group">
-                <div className="pace-section-title">
-                  <span>Stops</span>
-                  <span className="field-hint">unresolved comment pins on the route</span>
-                </div>
-                {result.stops.length === 0 ? (
-                  <div className="field-hint">
-                    Drop comment pins on the route (water, regroup, coffee finish) to see arrival times here.
-                  </div>
-                ) : (
+              {result.stops.length > 0 && (
+                <div className="field-group">
+                  <div className="pace-section-title">Stops</div>
                   <div className="pace-table-wrap">
                     <table className="pace-table" id="pace-stops">
                       <tbody>
@@ -368,8 +356,8 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                       </tbody>
                     </table>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -382,7 +370,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
           )}
           <button type="button" id="pace-copy-btn" className="hud-btn" disabled={!result.ok} onClick={handleCopy}>
             <Copy size={14} />
-            <span>Copy pace summary</span>
+            <span>Copy as text</span>
           </button>
           <button
             type="button"
@@ -392,7 +380,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
             onClick={handleSavePng}
           >
             <Download size={14} />
-            <span>Save PNG pace card</span>
+            <span>Save pace card</span>
           </button>
         </div>
       </div>

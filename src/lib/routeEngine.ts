@@ -781,7 +781,7 @@ export class RouteEngine {
             if (!st.transientToastShown) {
               st.transientToastShown = true;
               this.onTransientFailure?.(
-                'Routing service is temporarily busy — click or drag a waypoint to retry.'
+                'The routing service is busy. Move a point to try again.'
               );
             }
           }

@@ -408,7 +408,7 @@ async function enhanceWithHills(
     elevated = await fetchElevations(coordsToQuery, apiKeys, signal);
   } catch (err) {
     if (signal?.aborted) throw err;
-    throw new Error('Elevation service is temporarily busy — try "+ Hills" again in a moment.', {
+    throw new Error('The elevation service is busy. Try again in a moment.', {
       cause: err,
     });
   }
@@ -450,7 +450,7 @@ async function enhanceWithHills(
   const picked = pickDistributedCandidates(pool, targetCount, totalDist, minSpacing);
 
   if (picked.length === 0) {
-    throw new Error('Terrain right around this route is flat — try near a ridge or park hill.');
+    throw new Error('The ground around this route is flat.');
   }
 
   const nextWaypoints = insertPickedWaypoints(waypoints, picked);
@@ -459,7 +459,7 @@ async function enhanceWithHills(
     name: '+ Hills',
     prefs: { preferHills: true },
     addedCount: picked.length,
-    summary: `Created "+ Hills" variant with ${picked.length} climb detour${picked.length === 1 ? '' : 's'}`,
+    summary: `Added an alternative with ${picked.length} climb${picked.length === 1 ? '' : 's'}`,
   };
 }
 
@@ -476,7 +476,7 @@ export async function enhanceRouteWaypoints(
 
   const { points, totalDist } = buildRoutePolyline(waypoints, segments);
   if (points.length < 2 || totalDist < 150) {
-    throw new Error('Route is too short to spice yet — add a bit more distance first.');
+    throw new Error('This route is too short. Add more distance first.');
   }
 
   if (mode === 'hills') {
@@ -538,7 +538,7 @@ export async function enhanceRouteWaypoints(
         name: '+ Laneways',
         prefs: { preferLaneways: true },
         addedCount: 0,
-        summary: 'Created "+ Laneways" variant using alley & cut-through routing',
+        summary: 'Added an alternative along laneways',
       };
     }
     if (unavailable) {
@@ -561,6 +561,6 @@ export async function enhanceRouteWaypoints(
     name: isLaneways ? '+ Laneways' : '+ Trails',
     prefs: isLaneways ? { preferLaneways: true } : {},
     addedCount: picked.length,
-    summary: `Created "${isLaneways ? '+ Laneways' : '+ Trails'}" variant (+${picked.length} ${featureNoun})`,
+    summary: `Added an alternative with ${picked.length} ${featureNoun}`,
   };
 }

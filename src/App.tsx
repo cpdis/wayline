@@ -11,7 +11,7 @@ import {
 import { useViewLinkAliases } from './lib/useViewLinkAliases';
 import { dismissOpenRoute, isDismissedOpenRoute, routeFingerprint } from './lib/dismissedOpenRoute';
 import { hasPendingDuplicate, queueDuplicateOnOpen, takePendingDuplicate } from './lib/pendingDuplicate';
-import { AlertTriangle, Eye, Pencil, Route, Sparkles, Watch, X } from 'lucide-react';
+import { AlertTriangle, Eye, Pencil, Route, Watch, X } from 'lucide-react';
 import { RoomLoadingScreen } from './components/RoomLoadingScreen';
 import type {
   ActiveTool,
@@ -84,6 +84,8 @@ import { ElevationDrawer, type ComparisonVariantSeries } from './components/Elev
 import { BillingHost } from './components/BillingHost';
 import { HeatmapHost } from './components/HeatmapHost';
 import { CoachmarkPopover } from './components/CoachmarkPopover';
+import { whenNoMenu } from './lib/openMenu';
+import { displayTitle, UNTITLED_STORED } from './lib/routeTitle';
 import { useLiveLocation } from './lib/useLiveLocation';
 import {
   MapCanvas,
@@ -159,12 +161,12 @@ class SyncErrorBoundary extends Component<
         <div className="loading-screen">
           <div className="loading-card" style={{ flexDirection: 'column', alignItems: 'flex-start', maxWidth: 420 }}>
             <div className="loading-title">
-              {chunkErr ? 'Wayline was just updated' : 'Live sync temporarily unavailable'}
+              {chunkErr ? 'Wayline was just updated' : 'Could not connect to this route'}
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--ink-600)', lineHeight: 1.5 }}>
               {chunkErr
                 ? 'A newer version of Wayline is live. Reload to continue with your route intact.'
-                : this.state.error.message || 'Unable to connect to live multiplayer right now.'}
+                : this.state.error.message || 'Please try again in a moment.'}
             </div>
             <button
               type="button"
@@ -178,7 +180,7 @@ class SyncErrorBoundary extends Component<
                 this.props.onResetToLocal();
               }}
             >
-              {chunkErr ? 'Reload page' : 'Continue in Local Mode'}
+              {chunkErr ? 'Reload page' : 'Continue on this device only'}
             </button>
           </div>
         </div>
@@ -202,8 +204,8 @@ class ModalErrorBoundary extends Component<
     this.setState({ error: null });
     this.props.onRecover(
       isChunkLoadError(error)
-        ? 'Wayline was just updated or is offline — reload to open this panel.'
-        : 'Something went wrong opening that panel. Please try again.'
+        ? 'Wayline was updated or is offline. Reload the page to open this.'
+        : 'Could not open that. Please try again.'
     );
   }
 
@@ -280,6 +282,7 @@ function RouteStudioWorkspace({
   // Only someone who can edit has anything to unlock; a view-only role keeps its own badge.
   const viewFirstActive = viewing && canEditRoom;
   const [basemap, setBasemap] = useState<BasemapId>('outdoors');
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const [unit, setUnit] = useState<DistanceUnit>(() => loadDistanceUnit());
   const [distanceMarkers, setDistanceMarkers] = useState(() => loadDistanceMarkersEnabled());
   const handleToggleDistanceMarkers = useCallback(() => {
@@ -306,37 +309,36 @@ function RouteStudioWorkspace({
       return {
         hasParam: true,
         openExport: true,
-        toast: 'Garmin Connect linked — ready to send your course!',
+        toast: 'Garmin connected.',
       };
     }
     if (garminParam === 'no_permission') {
       return {
         hasParam: true,
         openExport: true,
-        toast: 'Garmin connected, but Course Import permission is disabled.',
+        toast: 'Garmin connected, but the Course Import permission is off.',
       };
     }
     if (garminParam === 'denied') {
       return {
         hasParam: true,
         openExport: false,
-        toast: 'Garmin Connect authorization cancelled.',
+        toast: 'Garmin was not connected.',
       };
     }
     const detail =
       reason === 'invalid_state'
-        ? 'Session expired — please try connecting Garmin again.'
+        ? 'That took too long. Connect Garmin again.'
         : reason === 'not_configured'
-          ? 'Garmin integration is not configured.'
-          : 'Could not complete Garmin Connect sign-in. Please try again.';
+          ? 'Garmin is not available here.'
+          : 'Could not connect Garmin. Please try again.';
     return { hasParam: true, openExport: false, toast: detail };
   });
 
   const [reopenModal] = useState(() => consumeReopenModal());
-  const shouldShowWelcomeOnLoad =
-    !onboarding.profileCompleted && !initialGarminReturn.openExport && !reopenModal;
-  const [setupOpen, setSetupOpen] = useState(() => shouldShowWelcomeOnLoad || reopenModal === 'setup');
-  const [setupWelcomeMode, setSetupWelcomeMode] = useState(() => shouldShowWelcomeOnLoad);
+  const [setupOpen, setSetupOpen] = useState(() => reopenModal === 'setup');
+  /** Settings cut down to name and colour, asked the first time someone shares or comments. */
+  const [setupNameOnly, setSetupNameOnly] = useState(false);
   const [exportOpen, setExportOpen] = useState(
     () => initialGarminReturn.openExport || reopenModal === 'export'
   );
@@ -423,7 +425,7 @@ function RouteStudioWorkspace({
     if (!roomId) return;
     if (viewAliasMap.has(roomId)) return;
     const hasCustomTitle =
-      meta.title.trim().length > 0 && meta.title.trim() !== 'Untitled Course';
+      meta.title.trim().length > 0 && meta.title.trim() !== UNTITLED_STORED;
     if (mainWaypoints.length === 0 && !hasCustomTitle) return;
 
     const timer = window.setTimeout(() => {
@@ -577,7 +579,7 @@ function RouteStudioWorkspace({
 
   // Route lock: explain refused edits, and announce a lock or unlock (yours or someone else's).
   useEffect(() => {
-    const onBlocked = () => showToast('Locked. Tap the lock to edit.');
+    const onBlocked = () => showToast('This route is locked. Tap the lock to edit.');
     window.addEventListener(ROUTE_LOCKED_EVENT, onBlocked);
     return () => window.removeEventListener(ROUTE_LOCKED_EVENT, onBlocked);
   }, [showToast]);
@@ -643,7 +645,7 @@ function RouteStudioWorkspace({
   useEffect(() => {
     let nudgeTimer = 0;
     const onBlocked = () => {
-      showToast('Just looking. Tap Edit to change the route.');
+      showToast('Tap Edit to change the route.');
       setEditNudge(true);
       window.clearTimeout(nudgeTimer);
       nudgeTimer = window.setTimeout(() => setEditNudge(false), 1600);
@@ -837,8 +839,8 @@ function RouteStudioWorkspace({
   const exportMeta = useMemo(
     () =>
       activeVariant
-        ? { ...meta, title: `${meta.title} — ${activeVariant.name}` }
-        : meta,
+        ? { ...meta, title: `${displayTitle(meta.title)}, ${activeVariant.name}` }
+        : { ...meta, title: displayTitle(meta.title) },
     [meta, activeVariant]
   );
 
@@ -908,8 +910,8 @@ function RouteStudioWorkspace({
     if (isCoarsePointer && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: metaTitleRef.current || 'Wayline Route',
-          text: `Plan "${metaTitleRef.current || 'our route'}" together on Wayline:`,
+          title: displayTitle(metaTitleRef.current),
+          text: `Plan "${displayTitle(metaTitleRef.current)}" with me on Wayline`,
           url: shareUrl,
         });
         return;
@@ -922,20 +924,17 @@ function RouteStudioWorkspace({
       await navigator.clipboard.writeText(shareUrl);
       showToast(
         transportModeRef.current !== 'local'
-          ? 'Secret room link copied — send it to a friend!'
-          : 'Room link copied! Open in a second tab to test live sync, or add a Liveblocks key in Setup.'
+          ? 'Link copied'
+          : 'Link copied. It opens on this device only.'
       );
     } catch {
-      showToast('Copy the URL from your browser address bar to invite a friend.');
+      showToast('Could not copy. Copy the address of this page instead.');
     }
   }, [showToast]);
 
-  const handleToggleUnit = useCallback(() => {
-    setUnit((prev) => {
-      const next: DistanceUnit = prev === 'km' ? 'mi' : 'km';
-      saveDistanceUnit(next);
-      return next;
-    });
+  const handleChangeUnit = useCallback((next: DistanceUnit) => {
+    setUnit(next);
+    saveDistanceUnit(next);
   }, []);
 
   const handleToggleDrawer = useCallback(() => {
@@ -963,13 +962,25 @@ function RouteStudioWorkspace({
   }, [onboarding.exportHintDismissed, onUpdateOnboarding]);
   const handleCloseExport = useCallback(() => setExportOpen(false), []);
 
+  /** True when it opened the name dialog; the dialog is offered once, saved or closed. */
+  const askForName = useCallback(() => {
+    if (onboarding.profileCompleted) return false;
+    setSetupNameOnly(true);
+    setSetupOpen(true);
+    return true;
+  }, [onboarding.profileCompleted]);
+  const handleShareLink = useCallback(async () => {
+    await handleCopyShareLink();
+    askForName();
+  }, [handleCopyShareLink, askForName]);
+
   const handleOpenSetup = useCallback(() => {
-    setSetupWelcomeMode(false);
+    setSetupNameOnly(false);
     setSetupOpen(true);
   }, []);
   const handleCloseSetup = useCallback(() => {
     setSetupOpen(false);
-    setSetupWelcomeMode(false);
+    setSetupNameOnly(false);
     if (!onboarding.profileCompleted) {
       onUpdateOnboarding({ profileCompleted: true });
     }
@@ -999,13 +1010,13 @@ function RouteStudioWorkspace({
   const { signOut } = savedRoutes;
   const handleMenuSignOut = useCallback(() => {
     void signOut();
-    showToast('Signed out — routes remain saved on this device');
+    showToast('Signed out. Your routes stay on this device.');
   }, [signOut, showToast]);
 
   const handleModalRecover = useCallback(
     (message: string) => {
       setSetupOpen(false);
-      setSetupWelcomeMode(false);
+      setSetupNameOnly(false);
       setExportOpen(false);
       setRoutesOpen(false);
       setImportFile(null);
@@ -1138,41 +1149,33 @@ function RouteStudioWorkspace({
     meta,
   ]);
 
-  // View-first: once the Welcome card is gone, explain the Edit button (once per browser).
+  // View-first: explain the Edit button (once per browser).
   useEffect(() => {
     if (!viewFirstActive || onboarding.viewFirstHintDismissed) return;
     if (anyModalOpen || activeHint !== null) return;
-    const timer = window.setTimeout(() => setActiveHint('edit'), 600);
-    return () => window.clearTimeout(timer);
+    return whenNoMenu(600, () => setActiveHint('edit'));
   }, [viewFirstActive, onboarding.viewFirstHintDismissed, anyModalOpen, activeHint]);
 
   // Sequentially surface contextual tips for My Routes (top-left) and Garmin/GPX export (top-right)
   useEffect(() => {
     // An Edit tip left over after view-first ended (say, the role became view-only) is not showing.
     const hintShowing = activeHint !== null && !(activeHint === 'edit' && !viewFirstActive);
-    if (anyModalOpen || !onboarding.profileCompleted || hintShowing) return;
+    if (anyModalOpen || hintShowing) return;
     // The view-first tip goes first; the others wait until it has been seen.
     if (viewFirstActive && !onboarding.viewFirstHintDismissed) return;
 
     if (!onboarding.routesHintDismissed) {
       const delayMs = waypoints.length >= 1 ? 2200 : 5000;
-      const timer = window.setTimeout(() => {
-        setActiveHint('routes');
-      }, delayMs);
-      return () => window.clearTimeout(timer);
+      return whenNoMenu(delayMs, () => setActiveHint('routes'));
     }
 
     if (!onboarding.exportHintDismissed) {
       const delayMs = waypoints.length >= 2 ? 2000 : 10000;
-      const timer = window.setTimeout(() => {
-        setActiveHint('export');
-      }, delayMs);
-      return () => window.clearTimeout(timer);
+      return whenNoMenu(delayMs, () => setActiveHint('export'));
     }
   }, [
     anyModalOpen,
     activeHint,
-    onboarding.profileCompleted,
     onboarding.routesHintDismissed,
     onboarding.exportHintDismissed,
     onboarding.viewFirstHintDismissed,
@@ -1211,9 +1214,9 @@ function RouteStudioWorkspace({
   const handleSaveProfileWithToast = useCallback(
     (p: UserProfile) => {
       onSaveProfile(p);
-      showToast(setupWelcomeMode ? `Welcome, ${p.name}!` : `Saved profile as ${p.name}`);
+      showToast('Saved');
     },
-    [onSaveProfile, setupWelcomeMode, showToast]
+    [onSaveProfile, showToast]
   );
 
   return (
@@ -1247,6 +1250,7 @@ function RouteStudioWorkspace({
         distanceMarkerUnit={distanceMarkers ? unit : null}
         unit={unit}
         viewFirst={viewFirstActive}
+        onBeforeComment={askForName}
       />
 
       <RoomSeedApplier onNotify={showToast} />
@@ -1256,17 +1260,19 @@ function RouteStudioWorkspace({
         onChangeTool={handleToolbarToolChange}
         followingId={activeFollowingId}
         onToggleFollow={handleToggleFollow}
-        onCopyShareLink={handleCopyShareLink}
+        onCopyShareLink={handleShareLink}
+        onShared={askForName}
         onNotify={showToast}
         onOpenExport={handleOpenExport}
         menuOpen={menuOpen}
         onToggleMenu={handleToggleMenu}
-        isCloudSynced={Boolean(savedRoutes.user)}
         hasWaypoints={waypoints.length >= 2}
+        toolsSlotRef={setToolsSlot}
         isRouting={isRouting}
       />
 
       <VariantBar
+        toolsSlot={toolsSlot}
         segmentsByVariantId={segmentsByVariantId}
         unit={unit}
         apiKeys={apiKeys}
@@ -1329,11 +1335,10 @@ function RouteStudioWorkspace({
 
       {/* Helpful floating empty hint before first points are placed */}
       {waypoints.length === 0 && role === 'edit' && !meta.routeLocked && !loopOpen && (
-        <div className={`empty-hint ${drawerOpen ? '' : 'drawer-collapsed'}`}>
-          <Sparkles size={14} style={{ color: activeColor }} />
+        <div className="empty-hint">
           <span>
             {activeVariant
-              ? `Sketching "${activeVariant.name}": ${tapVerb.toLowerCase()} the map to add points`
+              ? `${tapVerb} the map to draw "${activeVariant.name}"`
               : canImport && !coarsePointer
                 ? `${tapVerb} the map to start a route, or drop a GPX, TCX or FIT file`
                 : `${tapVerb} the map to start a route`}
@@ -1344,9 +1349,6 @@ function RouteStudioWorkspace({
       <FloatingTools
         basemap={basemap}
         onChangeBasemap={setBasemap}
-        apiKeys={apiKeys}
-        isDark={theme.isDark}
-        drawerExpanded={drawerOpen}
         isLocating={liveLocation.locating}
         liveLocationMode={liveLocation.mode}
         onZoomIn={handleZoomIn}
@@ -1357,7 +1359,6 @@ function RouteStudioWorkspace({
         distanceMarkers={distanceMarkers}
         onToggleDistanceMarkers={handleToggleDistanceMarkers}
         onOpenLoopGenerator={showLoopGenerator ? handleToggleLoopGenerator : undefined}
-        loopGeneratorOpen={loopOpen}
         onOpenHistory={historyAvailable ? handleToggleHistory : undefined}
         historyOpen={historyOpen}
       />
@@ -1389,21 +1390,23 @@ function RouteStudioWorkspace({
         hasRoute={waypoints.length >= 2}
       />
 
-      <ElevationDrawer
-        segments={activeSegments}
-        comparisonSeries={comparisonSeries}
-        accentColor={activeColor}
-        activeLabel={variants.length > 0 ? (activeVariant ? activeVariant.name : 'Main') : undefined}
-        waypointCount={waypoints.length}
-        sport={meta.sport}
-        unit={unit}
-        onToggleUnit={handleToggleUnit}
-        expanded={drawerOpen}
-        onToggleExpanded={handleToggleDrawer}
-        onHoverPoint={handleHoverPoint}
-        onKeepSection={canEditRoom && !meta.routeLocked ? keepRouteSection : undefined}
-        trimPoints={waypoints}
-      />
+      {/* Nothing to measure before the second point. */}
+      {waypoints.length >= 2 && (
+        <ElevationDrawer
+          segments={activeSegments}
+          comparisonSeries={comparisonSeries}
+          accentColor={activeColor}
+          activeLabel={variants.length > 0 ? (activeVariant ? activeVariant.name : 'Main') : undefined}
+          waypointCount={waypoints.length}
+          sport={meta.sport}
+          unit={unit}
+          expanded={drawerOpen}
+          onToggleExpanded={handleToggleDrawer}
+          onHoverPoint={handleHoverPoint}
+          onKeepSection={canEditRoom && !meta.routeLocked ? keepRouteSection : undefined}
+          trimPoints={waypoints}
+        />
+      )}
 
       {/* Contextual onboarding coachmarks: view-first Edit, top-left Routes, top-right GPX/Garmin */}
       {!anyModalOpen && activeHint === 'edit' && viewFirstActive && (
@@ -1412,7 +1415,7 @@ function RouteStudioWorkspace({
           align="left"
           icon={<Pencil size={15} strokeWidth={2.2} />}
           title="You're viewing this route"
-          description="Pan and zoom freely. Tap Edit when you want to add or move points."
+          description="Tap Edit to add or move points."
           actionLabel="Edit route"
           onAction={() => handleStartEditing()}
           onDismiss={handleDismissHint}
@@ -1426,9 +1429,7 @@ function RouteStudioWorkspace({
           icon={<Route size={15} strokeWidth={2.2} />}
           title="Your routes and settings"
           description={
-            savedRoutes.user
-              ? 'Open the menu for your saved routes, synced across devices, plus settings and your plan.'
-              : 'Routes save automatically. Open the menu to find them, sign in to sync, or change settings.'
+            savedRoutes.user ? 'Your routes are saved here.' : 'Your routes are saved here. Sign in to sync them.'
           }
           actionLabel="Open menu"
           onAction={handleOpenMenu}
@@ -1441,8 +1442,8 @@ function RouteStudioWorkspace({
           targetId="export-gpx-btn"
           align="right"
           icon={<Watch size={15} strokeWidth={2.2} />}
-          title="Send straight to Garmin"
-          description="Download a GPX file or connect Garmin Connect here to send your course directly to your watch."
+          title="Send to Garmin"
+          description="Connect Garmin to send the route to your watch, or download a GPX file."
           actionLabel={waypoints.length >= 2 ? 'Open export' : undefined}
           onAction={waypoints.length >= 2 ? handleOpenExport : undefined}
           onDismiss={handleDismissHint}
@@ -1460,8 +1461,10 @@ function RouteStudioWorkspace({
               themePreference={theme.preference}
               systemTheme={theme.systemTheme}
               onChangeTheme={theme.setPreference}
+              unit={unit}
+              onChangeUnit={handleChangeUnit}
               onSaveProfile={handleSaveProfileWithToast}
-              welcomeMode={setupWelcomeMode}
+              nameOnly={setupNameOnly}
               userEmail={savedRoutes.user?.email ?? null}
               isCloudEnabled={savedRoutes.isCloudEnabled}
               onSendMagicLink={savedRoutes.sendMagicLink}
@@ -1478,7 +1481,6 @@ function RouteStudioWorkspace({
               meta={exportMeta}
               segments={activeSegments}
               comments={comments}
-              unit={unit}
               onExported={showToast}
             />
           )}
@@ -1504,7 +1506,6 @@ function RouteStudioWorkspace({
               onDuplicateRoute={handleDuplicateRoute}
               onSendMagicLink={savedRoutes.sendMagicLink}
               onVerifyEmailCode={savedRoutes.verifyEmailCode}
-              onSignOut={savedRoutes.signOut}
               onRefreshCloud={savedRoutes.refreshCloud}
               onNotify={showToast}
             />

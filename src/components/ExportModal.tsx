@@ -7,20 +7,17 @@ import {
   Loader2,
   Send,
   Share2,
-  Watch,
   X,
 } from 'lucide-react';
-import type { DistanceUnit, MapComment, RouteMeta, RouteSegment } from '../types/route';
-import { openUpgrade, useBilling } from '../lib/entitlements';
-import { formatDistance, formatElevation } from '../lib/geo';
+import type { MapComment, RouteMeta, RouteSegment } from '../types/route';
 import {
   canNativeShareRouteFile,
   downloadRouteFile,
   GARMIN_CONNECT_IMPORT_URL,
   shareRouteFile,
-  slugifyFilename,
   type ExportFormat,
 } from '../lib/gpx';
+import { GarminMark } from './BrandMarks';
 import {
   buildGarminCoursePayload,
   defaultGarminActivityType,
@@ -39,7 +36,6 @@ interface ExportModalProps {
   meta: RouteMeta;
   segments: RouteSegment[];
   comments: MapComment[];
-  unit: DistanceUnit;
   onExported: (message: string) => void;
 }
 
@@ -49,7 +45,6 @@ export function ExportModal({
   meta,
   segments,
   comments,
-  unit,
   onExported,
 }: ExportModalProps) {
   // GPX only: it works with every watch, bike computer and app, and Send to Garmin covers
@@ -71,7 +66,6 @@ export function ExportModal({
   const [selectedActivityType, setSelectedActivityType] = useState<GarminActivityType | null>(null);
 
   const garminLoading = garminStatus === null;
-  const { isPro, billingAvailable } = useBilling();
   const garminActivityType = selectedActivityType ?? defaultGarminActivityType(meta);
   const canShare = useMemo(() => canNativeShareRouteFile(format), []);
 
@@ -88,14 +82,7 @@ export function ExportModal({
 
   if (!open) return null;
 
-  const totalDist = segments.reduce((acc, s) => acc + s.distanceMeters, 0);
-  const totalAscent = segments.reduce(
-    (acc, s) => acc + (s.elevationPending ? 0 : s.ascentMeters),
-    0
-  );
-  const cueCount = segments.reduce((acc, s) => acc + s.maneuvers.length, 0);
   const openComments = comments.filter((c) => !c.resolved).length;
-  const filename = `${slugifyFilename(meta.title)}.${format}`;
 
   const payload = {
     meta,
@@ -169,7 +156,7 @@ export function ExportModal({
         }
       }
     } catch (err) {
-      setGarminError(err instanceof Error ? err.message : 'Unable to prepare Garmin course.');
+      setGarminError(err instanceof Error ? err.message : 'Could not prepare the route for Garmin.');
     } finally {
       setGarminSending(false);
     }
@@ -210,20 +197,13 @@ export function ExportModal({
             type="button"
             className="hud-btn icon-only"
             onClick={onClose}
-            aria-label="Close export modal"
+            aria-label="Close export"
           >
             <X size={16} />
           </button>
         </div>
 
         <div className="modal-body export-body">
-          <div className="export-route">
-            <div className="export-route-title">{meta.title}</div>
-            <div className="mono export-route-meta">
-              {formatDistance(totalDist, unit)} · ↗ {formatElevation(totalAscent, unit)} · GPX with elevation
-            </div>
-          </div>
-
           {/* 1. Garmin: straight to the watch. */}
           {showGarminDirect && (
             <div className="export-garmin">
@@ -290,16 +270,14 @@ export function ExportModal({
                 <>
                   <button
                     id="garmin-connect-btn"
+                    aria-label="Connect Garmin"
                     type="button"
                     className="hud-btn primary export-big-btn"
                     onClick={handleConnectGarmin}
                   >
-                    <Watch size={15} />
-                    <span>Connect Garmin to send</span>
+                    <span>Connect</span>
+                    <GarminMark />
                   </button>
-                  <div className="export-note">
-                    Connect once, then routes go straight to your watch or bike computer.
-                  </div>
                 </>
               )}
 
@@ -312,7 +290,7 @@ export function ExportModal({
               {garminSent && (
                 <div role="status" className="export-sent">
                   <CheckCircle2 size={15} />
-                  <span>Sent to Garmin Connect. Your watch picks it up on its next sync.</span>
+                  <span>Sent. It reaches your watch at its next sync.</span>
                   <a href={garminSent.garminUrl} target="_blank" rel="noreferrer">
                     Open <ExternalLink size={12} />
                   </a>
@@ -342,7 +320,7 @@ export function ExportModal({
                   onClick={handleDownload}
                   disabled={noRoute}
                 >
-                  Or save it to Files
+                  Save to Files
                 </button>
               </>
             ) : (
@@ -357,21 +335,15 @@ export function ExportModal({
                 <span>Download GPX</span>
               </button>
             )}
-            <div className="export-note">
-              {showGarminDirect
-                ? 'For Wahoo, COROS, Suunto, Strava and most mapping apps.'
-                : canShare
-                  ? 'In the share sheet, pick Garmin Connect, then Save → Send to Device. Also works with Wahoo, COROS, Suunto and Strava.'
-                  : (
-                    <>
-                      For Garmin, drop {filename} into{' '}
-                      <a href={GARMIN_CONNECT_IMPORT_URL} target="_blank" rel="noreferrer">
-                        Garmin Connect Import
-                      </a>
-                      . Also works with Wahoo, COROS, Suunto and Strava.
-                    </>
-                  )}
-            </div>
+            {!showGarminDirect && !canShare && (
+              <div className="export-note">
+                For Garmin, open the file in{' '}
+                <a href={GARMIN_CONNECT_IMPORT_URL} target="_blank" rel="noreferrer">
+                  Garmin Connect
+                </a>
+                .
+              </div>
+            )}
           </div>
 
           {/* Options: apply to Garmin and the file alike. */}
@@ -385,9 +357,6 @@ export function ExportModal({
             >
               <div className="spice-toggle-copy">
                 <div className="spice-toggle-title">Turn-by-turn cues</div>
-                <div className="spice-toggle-sub">
-                  {cueCount} {cueCount === 1 ? 'prompt' : 'prompts'} on your watch
-                </div>
               </div>
               <span className={`spice-switch ${includeTurnCues ? 'on' : ''}`} aria-hidden="true">
                 <span className="spice-switch-thumb" />
@@ -402,10 +371,7 @@ export function ExportModal({
                 onClick={() => setIncludeCommentPins((v) => !v)}
               >
                 <div className="spice-toggle-copy">
-                  <div className="spice-toggle-title">Map comments as alerts</div>
-                  <div className="spice-toggle-sub">
-                    {openComments} unresolved {openComments === 1 ? 'comment' : 'comments'}
-                  </div>
+                  <div className="spice-toggle-title">Comments as alerts</div>
                 </div>
                 <span className={`spice-switch ${includeCommentPins ? 'on' : ''}`} aria-hidden="true">
                   <span className="spice-switch-thumb" />
@@ -413,15 +379,6 @@ export function ExportModal({
               </button>
             )}
           </div>
-
-          {showGarminDirect && !garminLoading && !isPro && billingAvailable && !garminStatus?.syncedToAccount && (
-            <div className="export-note">
-              Sending to Garmin is free. Wayline Pro keeps Garmin connected on all your devices.{' '}
-              <button type="button" className="export-text-btn" onClick={() => openUpgrade('garmin-sync')}>
-                Learn more
-              </button>
-            </div>
-          )}
         </div>
       </div>
     </div>

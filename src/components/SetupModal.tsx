@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Check, LogOut, Monitor, Moon, Sun, X } from 'lucide-react';
-import type { UserProfile } from '../types/route';
+import type { DistanceUnit, UserProfile } from '../types/route';
 import { prepareAvatarImage, removeAvatar, uploadAvatar, useAvatarService } from '../lib/avatar';
 import { COLLABORATOR_COLORS } from '../lib/config';
 import type { EffectiveTheme, ThemePreference } from '../lib/theme';
@@ -15,8 +15,11 @@ interface SetupModalProps {
   themePreference: ThemePreference;
   systemTheme?: EffectiveTheme;
   onChangeTheme: (pref: ThemePreference) => void;
+  unit: DistanceUnit;
+  onChangeUnit: (unit: DistanceUnit) => void;
   onSaveProfile: (profile: UserProfile) => void;
-  welcomeMode?: boolean;
+  /** Asks only for a name and colour, the first time someone shares or comments. */
+  nameOnly?: boolean;
   /** Signed-in email, or null. */
   userEmail: string | null;
   /** False where this host has no accounts (no sign-in section then). */
@@ -33,8 +36,10 @@ export function SetupModal({
   profile,
   themePreference,
   onChangeTheme,
+  unit,
+  onChangeUnit,
   onSaveProfile,
-  welcomeMode = false,
+  nameOnly = false,
   userEmail,
   isCloudEnabled,
   onSendMagicLink,
@@ -65,7 +70,7 @@ export function SetupModal({
   }, [open, onClose]);
 
   useEffect(() => {
-    if (!open || !welcomeMode) return;
+    if (!open || !nameOnly) return;
     const isCoarsePointer =
       typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
     if (isCoarsePointer) return;
@@ -74,7 +79,7 @@ export function SetupModal({
       el.focus();
       el.select();
     }
-  }, [open, welcomeMode]);
+  }, [open, nameOnly]);
 
   if (!open) return null;
 
@@ -120,7 +125,7 @@ export function SetupModal({
   };
 
   const photoRef = photo.state === 'ready' ? photo.avatar : null;
-  const canChangePhoto = !welcomeMode && photo.state === 'ready';
+  const canChangePhoto = !nameOnly && photo.state === 'ready';
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -129,28 +134,25 @@ export function SetupModal({
         style={{ maxWidth: 400 }}
         role="dialog"
         aria-modal="true"
-        aria-label={welcomeMode ? 'Welcome to Wayline' : 'Settings'}
+        aria-label={nameOnly ? 'Your name and colour' : 'Settings'}
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSave}
       >
         <div className="modal-header">
-          <h2>{welcomeMode ? 'Welcome to Wayline' : 'Settings'}</h2>
+          <h2>{nameOnly ? 'Your name and colour' : 'Settings'}</h2>
           <button
             type="button"
             className="hud-btn icon-only"
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label="Close"
           >
             <X size={16} />
           </button>
         </div>
 
         <div className="modal-body">
-          {welcomeMode && (
-            <p className="welcome-subtitle">
-              Plan running and riding routes on one map, together, in real time. Pick a name and color
-              so the people you plan with can tell your cursor and comments apart.
-            </p>
+          {nameOnly && (
+            <p className="welcome-subtitle">Shown to others next to your cursor and comments.</p>
           )}
 
           {/* Identity: photo (tap to change), name, colour */}
@@ -207,7 +209,7 @@ export function SetupModal({
                     className={`color-swatch ${color === swatch ? 'selected' : ''}`}
                     style={{ backgroundColor: swatch }}
                     onClick={() => setColor(swatch)}
-                    aria-label={`Select cursor color ${swatch}`}
+                    aria-label={`Colour ${swatch}`}
                     aria-pressed={color === swatch}
                   >
                     {color === swatch && <Check size={14} strokeWidth={3} aria-hidden="true" />}
@@ -233,7 +235,7 @@ export function SetupModal({
             )}
           </div>
 
-          {!welcomeMode && (
+          {!nameOnly && (
             <>
               {/* Appearance (3-state: System / Light / Dark) on one row */}
               <div className="settings-row">
@@ -241,7 +243,7 @@ export function SetupModal({
                 <div
                   className="segmented"
                   role="radiogroup"
-                  aria-label="Color theme"
+                  aria-label="Appearance"
                 >
                   {(
                     [
@@ -269,6 +271,30 @@ export function SetupModal({
                 </div>
               </div>
 
+              <div className="settings-row">
+                <span className="settings-row-label">Distances</span>
+                <div className="segmented" role="radiogroup" aria-label="Distances">
+                  {(
+                    [
+                      { id: 'km', label: 'Kilometres' },
+                      { id: 'mi', label: 'Miles' },
+                    ] as const
+                  ).map(({ id, label }) => (
+                    <button
+                      key={id}
+                      id={`unit-${id}-btn`}
+                      type="button"
+                      role="radio"
+                      aria-checked={unit === id}
+                      className={`seg-item ${unit === id ? 'active' : ''}`}
+                      onClick={() => onChangeUnit(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Account: who you're signed in as and your plan, or sign in right here. */}
               {isCloudEnabled && (
                 <div className="settings-account">
@@ -290,7 +316,7 @@ export function SetupModal({
                           <span>Sign out</span>
                         </button>
                       </div>
-                      <AccountPlanSection />
+                      <AccountPlanSection onLeave={onClose} />
                     </>
                   ) : (
                     <>
@@ -301,18 +327,18 @@ export function SetupModal({
                         onVerifyEmailCode={onVerifyEmailCode}
                         onNotify={onNotify}
                       />
-                      <AccountPlanSection />
+                      <AccountPlanSection onLeave={onClose} />
                     </>
                   )}
                 </div>
               )}
-              {!isCloudEnabled && <AccountPlanSection />}
+              {!isCloudEnabled && <AccountPlanSection onLeave={onClose} />}
             </>
           )}
         </div>
 
-        <div className="modal-footer" style={{ justifyContent: welcomeMode ? 'flex-end' : 'space-between' }}>
-          {!welcomeMode && (
+        <div className="modal-footer" style={{ justifyContent: nameOnly ? 'flex-end' : 'space-between' }}>
+          {!nameOnly && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <a
                 href="/privacy"
@@ -331,14 +357,14 @@ export function SetupModal({
             </div>
           )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {!welcomeMode && (
+            {!nameOnly && (
               <button type="button" className="hud-btn" onClick={onClose}>
                 Cancel
               </button>
             )}
             <button id="save-setup-btn" type="submit" className="hud-btn primary">
               <Check size={14.5} />
-              <span>{welcomeMode ? 'Start planning' : 'Save'}</span>
+              <span>Save</span>
             </button>
           </div>
         </div>

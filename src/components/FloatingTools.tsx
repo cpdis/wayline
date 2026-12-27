@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
+  ChevronRight,
   Compass,
   History,
   Layers,
@@ -9,7 +10,6 @@ import {
   Lock,
   LockOpen,
   Maximize2,
-  Milestone,
   Minus,
   MoreHorizontal,
   Orbit,
@@ -20,17 +20,15 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
-import type { ApiKeysConfig, BasemapId } from '../types/route';
-import { getActiveMapProviderLabel } from '../lib/mapStyles';
+import type { BasemapId } from '../types/route';
+import { useBilling } from '../lib/entitlements';
+import { setHeatmapPanelOpen } from '../lib/heatmap/store';
 import { useRoomActions, useRoomDocument } from '../sync/RoomContext';
 import { MapDisplayOptions } from './MapDisplayOptions';
 
 interface FloatingToolsProps {
   basemap: BasemapId;
   onChangeBasemap: (id: BasemapId) => void;
-  apiKeys: ApiKeysConfig;
-  isDark?: boolean;
-  drawerExpanded: boolean;
   isLocating?: boolean;
   /** Live location: off, following the dot, or on but panned away. */
   liveLocationMode?: 'off' | 'follow' | 'free';
@@ -44,7 +42,6 @@ interface FloatingToolsProps {
   onToggleDistanceMarkers: () => void;
   /** Opens the loop generator; the entry is hidden when omitted (view-only, or no billing). */
   onOpenLoopGenerator?: () => void;
-  loopGeneratorOpen?: boolean;
   /** Opens route history; hidden when omitted (no history on this transport). */
   onOpenHistory?: () => void;
   historyOpen?: boolean;
@@ -53,9 +50,6 @@ interface FloatingToolsProps {
 export const FloatingTools = memo(function FloatingTools({
   basemap,
   onChangeBasemap,
-  apiKeys,
-  isDark = false,
-  drawerExpanded,
   isLocating = false,
   liveLocationMode = 'off',
   onZoomIn,
@@ -66,7 +60,6 @@ export const FloatingTools = memo(function FloatingTools({
   distanceMarkers,
   onToggleDistanceMarkers,
   onOpenLoopGenerator,
-  loopGeneratorOpen = false,
   onOpenHistory,
   historyOpen = false,
 }: FloatingToolsProps) {
@@ -79,6 +72,8 @@ export const FloatingTools = memo(function FloatingTools({
   const { undo, redo, reverseRoute, makeOutAndBack, closeLoop, clearRoute, setRouteLocked } =
     useRoomActions();
 
+  const { billingAvailable } = useBilling();
+
   const [moreOpen, setMoreOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   useEffect(() => {
@@ -86,15 +81,22 @@ export const FloatingTools = memo(function FloatingTools({
   }, [moreOpen]);
   const [layersOpen, setLayersOpen] = useState(false);
 
-  // Close mobile popovers when tapping elsewhere on the page
+  // Close the menus when pressing elsewhere on the page, or Escape
   useEffect(() => {
     if (!moreOpen && !layersOpen) return;
     const onPointerDown = () => {
       setMoreOpen(false);
       setLayersOpen(false);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onPointerDown();
+    };
     window.addEventListener('pointerdown', onPointerDown);
-    return () => window.removeEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [moreOpen, layersOpen]);
 
   const hasRoute = waypoints.length >= 2;
@@ -104,7 +106,7 @@ export const FloatingTools = memo(function FloatingTools({
     <>
       {/* Left vertical route action stack (compact bottom-left pill on mobile) */}
       <aside
-        className={`left-tools ${drawerExpanded ? '' : 'drawer-collapsed'}`}
+        className="left-tools"
         aria-label="Route actions"
       >
         <div className="hud-stack">
@@ -155,115 +157,19 @@ export const FloatingTools = memo(function FloatingTools({
             </>
           )}
 
-          {canEditRoute && (
-            <>
-              {/* Desktop: show all secondary route actions inline */}
-              <button
-                id="action-reverse-btn"
-                type="button"
-                className="hud-btn icon-only hide-mobile-stack"
-                disabled={!hasRoute}
-                onClick={reverseRoute}
-                aria-label="Reverse direction" data-tip="Reverse direction"
-              >
-                <ArrowLeftRight size={15.5} />
-              </button>
-              <button
-                id="action-outback-btn"
-                type="button"
-                className="hud-btn icon-only hide-mobile-stack"
-                disabled={!hasRoute}
-                onClick={makeOutAndBack}
-                aria-label="Make out and back" data-tip="Make out and back"
-              >
-                <Repeat size={15.5} />
-              </button>
-              <button
-                id="action-loop-btn"
-                type="button"
-                className="hud-btn icon-only hide-mobile-stack"
-                disabled={!hasRoute}
-                onClick={closeLoop}
-                aria-label="Close the loop" data-tip="Close the loop"
-              >
-                <RotateCcw size={15.5} />
-              </button>
-              {onOpenLoopGenerator && (
-                <button
-                  id="loop-generator-btn"
-                  type="button"
-                  className={`hud-btn icon-only hide-mobile-stack ${loopGeneratorOpen ? 'pressed' : ''}`}
-                  onClick={onOpenLoopGenerator}
-                  aria-pressed={loopGeneratorOpen}
-                  aria-label="Generate loops" data-tip="Generate loops"
-                >
-                  <Orbit size={15.5} />
-                </button>
-              )}
-            </>
-          )}
-
           <button
-            id="action-fit-btn"
+            id="action-more-btn"
             type="button"
-            className="hud-btn icon-only hide-mobile-stack"
-            disabled={!hasAny}
-            onClick={(e) => {
-              onFitRoute();
-              // One-shot action: drop focus so it doesn't look switched on afterwards.
-              e.currentTarget.blur();
-            }}
-            aria-label="Fit route in view"
-            data-tip="Fit route in view"
-          >
-            <Maximize2 size={15} />
-          </button>
-          {onOpenHistory && (
-            <button
-              id="history-btn"
-              type="button"
-              className={`hud-btn icon-only hide-mobile-stack ${historyOpen ? 'pressed' : ''}`}
-              disabled={!hasAny && !historyOpen}
-              onClick={(e) => {
-                onOpenHistory();
-                e.currentTarget.blur();
-              }}
-              aria-pressed={historyOpen}
-              aria-label="Route history"
-              data-tip="Route history"
-            >
-              <History size={15.5} />
-            </button>
-          )}
-
-          {canEditRoute && (
-            <>
-              <div className="hud-h-divider hide-mobile-stack" />
-
-              <button
-                id="action-clear-btn"
-                type="button"
-                className="hud-btn icon-only danger hide-mobile-stack"
-                disabled={!hasAny}
-                onClick={clearRoute}
-                aria-label="Clear route" data-tip="Clear route"
-              >
-                <Trash2 size={15} />
-              </button>
-            </>
-          )}
-
-          {/* Mobile: compact More menu containing Fit / Reverse / Out & Back / Loop / North / Clear */}
-          <button
-            id="action-more-mobile-btn"
-            type="button"
-            className={`hud-btn icon-only show-mobile-stack ${moreOpen ? 'active' : ''}`}
+            className={`hud-btn icon-only ${canEditRoute || onOpenHistory ? '' : 'show-mobile-stack'} ${moreOpen ? 'active' : ''}`}
+            aria-label="More route actions"
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               setLayersOpen(false);
               setMoreOpen((v) => !v);
             }}
-            title="More route actions"
+            data-tip={moreOpen ? undefined : 'More'}
           >
             <MoreHorizontal size={16} />
           </button>
@@ -276,8 +182,8 @@ export const FloatingTools = memo(function FloatingTools({
           >
             {canEditRoute && (
               <>
-                <div className="mobile-more-label">Edit route</div>
                 <button
+                  id="action-reverse-btn"
                   type="button"
                   className="hud-btn"
                   disabled={!hasRoute}
@@ -290,6 +196,7 @@ export const FloatingTools = memo(function FloatingTools({
                   <span>Reverse direction</span>
                 </button>
                 <button
+                  id="action-outback-btn"
                   type="button"
                   className="hud-btn"
                   disabled={!hasRoute}
@@ -302,6 +209,7 @@ export const FloatingTools = memo(function FloatingTools({
                   <span>Make out and back</span>
                 </button>
                 <button
+                  id="action-loop-btn"
                   type="button"
                   className="hud-btn"
                   disabled={!hasRoute}
@@ -315,7 +223,7 @@ export const FloatingTools = memo(function FloatingTools({
                 </button>
                 {onOpenLoopGenerator && (
                   <button
-                    id="loop-generator-mobile-btn"
+                    id="loop-generator-btn"
                     type="button"
                     className="hud-btn"
                     onClick={() => {
@@ -329,10 +237,9 @@ export const FloatingTools = memo(function FloatingTools({
                 )}
               </>
             )}
-            <div className="mobile-more-label">Map view</div>
             <button
               type="button"
-              className="hud-btn"
+              className="hud-btn show-mobile-stack"
               disabled={!hasAny}
               onClick={() => {
                 onFitRoute();
@@ -344,7 +251,7 @@ export const FloatingTools = memo(function FloatingTools({
             </button>
             {onOpenHistory && (
               <button
-                id="history-mobile-btn"
+                id="history-btn"
                 type="button"
                 className="hud-btn"
                 disabled={!hasAny && !historyOpen}
@@ -359,7 +266,7 @@ export const FloatingTools = memo(function FloatingTools({
             )}
             <button
               type="button"
-              className="hud-btn"
+              className="hud-btn show-mobile-stack"
               onClick={() => {
                 onResetNorth();
                 setMoreOpen(false);
@@ -372,7 +279,7 @@ export const FloatingTools = memo(function FloatingTools({
               <>
                 <div className="hud-h-divider" style={{ width: '100%', margin: '4px 0' }} />
                 <button
-                  id="clear-route-mobile-btn"
+                  id="action-clear-btn"
                   type="button"
                   className="hud-btn menu-danger"
                   disabled={!hasAny}
@@ -398,7 +305,7 @@ export const FloatingTools = memo(function FloatingTools({
 
       {/* Bottom-right map style & zoom controls (compact Locate + Layers pill on mobile) */}
       <aside
-        className={`right-map-controls ${drawerExpanded ? '' : 'drawer-collapsed'}`}
+        className="right-map-controls"
         aria-label="Map controls"
       >
         <div className="hud-stack">
@@ -434,14 +341,14 @@ export const FloatingTools = memo(function FloatingTools({
               liveLocationMode === 'off'
                 ? 'Show my location'
                 : liveLocationMode === 'free'
-                  ? 'Center on my location'
+                  ? 'Centre on my location'
                   : 'Hide my location'
             }
             title={
               liveLocationMode === 'off'
                 ? 'Show my location'
                 : liveLocationMode === 'free'
-                  ? 'Center on my location'
+                  ? 'Centre on my location'
                   : 'Hide my location'
             }
           >
@@ -456,17 +363,35 @@ export const FloatingTools = memo(function FloatingTools({
           >
             <Compass size={15.5} />
           </button>
-          {/* Mobile: compact Layers button inside the bottom-right pill */}
           <button
-            id="basemap-mobile-btn"
+            id="action-fit-btn"
             type="button"
-            className={`hud-btn icon-only show-mobile-stack ${layersOpen ? 'active' : ''}`}
+            className="hud-btn icon-only hide-mobile-stack"
+            disabled={!hasAny}
+            onClick={(e) => {
+              onFitRoute();
+              // One-shot action: drop focus so it doesn't look switched on afterwards.
+              e.currentTarget.blur();
+            }}
+            title="Fit route in view"
+            aria-label="Fit route in view"
+          >
+            <Maximize2 size={15} />
+          </button>
+          <div className="hud-h-divider hide-mobile-stack" />
+          <button
+            id="layers-btn"
+            type="button"
+            className={`hud-btn icon-only ${layersOpen ? 'active' : ''}`}
+            aria-label="Layers"
+            aria-haspopup="menu"
+            aria-expanded={layersOpen}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               setMoreOpen(false);
               setLayersOpen((v) => !v);
             }}
-            title={`Basemap: ${getActiveMapProviderLabel(basemap, apiKeys, isDark)}`}
+            title="Layers"
           >
             <Layers size={15} />
           </button>
@@ -475,7 +400,6 @@ export const FloatingTools = memo(function FloatingTools({
           <span id="map-attrib-slot" className="map-attrib-slot show-mobile-stack" />
         </div>
 
-        {/* Mobile basemap popover */}
         {layersOpen && (
           <div
             className="mobile-tool-popover mobile-tool-popover-right"
@@ -486,13 +410,13 @@ export const FloatingTools = memo(function FloatingTools({
               {(['outdoors', 'topo', 'satellite'] as BasemapId[]).map((id) => (
                 <button
                   key={id}
+                  id={`basemap-${id}-btn`}
                   type="button"
                   role="radio"
                   aria-checked={basemap === id}
                   className={`layer-radio-row ${basemap === id ? 'selected' : ''}`}
                   onClick={() => {
                     onChangeBasemap(id);
-                    setLayersOpen(false);
                   }}
                 >
                   <span className="layer-radio-dot" aria-hidden="true" />
@@ -502,7 +426,7 @@ export const FloatingTools = memo(function FloatingTools({
             </div>
             <div className="mobile-more-label">On the map</div>
             <button
-              id="distance-markers-mobile-btn"
+              id="distance-markers-btn"
               type="button"
               role="switch"
               aria-checked={distanceMarkers}
@@ -511,52 +435,30 @@ export const FloatingTools = memo(function FloatingTools({
             >
               <div className="spice-toggle-copy">
                 <div className="spice-toggle-title">
-                  <Milestone size={12.5} style={{ verticalAlign: '-2px', marginRight: 5 }} />
                   Distance markers
                 </div>
-                <div className="spice-toggle-sub">Numbered every km or mile</div>
               </div>
               <span className={`spice-switch ${distanceMarkers ? 'on' : ''}`} aria-hidden="true">
                 <span className="spice-switch-thumb" />
               </span>
             </button>
-            <MapDisplayOptions layout="inline" />
+            <MapDisplayOptions />
+            {billingAvailable && (
+              <button
+                id="heatmap-open-btn"
+                type="button"
+                className="spice-toggle-row"
+                onClick={() => {
+                  setLayersOpen(false);
+                  setHeatmapPanelOpen(true);
+                }}
+              >
+                <span className="spice-toggle-title">Heatmap</span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
-
-        {/* Desktop: inline basemap pill */}
-        <div
-          className="hud-pill basemap-pill hide-mobile-stack"
-          title={`Basemap source: ${getActiveMapProviderLabel(basemap, apiKeys, isDark)}`}
-        >
-          <Layers size={13.5} style={{ marginLeft: 6, color: 'var(--ink-500)' }} />
-          <div className="segmented">
-            {(['outdoors', 'topo', 'satellite'] as BasemapId[]).map((id) => (
-              <button
-                key={id}
-                id={`basemap-${id}-btn`}
-                type="button"
-                className={`seg-item ${basemap === id ? 'active' : ''}`}
-                onClick={() => onChangeBasemap(id)}
-              >
-                {id === 'outdoors' ? 'Outdoors' : id === 'topo' ? 'Topo' : 'Sat'}
-              </button>
-            ))}
-          </div>
-          <button
-            id="distance-markers-btn"
-            type="button"
-            role="switch"
-            aria-checked={distanceMarkers}
-            className={`hud-btn icon-only ${distanceMarkers ? 'active-accent' : ''}`}
-            style={{ width: 28, height: 28, marginRight: 2 }}
-            onClick={onToggleDistanceMarkers}
-            title={distanceMarkers ? 'Hide distance markers' : 'Show distance markers'}
-          >
-            <Milestone size={14} />
-          </button>
-          <MapDisplayOptions layout="pill" />
-        </div>
       </aside>
     </>
   );

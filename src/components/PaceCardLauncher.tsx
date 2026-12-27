@@ -3,6 +3,7 @@ import { Timer } from 'lucide-react';
 import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { lazyWithReload } from '../lib/lazyWithReload';
+import { displayTitle } from '../lib/routeTitle';
 import { useRoomDocument } from '../sync/RoomContext';
 import './proTools.css';
 
@@ -42,7 +43,7 @@ export const PaceCardLauncher = memo(function PaceCardLauncher({ segments, sport
 
   if (!billing.billingAvailable) return null;
   const hasRoute = segments.some((s) => s.coords.length >= 2);
-  const title = activeVariant ? `${meta.title} — ${activeVariant.name}` : meta.title;
+  const title = activeVariant ? `${displayTitle(meta.title)}, ${activeVariant.name}` : displayTitle(meta.title);
 
   return (
     <>
@@ -52,7 +53,7 @@ export const PaceCardLauncher = memo(function PaceCardLauncher({ segments, sport
         className="hud-btn pace-launch-btn"
         disabled={billing.isPro && !hasRoute}
         onClick={() => (billing.isPro ? setOpen(true) : openUpgrade('pace-card'))}
-        title={billing.isPro ? 'Race-day pace card: splits and stop ETAs' : 'Race-day pace card (Wayline Pro)'}
+        title={billing.isPro ? 'Splits and arrival times' : 'Pace card (Wayline Pro)'}
       >
         <Timer size={13.5} />
         <span>

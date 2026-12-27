@@ -110,17 +110,17 @@ export async function crewHeatmap(roomId: string, userId: string, deps: CrewDeps
       deps.isInRoom(roomId, userId),
     ]);
   } catch {
-    return { status: 503, error: 'Crew heatmap is unavailable right now.', code: 'unavailable' };
+    return { status: 503, error: 'The group heatmap is unavailable right now.', code: 'unavailable' };
   }
   if (!sharer || !ownTracks) {
     return {
       status: 403,
-      error: 'Share your own heatmap in this room to see the crew heatmap.',
+      error: 'Share your own heatmap on this route to see the group heatmap.',
       code: 'not_sharing',
     };
   }
   if (!inRoom) {
-    return { status: 403, error: 'Open this room while signed in to see the crew heatmap.', code: 'not_in_room' };
+    return { status: 403, error: 'Open this route while signed in to see the group heatmap.', code: 'not_in_room' };
   }
 
   const now = deps.now();
@@ -131,7 +131,7 @@ export async function crewHeatmap(roomId: string, userId: string, deps: CrewDeps
   try {
     payload = sanitizeCrewPayload(await deps.aggregate(roomId));
   } catch {
-    return { status: 503, error: 'Crew heatmap is unavailable right now.', code: 'unavailable' };
+    return { status: 503, error: 'The group heatmap is unavailable right now.', code: 'unavailable' };
   }
   if (cache.size >= CREW_CACHE_MAX_ROOMS) cache.clear();
   cache.set(roomId, { payload, until: now + CREW_CACHE_TTL_MS });

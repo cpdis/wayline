@@ -110,7 +110,7 @@ const storedAccess = (user) =>
 const EDIT_CONTROLS = [
   '#mode-trail-btn', '#mode-direct-btn', '#mode-manual-btn', '#tool-select-btn', '#tool-comment-btn',
   '#action-undo-btn', '#action-redo-btn', '#action-reverse-btn', '#action-outback-btn', '#action-loop-btn',
-  '#action-clear-btn', '#branch-variant-btn', '#spice-menu-btn', '#chaos-mode-btn',
+  '#branch-variant-btn', '#spice-menu-btn',
 ];
 
 async function editControlsPresent(user) {
@@ -120,6 +120,10 @@ async function editControlsPresent(user) {
   }
   return found;
 }
+
+/** The logo carries a dot only while the connection has a problem; the state is also there as text. */
+const isConnected = async (user) =>
+  (await user.page.locator('#sync-status').textContent()) === 'Connected' && (await user.page.locator('.sync-dot').count()) === 0;
 
 const isViewOnlyUi = async (user) =>
   (await user.page.locator('#view-only-indicator').count()) === 1 && (await editControlsPresent(user)).length === 0;
@@ -154,10 +158,11 @@ async function accessSection(browser, alice, bob) {
   });
   // This build has no Supabase client, so the host has no billing: Pro controls must be hidden
   // rather than shown and dead. Share stays the one-click copy it is on Liveblocks.
-  check('without billing, Share is a plain copy button (no popover, no Pro lock row)', (await bob.page.locator('#collab-link-btn').getAttribute('aria-haspopup')) === null);
   await bob.page.locator('#collab-link-btn').click();
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  check('…clicking it opens no popover and asks nobody to upgrade', (await bob.page.locator('.collab-popover, #lock-room-toggle').count()) === 0 && JSON.stringify(await bob.page.evaluate(() => window.waylineUpgradeEvents)) === '[]');
+  await bob.page.waitForSelector('.collab-popover');
+  check('without billing, Share offers the link and Chaos (someone else is here), with no Pro lock row', (await bob.page.locator('#collab-copy-link-btn').count()) === 1 && (await bob.page.locator('#chaos-mode-btn').count()) === 1 && (await bob.page.locator('#lock-room-toggle').count()) === 0);
+  await bob.page.keyboard.press('Escape');
+  check('…and asks nobody to upgrade', (await bob.page.locator('.collab-popover').count()) === 0 && JSON.stringify(await bob.page.evaluate(() => window.waylineUpgradeEvents)) === '[]');
   check('…and does not lock the room', await isEditUi(bob));
   if (SHOT_DIR) await bob.page.screenshot({ path: `${SHOT_DIR}/share-guest-no-billing.png` });
 
@@ -188,7 +193,7 @@ async function accessSection(browser, alice, bob) {
   check('a viewer cannot add a waypoint by clicking the map', (await markers(bob)) === markersBefore && (await markers(alice)) === markersBefore);
   check('nor drag one, open its edit menu, undo, or drop a comment', (await bob.page.locator('.wp-menu, .comment-popover').count()) === 0);
   check('the server document is untouched by all of that', JSON.stringify(await exportDoc()) === before);
-  check('the page stayed connected and never reloaded its session', (await bob.page.locator('.sync-dot.connected').count()) === 1 && bob.sockets.length === 1, String(bob.sockets.length));
+  check('the page stayed connected and never reloaded its session', (await isConnected(bob)) && bob.sockets.length === 1, String(bob.sockets.length));
 
   check('viewing tools remain: fit route, zoom, export', (await bob.page.locator('#action-fit-btn').count()) === 1 && !(await bob.page.locator('#export-gpx-btn').isDisabled()));
   await bob.page.locator('#export-gpx-btn').click();
@@ -287,7 +292,7 @@ async function votingSection(alice, bob) {
   const lockedDoc = JSON.stringify(await exportDoc());
   await bob.page.locator(MAIN_PILL).click();
   check('a view-only guest\'s vote is counted and shown to everyone', await eventually(async () => (await pillCount(alice, MAIN_PILL)) === '2' && (await pillPressed(bob, MAIN_PILL)) === 'true', 'viewer vote'));
-  check('…without changing the document or reloading the session', JSON.stringify(await exportDoc()) === lockedDoc && (await bob.page.locator('.sync-dot.connected').count()) === 1 && (await isViewOnlyUi(bob)));
+  check('…without changing the document or reloading the session', JSON.stringify(await exportDoc()) === lockedDoc && (await isConnected(bob)) && (await isViewOnlyUi(bob)));
   check('owner unlocks', (await ownerApi('unlock')).status === 200);
   await eventually(() => isEditUi(bob), 'bob edit again');
 
@@ -323,8 +328,8 @@ async function main() {
       'both show the live "connected" status',
       await eventually(
         async () =>
-          (await alice.page.locator('.sync-dot.connected').count()) === 1 &&
-          (await bob.page.locator('.sync-dot.connected').count()) === 1,
+          (await isConnected(alice)) &&
+          (await isConnected(bob)),
         'connected dots'
       )
     );
@@ -337,7 +342,7 @@ async function main() {
         'avatars'
       )
     );
-    check('new room has the default title', (await alice.page.inputValue('#course-title-input')) === 'Untitled Course');
+    check('new room has the default title', (await alice.page.inputValue('#course-title-input')) === 'Untitled route');
 
     console.log('\nDrawing');
     await alice.page.locator('#mode-manual-btn').click(); // straight legs: no routing API needed

@@ -104,18 +104,18 @@ const HEX_SHA256 = /^[0-9a-f]{64}$/;
 const TICKET_ID = /^[A-Za-z0-9_-]{16,64}$/;
 
 const OWNER_DENIALS: Record<OwnerDenial, string> = {
-  not_owner: 'Only the room owner can do this.',
+  not_owner: 'Only the owner of this route can do this.',
   pro_required: 'Wayline Pro required',
-  creator_secret_required: 'Only the person who created this room can claim it.',
-  lock_to_claim: 'Lock the room to become its owner.',
+  creator_secret_required: 'Only the person who created this route can claim it.',
+  lock_to_claim: 'Limit editing to become the owner.',
   not_sole_editor:
-    'This room has no recorded creator. It can be claimed only by the one signed-in person who has edited it here.',
+    'This route has no recorded creator. It can be claimed only by the one signed-in person who has edited it here.',
 };
 
 const VOTING_DENIALS: Record<VotingDenial, string> = {
-  not_owner: 'Only the room owner can change voting.',
+  not_owner: 'Only the owner of this route can change voting.',
   pro_required: 'Wayline Pro required',
-  not_in_room: 'Open this room while signed in to change voting.',
+  not_in_room: 'Open this route while signed in to change voting.',
 };
 
 const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
@@ -471,7 +471,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     const existedBefore = this.isInitialized();
     if (!(await this.ensureInitialized(roomId))) {
       return Response.json(
-        { error: 'This room is still being migrated. Please retry shortly.', retryable: true },
+        { error: 'This route is still being migrated. Please retry shortly.', retryable: true },
         { status: 503, headers: { ...NO_STORE, 'Retry-After': '5' } }
       );
     }
@@ -495,7 +495,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     const peers = this.ctx.getWebSockets();
     if (peers.length >= MAX_ROOM_SOCKETS) {
       return Response.json(
-        { error: 'This room is full right now. Please try again shortly.', retryable: true },
+        { error: 'Too many people are on this route right now. Please try again shortly.', retryable: true },
         { status: 503, headers: { ...NO_STORE, 'Retry-After': '30' } }
       );
     }
@@ -584,7 +584,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
 
     if (!this.isInitialized()) {
       return Response.json(
-        { error: 'This room has not been opened yet.', code: 'room_not_found' },
+        { error: 'This route has not been opened yet.', code: 'room_not_found' },
         { status: 404, headers: NO_STORE }
       );
     }
@@ -625,7 +625,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
     // No await below: read, decide and write cannot interleave with another event.
     if (!this.isInitialized()) {
       return Response.json(
-        { error: 'This room has not been opened yet.', code: 'room_not_found' },
+        { error: 'This route has not been opened yet.', code: 'room_not_found' },
         { status: 404, headers: NO_STORE }
       );
     }
@@ -670,7 +670,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
       return;
     }
     if (!isVotableVariant(this.getRoom().doc, variantId)) {
-      this.sendError(ws, ERROR_VOTE_UNKNOWN_VARIANT, 'That route option no longer exists.', false);
+      this.sendError(ws, ERROR_VOTE_UNKNOWN_VARIANT, 'That alternative no longer exists.', false);
       this.sendVotes(ws, next);
       return;
     }
@@ -680,7 +680,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
       return;
     }
     if (result !== 'unchanged') {
-      this.sendError(ws, ERROR_VOTE_LIMIT, 'This room has reached its vote limit.', false);
+      this.sendError(ws, ERROR_VOTE_LIMIT, 'This route has reached its vote limit.', false);
     }
     this.sendVotes(ws, next);
   }
@@ -828,10 +828,10 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         return;
       case 'drop':
         if (action.reason === 'read-only') {
-          this.sendError(ws, ERROR_READ_ONLY, 'This room is view-only for you.', false);
+          this.sendError(ws, ERROR_READ_ONLY, 'This route is view-only for you.', false);
         } else if (action.reason === 'voting-disabled') {
           // A client that missed voting being turned off: tell it, and show it the current state.
-          this.sendError(ws, ERROR_VOTE_DISABLED, 'Voting is not turned on for this room.', false);
+          this.sendError(ws, ERROR_VOTE_DISABLED, 'Voting is not turned on for this route.', false);
           this.sendVotes(ws, attachment);
         }
         return;
@@ -866,7 +866,7 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
           this.noteHistoryWrite(attachment);
         }
         if (result === 'too-large') {
-          this.sendError(ws, ERROR_DOC_TOO_LARGE, 'This room has reached its size limit.', false);
+          this.sendError(ws, ERROR_DOC_TOO_LARGE, 'This route has reached its size limit.', false);
         } else if (result === 'invalid') {
           this.sendError(ws, ERROR_BAD_FRAME, 'Malformed document update.', false);
         }

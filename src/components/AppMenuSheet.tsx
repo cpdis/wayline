@@ -11,7 +11,6 @@ import {
   Plus,
   Search,
   Settings,
-  Sparkles,
   Timer,
 } from 'lucide-react';
 import type { DistanceUnit } from '../types/route';
@@ -19,6 +18,7 @@ import { DEFAULT_LIBRARY_FILTER, filterSavedRoutes, type SavedRouteSummary } fro
 import { formatDistance, formatElevation } from '../lib/geo';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { openUpgrade, useBilling } from '../lib/entitlements';
+import { displayTitle } from '../lib/routeTitle';
 import { describePlan } from '../lib/planCopy';
 import { AvatarFace } from './AvatarFace';
 import { RouteRowMenu } from './RouteRowMenu';
@@ -155,11 +155,10 @@ export const AppMenuSheet = memo(function AppMenuSheet({
 
   const visible = matches.slice(0, RECENT_LIMIT);
   const plan = billing.billingAvailable && !billing.loading ? describePlan(billing) : null;
-  const PRO_PREFIX = 'Wayline Pro · ';
   const planLine = !plan
     ? null
-    : plan.title.startsWith(PRO_PREFIX)
-      ? `${plan.title.slice(PRO_PREFIX.length)}${plan.badge === 'Active' ? '' : ` (${plan.badge})`}`
+    : billing.planCode !== 'free' && plan.badge !== 'Ended'
+      ? `Pro${plan.badge === 'Active' ? '' : ` (${plan.badge})`}`
       : 'Free plan';
   const showDuplicate =
     Boolean(onDuplicateRoute) && (!DUPLICATE_IS_PRO || billing.isPro || billing.billingAvailable);
@@ -193,7 +192,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
         }
       >
         <div className="app-menu-section-head">
-          <span id="menu-recent-head">Recent runs</span>
+          <span id="menu-recent-head">Recent routes</span>
           <span className="app-menu-head-actions">
           {onImportFile && (
             <>
@@ -279,19 +278,20 @@ export const AppMenuSheet = memo(function AppMenuSheet({
                     </span>
                     <span className="app-menu-route-text">
                       <span className="app-menu-route-title">
-                        <span className="app-menu-route-title-text">{r.title}</span>
+                        <span className="app-menu-route-title-text">{displayTitle(r.title)}</span>
                         {isCurrent && <span className="app-menu-current-badge">Current</span>}
                       </span>
-                      <span className="app-menu-route-meta mono">
-                        {formatDistance(r.distanceMeters, unit)} · ↗ {formatElevation(r.ascentMeters, unit)}
-                        {r.updatedAt ? ` · ${formatRelativeTime(r.updatedAt)}` : ''}
+                      <span className="app-menu-route-meta spaced-row">
+                        <span>{formatDistance(r.distanceMeters, unit)}</span>
+                        <span>↗ {formatElevation(r.ascentMeters, unit)}</span>
+                        {r.updatedAt && <span>{formatRelativeTime(r.updatedAt)}</span>}
                       </span>
                     </span>
                   </button>
                   {onRemoveRoute && (
                     <RouteRowMenu
                       roomId={r.roomId}
-                      title={r.title}
+                      title={displayTitle(r.title)}
                       onRemove={onRemoveRoute}
                       onNotify={onNotify ?? (() => {})}
                       onDuplicate={showDuplicate ? () => handleDuplicate(r.roomId) : undefined}
@@ -311,9 +311,9 @@ export const AppMenuSheet = memo(function AppMenuSheet({
             type="button"
             className="app-menu-link"
             onClick={then(onOpenRoutes)}
-            title="Open the full route library"
+            title="Open My routes"
           >
-            <span>More routes ({routes.length})</span>
+            <span>All routes ({routes.length})</span>
             <ChevronRight size={15} />
           </button>
         )}
@@ -327,18 +327,18 @@ export const AppMenuSheet = memo(function AppMenuSheet({
               onClick={then(() => setHeatmapPanelOpen(true))}
             >
               <Flame size={15} />
-              <span>Heatmap of your runs</span>
+              <span>Heatmap</span>
             </button>
             <button
               id="menu-pace-card-btn"
               type="button"
               className="app-menu-item"
               disabled={billing.isPro && !hasRoute}
-              title={billing.isPro && !hasRoute ? 'Draw a route first' : 'Splits and stop ETAs to print or save'}
+              title={billing.isPro && !hasRoute ? 'Draw a route first' : 'Splits and arrival times'}
               onClick={then(() => window.dispatchEvent(new Event(OPEN_PACE_CARD_EVENT)))}
             >
               <Timer size={15} />
-              <span>Race-day pace card</span>
+              <span>Pace card</span>
               {!billing.isPro && <span className="pro-badge">Pro</span>}
             </button>
           </div>
@@ -353,8 +353,8 @@ export const AppMenuSheet = memo(function AppMenuSheet({
               <span className="app-menu-profile-name">{profileName}</span>
               <span className="field-hint app-menu-profile-sub">
                 {userEmail ?? 'Routes are saved in this browser'}
-                {planLine && userEmail ? ` · ${planLine}` : ''}
               </span>
+              {planLine && userEmail && <span className="field-hint app-menu-profile-sub">{planLine}</span>}
             </span>
           </div>
 
@@ -375,7 +375,7 @@ export const AppMenuSheet = memo(function AppMenuSheet({
               className="app-menu-item"
               onClick={then(() => openUpgrade())}
             >
-              {plan.action === 'manage' ? <CreditCard size={15} /> : <Sparkles size={15} />}
+              <CreditCard size={15} />
               <span>{plan.action === 'manage' ? 'Manage subscription' : 'Upgrade to Pro'}</span>
             </button>
           )}

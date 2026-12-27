@@ -48,7 +48,7 @@ const KEEPS_EVERYTHING =
 
 export function describePlan(billing: BillingState): PlanSummary {
   const offer = billing.activeOffer;
-  const offerLabel = offer ? `Upgrade · ${formatOfferPrice(offer.priceUsd)} USD/year` : 'Upgrade';
+  const offerLabel = offer ? `Upgrade for ${formatOfferPrice(offer.priceUsd)} USD a year` : 'Upgrade';
 
   if (!billing.signedIn) {
     return {
@@ -71,7 +71,7 @@ export function describePlan(billing: BillingState): PlanSummary {
       return {
         tone: 'warn',
         badge: 'Cancelled',
-        title: `Wayline Pro · ${planName}`,
+        title: 'Wayline Pro',
         detail: `Your plan is cancelled and stays active${until ? ` until ${until}` : ' until the end of the period you paid for'}. ${KEEPS_EVERYTHING} You can resume before then to keep your price.`,
         short: untilShort ? `Active until ${untilShort}` : 'Active until the period ends',
         action: 'manage',
@@ -82,7 +82,7 @@ export function describePlan(billing: BillingState): PlanSummary {
       return {
         tone: 'warn',
         badge: 'Payment due',
-        title: `Wayline Pro · ${planName}`,
+        title: 'Wayline Pro',
         detail:
           'Your renewal payment did not go through. Pro stays on for a few days while it is retried. Update your payment method to keep it.',
         short: 'Renewal payment needs attention',
@@ -95,11 +95,11 @@ export function describePlan(billing: BillingState): PlanSummary {
     return {
       tone: 'ok',
       badge: billing.status === 'on_trial' ? 'Trial' : 'Active',
-      title: `Wayline Pro · ${planName}`,
+      title: 'Wayline Pro',
       detail: `${renews ? `Renews on ${renews}.` : 'Renews yearly.'}${
         billing.planCode === 'founding_999' ? ' Your Founding member price is kept at every renewal.' : ''
       }`,
-      short: `${planName}${renewsShort ? ` · renews ${renewsShort}` : ''}`,
+      short: renewsShort ? `${planName}, renews ${renewsShort}` : planName,
       action: 'manage',
       actionLabel: 'Manage subscription',
     };
@@ -111,12 +111,12 @@ export function describePlan(billing: BillingState): PlanSummary {
     return {
       tone: 'warn',
       badge: billing.status === 'paused' ? 'Paused' : 'Payment due',
-      title: `Wayline Pro · ${planName}`,
+      title: 'Wayline Pro',
       detail:
         billing.status === 'paused'
           ? `Your plan is paused, so Pro features are off for now. ${KEEPS_EVERYTHING} Resume it any time.`
           : `Your renewal payment did not go through, so Pro features are off for now. ${KEEPS_EVERYTHING} Update your payment method to switch them back on.`,
-      short: billing.status === 'paused' ? 'Paused · your routes are kept' : 'Payment due · your routes are kept',
+      short: billing.status === 'paused' ? 'Paused. Your routes are kept' : 'Payment due. Your routes are kept',
       action: 'manage',
       actionLabel: billing.status === 'paused' ? 'Manage subscription' : 'Update payment method',
     };
@@ -129,9 +129,9 @@ export function describePlan(billing: BillingState): PlanSummary {
       badge: 'Ended',
       title: 'Your Wayline Pro plan has ended',
       detail: `${ended ? `It ended on ${ended}. ` : ''}${KEEPS_EVERYTHING} New routes sync up to the free limit until you renew.`,
-      short: 'Plan ended · your routes are kept',
+      short: 'Plan ended. Your routes are kept',
       action: 'upgrade',
-      actionLabel: offer ? `Renew · ${formatOfferPrice(offer.priceUsd)} USD/year` : 'Renew',
+      actionLabel: offer ? `Renew for ${formatOfferPrice(offer.priceUsd)} USD a year` : 'Renew',
     };
   }
 
@@ -142,7 +142,7 @@ export function describePlan(billing: BillingState): PlanSummary {
     detail: `Planning together, GPX export and Send to Garmin are free. ${
       billing.savedRouteLimit === null ? '' : `Up to ${billing.savedRouteLimit} routes sync to your account.`
     }`.trim(),
-    short: billing.savedRouteLimit === null ? 'Free plan' : `Free plan · sync up to ${billing.savedRouteLimit} routes`,
+    short: billing.savedRouteLimit === null ? 'Free plan' : `Free plan, syncs up to ${billing.savedRouteLimit} routes`,
     action: 'upgrade',
     actionLabel: offerLabel,
   };
@@ -150,16 +150,16 @@ export function describePlan(billing: BillingState): PlanSummary {
 
 /** Why the prompt opened, when a Pro-only control triggered it. */
 export const FEATURE_PROMPTS: Record<ProFeature, string> = {
-  'view-only-links': 'View-only links and room locking are part of Wayline Pro.',
+  'view-only-links': 'View-only links and choosing who can edit are part of Wayline Pro.',
   'route-library': 'Unlimited saved routes with folders, tags and search are part of Wayline Pro.',
-  'route-import': 'Importing GPX, FIT and TCX files (as a variant, joined to your route, or from a new start) is part of Wayline Pro.',
+  'route-import': 'Importing GPX, FIT and TCX files is part of Wayline Pro.',
   'garmin-sync': 'Keeping Garmin connected across your devices is part of Wayline Pro. Send to Garmin itself stays free.',
-  'poi-overlay': 'The water, toilet and cafe overlay is part of Wayline Pro.',
-  'route-coloring': 'Gradient route colouring is part of Wayline Pro.',
-  'pace-card': 'Race-day pace and aid-station ETA cards are part of Wayline Pro.',
-  voting: 'Turning on variant voting for a room is part of Wayline Pro. Everyone in the room can vote for free.',
-  heatmaps: 'Personal and crew heatmaps are part of Wayline Pro.',
-  'loop-generator': 'The smart loop generator is part of Wayline Pro.',
+  'poi-overlay': 'Water, toilets and cafes on the map are part of Wayline Pro.',
+  'route-coloring': 'Colouring the route by gradient is part of Wayline Pro.',
+  'pace-card': 'Pace cards are part of Wayline Pro.',
+  voting: 'Turning on voting is part of Wayline Pro. Everyone on the route can vote for free.',
+  heatmaps: 'Personal and group heatmaps are part of Wayline Pro.',
+  'loop-generator': 'Generating loops is part of Wayline Pro.',
 };
 
 export interface ProFeatureLine {
@@ -172,11 +172,11 @@ export interface ProFeatureLine {
   features: readonly ProFeature[];
 }
 
-export type ProFeatureGroup = 'Plan routes' | 'Plan together' | 'Your routes, everywhere' | 'On the map';
+export type ProFeatureGroup = 'Plan routes' | 'Plan together' | 'Your routes' | 'On the map';
 export const PRO_FEATURE_GROUPS: readonly ProFeatureGroup[] = [
   'Plan routes',
   'Plan together',
-  'Your routes, everywhere',
+  'Your routes',
   'On the map',
 ];
 
@@ -187,72 +187,56 @@ export const PRO_FEATURE_GROUPS: readonly ProFeatureGroup[] = [
  */
 export const PRO_FEATURES: readonly ProFeatureLine[] = [
   {
-    text: 'Smart loop generator: three routed loops from any start',
+    text: 'Loops of any distance, from any start',
     comingSoon: false,
     group: 'Plan routes',
     features: ['loop-generator'],
   },
   {
-    text: 'GPX, FIT and TCX import: remix it, keep the exact trace, or add it to the end of your route',
+    text: 'GPX, FIT and TCX import',
     comingSoon: false,
     group: 'Plan routes',
     features: ['route-import'],
   },
-  { text: 'Race-day pace and aid-station ETA cards', comingSoon: false, group: 'Plan routes', features: ['pace-card'] },
-  { text: 'Personal and crew heatmaps', comingSoon: false, group: 'Plan routes', features: ['heatmaps'] },
+  { text: 'Pace cards with splits and arrival times', comingSoon: false, group: 'Plan routes', features: ['pace-card'] },
+  { text: 'Personal and group heatmaps', comingSoon: false, group: 'Plan routes', features: ['heatmaps'] },
   {
-    text: 'View-only share links, room locking and co-edit invites',
+    text: 'View-only links and edit invites',
     comingSoon: false,
     group: 'Plan together',
     features: ['view-only-links'],
   },
-  { text: 'Variant voting for your group', comingSoon: false, group: 'Plan together', features: ['voting'] },
+  { text: 'Voting on alternatives', comingSoon: false, group: 'Plan together', features: ['voting'] },
   {
-    text: 'Unlimited saved routes with folders, tags, search and duplicate',
+    text: 'Unlimited saved routes, folders and tags',
     comingSoon: false,
-    group: 'Your routes, everywhere',
+    group: 'Your routes',
     features: ['route-library'],
   },
   {
-    text: 'Garmin connected once, on all your devices (Send to Garmin stays free)',
+    text: 'Garmin connected on all your devices',
     comingSoon: false,
-    group: 'Your routes, everywhere',
+    group: 'Your routes',
     features: ['garmin-sync'],
   },
-  { text: 'Water fountain, toilet and cafe map overlay', comingSoon: false, group: 'On the map', features: ['poi-overlay'] },
-  { text: 'Gradient route colouring', comingSoon: false, group: 'On the map', features: ['route-coloring'] },
+  { text: 'Water, toilets and cafes on the map', comingSoon: false, group: 'On the map', features: ['poi-overlay'] },
+  { text: 'Route coloured by gradient', comingSoon: false, group: 'On the map', features: ['route-coloring'] },
 ];
-
-/** Headline of the Pro dialog, chosen by the control that opened it. */
-export const FEATURE_HEADLINES: Record<ProFeature, string> = {
-  'view-only-links': 'Share a route people can look at but not change',
-  'route-library': 'Keep every route, in folders you can search',
-  'route-import': 'Bring in routes from Garmin, Strava and other apps',
-  'garmin-sync': 'Connect Garmin once, send from any device',
-  'poi-overlay': 'See water, toilets and cafes along the way',
-  'route-coloring': 'See where it gets steep at a glance',
-  'pace-card': 'Race-day pace and aid-station ETAs on one card',
-  voting: 'Let your group vote on the route',
-  heatmaps: 'See where you have already run',
-  'loop-generator': 'Three routed loops from any start',
-};
-
-export const DEFAULT_PRO_HEADLINE = 'Plan more routes, and take them further';
 
 /** The four lines the Pro dialog shows up front; the rest fold into "See all". */
 const HIGHLIGHT_ORDER: readonly ProFeature[] = ['route-library', 'route-import', 'pace-card', 'view-only-links'];
 
 const SHORT_LINES: Record<ProFeature, string> = {
-  'route-library': 'Unlimited routes, with folders, tags and search',
-  'route-import': 'Import GPX, FIT and TCX files',
-  'pace-card': 'Race-day pace cards and heatmaps',
-  heatmaps: 'Personal and crew heatmaps',
-  'view-only-links': 'View-only links and group voting',
-  voting: 'Group voting on route options',
+  'route-library': 'Unlimited routes, folders and tags',
+  'route-import': 'GPX, FIT and TCX import',
+  'pace-card': 'Pace cards and heatmaps',
+  heatmaps: 'Personal and group heatmaps',
+  'view-only-links': 'View-only links and voting',
+  voting: 'Voting on alternatives',
   'garmin-sync': 'Garmin connected on all your devices',
-  'poi-overlay': 'Water, toilet and cafe overlay',
-  'route-coloring': 'Gradient route colouring',
-  'loop-generator': 'Smart loop generator',
+  'poi-overlay': 'Water, toilets and cafes on the map',
+  'route-coloring': 'Route coloured by gradient',
+  'loop-generator': 'Loops from any start',
 };
 
 /** Up to four short benefit lines, the triggering feature first. */

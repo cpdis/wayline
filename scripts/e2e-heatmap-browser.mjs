@@ -452,12 +452,12 @@ try {
   };
 
   console.log('\nLauncher and panel');
-  check('launcher is shown for a billing-enabled host', await eventually(() => page.locator('#heatmap-open-btn').isVisible(), 'launcher'));
+  await page.click('#layers-btn');
+  check('heatmap is in Layers for a billing-enabled host', await eventually(() => page.locator('#heatmap-open-btn').isVisible(), 'launcher'));
   await captureMap(page);
   await page.click('#heatmap-open-btn');
   await page.waitForSelector('#heatmap-panel');
-  check('panel opens with an empty heatmap', await eventually(async () => /no activities|0 activities|nothing/i.test(await page.locator('#heatmap-count').innerText()), 'empty count'),
-    (await page.locator('#heatmap-count').innerText()).replace(/\s+/g, ' '));
+  check('panel opens with an empty heatmap', await eventually(() => page.locator('#heatmap-add-zone').isVisible(), 'panel body') && (await page.locator('#heatmap-count').count()) === 0);
   check('no upgrade prompt for a Pro account', (await page.locator('#heatmap-upgrade-btn').count()) === 0);
   check('Garmin auto-sync section is absent while the server flag is off', (await page.locator('#heatmap-garmin-sync').count()) === 0);
   if (SHOT_DIR) await page.screenshot({ path: join(SHOT_DIR, 'heatmap-desktop-empty.png') });
@@ -664,8 +664,8 @@ try {
   check('fewer than three sharers is called out', await eventually(() => page.locator('#heatmap-crew-few').isVisible(), 'few-sharers note'),
     (await page.locator('#heatmap-crew-few').innerText().catch(() => '')).replace(/\s+/g, ' '));
   const panelText = (await page.locator('#heatmap-panel').innerText()).toLowerCase();
-  check('crew copy says "shared with people in this room" and never claims anonymity',
-    panelText.includes('people in this room') && panelText.includes('not anonymous') && !/(?<!not )anonym/.test(panelText));
+  check('group copy says people may recognise you and never claims anonymity',
+    panelText.includes('they may recognise you') && !panelText.includes('anonym'));
   await page.locator('#heatmap-panel').evaluate((el) => el.querySelector('.heatmap-body, .heatmap-panel-body')?.scrollTo(0, 0));
   if (SHOT_DIR) await page.screenshot({ path: join(SHOT_DIR, 'heatmap-desktop-crew.png') });
 
@@ -701,6 +701,7 @@ try {
   console.log('\nPhone');
   const phoneFake = makeFakeSupabase();
   const phone = await openPage(browser, { width: 390, height: 844 }, phoneFake, crewBody);
+  await phone.page.click('#layers-btn');
   await eventually(() => phone.page.locator('#heatmap-open-btn').isVisible(), 'launcher');
   if (SHOT_DIR) await phone.page.screenshot({ path: join(SHOT_DIR, 'heatmap-phone-closed.png') });
   await phone.page.click('#heatmap-open-btn');
@@ -722,7 +723,8 @@ try {
   const lapsedFake = makeFakeSupabase();
   for (const row of rows) lapsedFake.db.tracks.set(`${row.user_id}|${row.source}|${row.external_activity_id}`, row);
   const lapsed = await openPage(browser, { width: 1280, height: 800 }, lapsedFake, crewBody, 'lapsed');
-  check('launcher is still shown', await eventually(() => lapsed.page.locator('#heatmap-open-btn').isVisible(), 'launcher'));
+  await lapsed.page.click('#layers-btn');
+  check('heatmap is still in Layers', await eventually(() => lapsed.page.locator('#heatmap-open-btn').isVisible(), 'launcher'));
   await lapsed.page.click('#heatmap-open-btn');
   check('stored tracks are still listed', await eventually(async () => (await lapsed.page.locator('#heatmap-count').innerText()).replace(/[,.\s]/g, '').includes(String(TRACK_COUNT)), 'count'),
     (await lapsed.page.locator('#heatmap-count').innerText()).replace(/\s+/g, ' '));
@@ -744,7 +746,8 @@ try {
   console.log('\nHost without billing');
   const noBilling = await openPage(browser, { width: 1280, height: 800 }, makeFakeSupabase(), crewBody, 'none');
   await noBilling.page.waitForTimeout(3000);
-  check('no heatmap launcher at all', (await noBilling.page.locator('#heatmap-open-btn').count()) === 0);
+  await noBilling.page.click('#layers-btn');
+  check('no heatmap in Layers', (await noBilling.page.locator('#heatmap-open-btn').count()) === 0);
   await noBilling.context.close();
 } catch (err) {
   console.error(err);

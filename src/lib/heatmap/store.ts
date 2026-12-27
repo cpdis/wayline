@@ -571,7 +571,7 @@ export async function deleteAllHeatmapData(): Promise<boolean> {
       showCrew: false,
       garmin: { ...state.garmin, enabled: false },
       deleting: false,
-      notice: 'Your heatmap tracks, privacy zones and room shares were deleted.',
+      notice: 'Your heatmap tracks, privacy zones and shares were deleted.',
     };
     for (const listener of listeners) listener();
     savePrefs();
@@ -609,7 +609,7 @@ export async function setSharingInRoom(on: boolean): Promise<void> {
       notice: error.message.includes('pro_required')
         ? 'Sharing a heatmap needs Wayline Pro.'
         : error.message.includes('heatmap_share_limit_reached')
-          ? 'Your heatmap is already shared in the maximum number of rooms. Stop sharing in one first.'
+          ? 'Your heatmap is shared on the most routes allowed. Stop sharing on one first.'
           : 'Could not change sharing. Please try again.',
     });
     return;

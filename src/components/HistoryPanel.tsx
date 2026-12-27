@@ -65,7 +65,7 @@ export function describeSummary(s: RouteVersionSummary, unit: DistanceUnit): str
   }
   if (s.prefsChanged) parts.push('Routing preferences changed');
   if (s.titleChanged) parts.push('Renamed');
-  return parts.join(' · ') || 'No visible change';
+  return parts.join(', ') || 'No visible change';
 }
 
 function versionTitle(v: RouteVersionInfo): string {
@@ -221,7 +221,6 @@ export function HistoryPanel({
     <section className="loop-panel history-panel" role="dialog" aria-label="Route history" id="history-panel">
       <header className="loop-panel-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <History size={16} style={{ color: 'var(--accent)' }} />
           <h2>History</h2>
         </div>
         <button type="button" className="hud-btn icon-only" onClick={onClose} aria-label="Close history">
@@ -248,11 +247,11 @@ export function HistoryPanel({
           <div className="history-legend">
             <span className="history-legend-item">
               <i style={{ background: HISTORY_ADDED_COLOR }} />
-              Only in the current route · {formatDistance(diff.addedMeters, unit)}
+              Only in the current route: {formatDistance(diff.addedMeters, unit)}
             </span>
             <span className="history-legend-item">
               <i className="dashed" style={{ borderColor: HISTORY_REMOVED_COLOR }} />
-              Only in this version · {formatDistance(diff.removedMeters, unit)}
+              Only in this version: {formatDistance(diff.removedMeters, unit)}
             </span>
           </div>
           <div className="history-preview-actions">
@@ -318,7 +317,7 @@ export function HistoryPanel({
                     </span>
                     <span className="history-row-summary">
                       {v.kind === 'baseline'
-                        ? `${formatDistance(v.summary.distanceM, unit)} · ${plural(v.summary.points, 'point')}`
+                        ? `${formatDistance(v.summary.distanceM, unit)}, ${plural(v.summary.points, 'point')}`
                         : describeSummary(v.summary, unit)}
                     </span>
                   </span>
