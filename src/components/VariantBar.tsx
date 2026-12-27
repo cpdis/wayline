@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useVotingAvailable, VotingControls } from './VotingControls';
 import {
@@ -14,12 +15,10 @@ import {
   Mountain,
   MousePointer2,
   Navigation,
-  Plus,
   Trash2,
   Trees,
   ThumbsUp,
   Wand2,
-  Zap,
 } from 'lucide-react';
 import type {
   ActiveTool,
@@ -39,6 +38,7 @@ import {
   useRoomActions,
   useRoomDocument,
 } from '../sync/RoomContext';
+import { useCompactLayout } from '../lib/useCompactLayout';
 import { ViewOnlyBadge } from './SharePopover';
 import { VotePill } from './VotePill';
 
@@ -61,6 +61,8 @@ interface VariantBarProps {
     onEdit: () => void;
     onDone: () => void;
   } | null;
+  /** Where Alternative and Spice go on wide screens: beside the drawing tools in the top bar. */
+  toolsSlot: HTMLElement | null;
 }
 
 function summarizeSegments(segments: RouteSegment[] | undefined): {
@@ -93,6 +95,7 @@ export const VariantBar = memo(function VariantBar({
   isRouting,
   onNotify,
   viewFirst = null,
+  toolsSlot,
 }: VariantBarProps) {
   const { meta, waypoints, mainWaypoints, variants, activeVariantId, activeVariant, role, voting } =
     useRoomDocument();
@@ -121,9 +124,11 @@ export const VariantBar = memo(function VariantBar({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const spiceAbortRef = useRef<AbortController | null>(null);
 
+  const compact = useCompactLayout();
+
   // Desktop: centre the Spice / Vote popover under the button that opened it (clamped to
   // the screen). Phones centre it on the screen in CSS instead.
-  const [popX, setPopX] = useState<number | null>(null);
+  const [popAt, setPopAt] = useState<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
     if (openMenu !== 'spice' && openMenu !== 'vote') return;
     const wrap = wrapRef.current;
@@ -136,10 +141,12 @@ export const VariantBar = memo(function VariantBar({
       Math.max(b.left + b.width / 2, half + 12),
       window.innerWidth - half - 12,
     );
-    setPopX(Math.round(centre - w.left));
+    setPopAt({ x: Math.round(centre - w.left), y: Math.round(b.bottom - w.top) });
   }, [openMenu]);
   const popStyle =
-    popX === null ? undefined : ({ '--pop-x': `${popX}px` } as CSSProperties);
+    popAt === null
+      ? undefined
+      : ({ '--pop-x': `${popAt.x}px`, '--pop-y': `${popAt.y}px` } as CSSProperties);
 
   const spiceOpen = openMenu === 'spice';
   const modeOpen = openMenu === 'mode';
@@ -155,7 +162,10 @@ export const VariantBar = memo(function VariantBar({
   useEffect(() => {
     if (openMenu === 'none') return;
     const onPointerDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      // The Spice button can sit in the top bar, outside this wrapper; its own click closes the menu.
+      if (document.getElementById('spice-menu-btn')?.contains(target)) return;
+      if (wrapRef.current && !wrapRef.current.contains(target)) {
         setOpenMenu('none');
       }
     };
@@ -209,16 +219,6 @@ export const VariantBar = memo(function VariantBar({
   const handleBlankBranch = () => {
     createVariant([]);
     onNotify('Added an empty alternative');
-  };
-
-  const handleToggleChaos = () => {
-    const next = !meta.chaosMode;
-    setChaosMode(next);
-    onNotify(
-      next
-        ? 'Chaos is on. Everyone draws on Main together.'
-        : 'Chaos is off'
-    );
   };
 
   const handleTogglePreferLaneways = () => {
@@ -340,8 +340,43 @@ export const VariantBar = memo(function VariantBar({
 
   const isMainActive = activeVariantId === MAIN_VARIANT_ID;
 
+  const canCopyRoute = mainWaypoints.length > 0 || activeVariant !== null;
+  const routeTools = (
+    <>
+      <button
+        id="branch-variant-btn"
+        type="button"
+        className="hud-btn"
+        onClick={canCopyRoute ? handleBranch : handleBlankBranch}
+        title={canCopyRoute ? 'Copy this route as an alternative' : 'Add an empty alternative'}
+        aria-label="Add an alternative"
+      >
+        <GitBranch size={15} />
+        <span className="hide-tight">Alternative</span>
+      </button>
+      <button
+        id="spice-menu-btn"
+        type="button"
+        className={`hud-btn spice-btn ${spiceOpen ? 'open' : ''} ${hasRoutingTuning ? 'has-active' : ''}`}
+        aria-expanded={spiceOpen}
+        aria-haspopup="menu"
+        aria-label="Spice"
+        onClick={() => setOpenMenu((m) => (m === 'spice' ? 'none' : 'spice'))}
+        title="Routing preferences and ready-made alternatives"
+      >
+        {spicingMode ? <Loader2 size={15} className="spin-icon" /> : <Wand2 size={15} />}
+        <span className={compact ? undefined : 'hide-tight'}>Spice</span>
+        {hasRoutingTuning && <span className="spice-active-dot" aria-hidden="true" />}
+      </button>
+    </>
+  );
+  // Wide screens: a second row only when there is something to choose between.
+  const showBar = compact || variants.length > 0 || Boolean(canEdit && viewFirst);
+
   return (
     <div className="variant-bar-wrap" ref={wrapRef}>
+      {!compact && canEdit && toolsSlot && createPortal(routeTools, toolsSlot)}
+      {showBar && (
       <div className="hud-pill variant-bar" role="tablist" aria-label="Route tools and alternatives">
         {canEdit && viewFirst && (
           <>
@@ -541,29 +576,9 @@ export const VariantBar = memo(function VariantBar({
           </>
         )}
 
-        {canEdit && (
+        {canEdit && (compact || (votingAvailable && variants.length > 0)) && (
           <>
             <div className="hud-divider" />
-
-            {/* Create branch from current route (or blank when Main is empty) */}
-            <button
-              id="branch-variant-btn"
-              type="button"
-              className="hud-btn variant-action-btn"
-              onClick={mainWaypoints.length > 0 || activeVariant ? handleBranch : handleBlankBranch}
-              title={
-                mainWaypoints.length > 0 || activeVariant
-                  ? 'Copy this route as an alternative'
-                  : 'Add an empty alternative'
-              }
-            >
-              {mainWaypoints.length > 0 || activeVariant ? (
-                <GitBranch size={13.5} />
-              ) : (
-                <Plus size={13.5} />
-              )}
-              <span className="hide-xs">Alternative</span>
-            </button>
 
             {/* Voting on the options lives with the options (it used to be in Share). */}
             {votingAvailable && variants.length > 0 && (
@@ -581,45 +596,13 @@ export const VariantBar = memo(function VariantBar({
               </button>
             )}
 
-            {/* Serendipity, Road Tuning & Route Spicers popover trigger */}
-            <button
-              id="spice-menu-btn"
-              type="button"
-              className={`hud-btn spice-btn ${spiceOpen ? 'open' : ''} ${hasRoutingTuning ? 'has-active' : ''}`}
-              aria-expanded={spiceOpen}
-              aria-haspopup="menu"
-              onClick={() => setOpenMenu((m) => (m === 'spice' ? 'none' : 'spice'))}
-              title="Routing preferences and ready-made alternatives"
-            >
-              {spicingMode ? (
-                <Loader2 size={13.5} className="spin-icon" />
-              ) : (
-                <Wand2 size={13.5} />
-              )}
-              <span>Spice</span>
-              {hasRoutingTuning && <span className="spice-active-dot" aria-hidden="true" />}
-            </button>
-
-            {/* Chaos Mode toggle (desktop inline; also accessible inside Mobile Mode menu) */}
-            <button
-              id="chaos-mode-btn"
-              type="button"
-              className={`hud-btn chaos-btn hide-xs ${meta.chaosMode ? 'active' : ''}`}
-              onClick={handleToggleChaos}
-              title={
-                meta.chaosMode
-                  ? 'Turn Chaos off'
-                  : 'Everyone draws on Main together'
-              }
-            >
-              <Zap size={13.5} />
-              <span>Chaos</span>
-            </button>
+            {compact && routeTools}
           </>
         )}
         {/* Phones have no centre toolbar, so the marker lives here instead */}
         {!canEdit && <ViewOnlyBadge className="show-mobile-stack" />}
       </div>
+      )}
 
       {/* Mobile unified Mode / Sport / Tool popover */}
       {modeOpen && (
@@ -631,21 +614,21 @@ export const VariantBar = memo(function VariantBar({
             <div className="segmented mobile-mode-seg" role="group" aria-label="Routing mode">
               <button
                 type="button"
-                className={`seg-item ${activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active-accent' : ''}`}
+                className={`seg-item ${activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active' : ''}`}
                 onClick={() => handleSelectMode('trail')}
               >
                 <span>Trail</span>
               </button>
               <button
                 type="button"
-                className={`seg-item ${activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active-accent' : ''}`}
+                className={`seg-item ${activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active' : ''}`}
                 onClick={() => handleSelectMode('direct')}
               >
                 <span>Direct</span>
               </button>
               <button
                 type="button"
-                className={`seg-item ${activeTool === 'draw' && meta.defaultMode === 'manual' ? 'active-accent' : ''}`}
+                className={`seg-item ${activeTool === 'draw' && meta.defaultMode === 'manual' ? 'active' : ''}`}
                 onClick={() => handleSelectMode('manual')}
               >
                 <span>Manual</span>
@@ -699,23 +682,6 @@ export const VariantBar = memo(function VariantBar({
             </div>
           </div>
 
-          <div className="spice-divider" />
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={meta.chaosMode}
-            className={`spice-toggle-row ${meta.chaosMode ? 'on' : ''}`}
-            onClick={handleToggleChaos}
-          >
-            <div className="spice-toggle-copy">
-              <div className="spice-toggle-title">Chaos</div>
-              <div className="spice-toggle-sub">Everyone draws on Main together</div>
-            </div>
-            <span className={`spice-switch ${meta.chaosMode ? 'on' : ''}`} aria-hidden="true">
-              <span className="spice-switch-thumb" />
-            </span>
-          </button>
         </div>
       )}
 

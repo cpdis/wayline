@@ -260,13 +260,14 @@ async function proDesktop(browser) {
   await sleep(800);
   const mainBefore = JSON.stringify((await roomDoc(page, room)).waypoints);
 
-  check('the loop generator entry is in the tools area', (await page.locator('#loop-generator-btn').count()) === 1);
+  await page.locator('#action-more-btn').click();
+  check('the loop generator entry is in the More menu', (await page.locator('#loop-generator-btn').count()) === 1);
   await page.locator('#loop-generator-btn').click();
   await page.waitForSelector('#loop-generator-panel');
   check('the start defaults to the route start', (await page.locator('.loop-start-seg .seg-item.active').innerText()).includes('Route start'));
   check('a start marker is shown', (await page.locator('.loop-start-marker').count()) === 1);
   check('distance defaults to 10 km for running', (await page.locator('#loop-distance-input').inputValue()) === '10');
-  check('five preference chips', (await page.locator('.loop-chip').count()) === 5);
+  check('five preference chips', (await page.locator('.loop-pref-groups [id^=loop-pref-]').count()) === 5);
 
   // Tap-the-map start: must not add a waypoint.
   await page.locator('#loop-pick-start-btn').click();
@@ -288,9 +289,7 @@ async function proDesktop(browser) {
   const generationCalls = log.route.length - routeBefore;
   check(`generation stayed inside the call bound (${generationCalls} /api/route calls, bound 9)`, generationCalls > 0 && generationCalls <= 9);
   check('the fake forced one rescale per loop (exactly 6 calls)', generationCalls === 6, String(generationCalls));
-  const badges = await page.locator('[data-testid=loop-tolerance]').allInnerTexts();
-  const okBadges = await page.locator('[data-testid=loop-tolerance].ok').count();
-  check('all three are within tolerance (and say how far off the target they are)', badges.length === 3 && okBadges === 3 && badges.every((b) => b === 'On target' || / vs /.test(b)), badges.join('|'));
+  check('all three are within tolerance (only a missed target is labelled)', (await page.locator('[data-testid=loop-card-name]').count()) === 3 && (await page.locator('[data-testid=loop-tolerance]').count()) === 0);
   const names = await page.locator('[data-testid=loop-card-name]').allInnerTexts();
   check('names are compass + kind + distance', names.length === 3 && names.every((n) => /^(North|Northeast|East|Southeast|South|Southwest|West|Northwest) Trail Loop \d+\.\d km$/.test(n)), names.join('|'));
   check('names are distinct', new Set(names).size === 3);
@@ -303,6 +302,7 @@ async function proDesktop(browser) {
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/desktop-results-hover.png` });
 
   // Basemap switch reloads the style; the preview must survive (no page errors, panel intact).
+  await page.locator('#layers-btn').click();
   await page.locator('#basemap-topo-btn').click();
   await sleep(1200);
   await page.locator('#basemap-outdoors-btn').click();
@@ -345,10 +345,10 @@ async function proPhone(browser) {
   console.log('\nPro, phone width: entry in More menu, results sheet');
   const room = `e2eloop${Math.random().toString(36).slice(2, 8)}`;
   const { page, log, context } = await openPage(browser, { entitlement: 'pro', room, viewport: { width: 390, height: 844 } });
-  await page.locator('#action-more-mobile-btn').click();
-  check('phone: the entry is in the More menu', (await page.locator('#loop-generator-mobile-btn').count()) === 1);
+  await page.locator('#action-more-btn').click();
+  check('phone: the entry is in the More menu', (await page.locator('#loop-generator-btn').count()) === 1);
   // A DOM click: Playwright's own click scrolls the page's Safari runway (scrollY 64 → 204) first.
-  await page.evaluate(() => document.getElementById('loop-generator-mobile-btn').click());
+  await page.evaluate(() => document.getElementById('loop-generator-btn').click());
   await page.waitForSelector('#loop-generator-panel');
 
   check('phone: no route yet, so the start is the map centre', (await page.locator('.loop-start-seg .seg-item.active').innerText()).includes('Map centre'));
@@ -378,9 +378,10 @@ async function freeUser(browser) {
     window.waylineUpgradeEvents = [];
     window.addEventListener('wayline:upgrade', (e) => window.waylineUpgradeEvents.push(e.detail?.feature));
   });
+  await page.locator('#action-more-btn').click();
   await page.locator('#loop-generator-btn').click();
   await page.waitForSelector('#loop-generator-panel');
-  check('free: distance, preferences and start controls are usable', (await page.locator('.loop-chip').count()) === 5 && (await page.locator('#loop-distance-input').isEnabled()));
+  check('free: distance, preferences and start controls are usable', (await page.locator('.loop-pref-groups [id^=loop-pref-]').count()) === 5 && (await page.locator('#loop-distance-input').isEnabled()));
   check('free: Generate is labelled as an upgrade', (await page.locator('#loop-generate-btn').innerText()).includes('Upgrade to generate'));
   const before = log.route.length;
   await page.locator('#loop-generate-btn').click();
@@ -398,13 +399,14 @@ async function hiddenCases(browser) {
     const room = `e2eloop${Math.random().toString(36).slice(2, 8)}`;
     const { page, log, context } = await openPage(browser, { entitlement: 'pro', viewOnly: true, room });
     check('view-only: the room really is view-only (no undo button)', (await page.locator('#action-undo-btn').count()) === 0, log.pageErrors.join());
-    check('view-only: no loop generator entry', (await page.locator('#loop-generator-btn, #loop-generator-mobile-btn').count()) === 0);
+    check('view-only: no loop generator entry', (await page.locator('#loop-generator-btn').count()) === 0);
     await context.close();
   }
   {
     const room = `e2eloop${Math.random().toString(36).slice(2, 8)}`;
     const { page, context } = await openPage(browser, { entitlement: null, room });
     await sleep(1500);
+    await page.locator('#action-more-btn').click();
     check('no billing on this host: no loop generator entry', (await page.locator('#loop-generator-btn').count()) === 0);
     check('…while the other edit tools are there', (await page.locator('#action-undo-btn').count()) === 1);
     await context.close();

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Check, LogOut, Monitor, Moon, Sun, X } from 'lucide-react';
-import type { UserProfile } from '../types/route';
+import type { DistanceUnit, UserProfile } from '../types/route';
 import { prepareAvatarImage, removeAvatar, uploadAvatar, useAvatarService } from '../lib/avatar';
 import { COLLABORATOR_COLORS } from '../lib/config';
 import type { EffectiveTheme, ThemePreference } from '../lib/theme';
@@ -15,6 +15,8 @@ interface SetupModalProps {
   themePreference: ThemePreference;
   systemTheme?: EffectiveTheme;
   onChangeTheme: (pref: ThemePreference) => void;
+  unit: DistanceUnit;
+  onChangeUnit: (unit: DistanceUnit) => void;
   onSaveProfile: (profile: UserProfile) => void;
   /** Asks only for a name and colour, the first time someone shares or comments. */
   nameOnly?: boolean;
@@ -34,6 +36,8 @@ export function SetupModal({
   profile,
   themePreference,
   onChangeTheme,
+  unit,
+  onChangeUnit,
   onSaveProfile,
   nameOnly = false,
   userEmail,
@@ -264,6 +268,30 @@ export function SetupModal({
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <span className="settings-row-label">Distances</span>
+                <div className="segmented" role="radiogroup" aria-label="Distances">
+                  {(
+                    [
+                      { id: 'km', label: 'Kilometres' },
+                      { id: 'mi', label: 'Miles' },
+                    ] as const
+                  ).map(({ id, label }) => (
+                    <button
+                      key={id}
+                      id={`unit-${id}-btn`}
+                      type="button"
+                      role="radio"
+                      aria-checked={unit === id}
+                      className={`seg-item ${unit === id ? 'active' : ''}`}
+                      onClick={() => onChangeUnit(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
 

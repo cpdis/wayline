@@ -1,7 +1,7 @@
 import React, { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TrimEnd } from '../lib/routeTrim';
 import { pointVerb } from '../lib/pointer';
-import { ChevronDown, ChevronUp, Clock, Mountain, Scissors, TrendingDown, TrendingUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, Mountain, Scissors } from 'lucide-react';
 import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
 import {
   buildElevationSamples,
@@ -31,7 +31,6 @@ interface ElevationDrawerProps {
   waypointCount: number;
   sport: Sport;
   unit: DistanceUnit;
-  onToggleUnit: () => void;
   expanded: boolean;
   onToggleExpanded: () => void;
   /** Imperative hover dot callback — updates MapOverlay directly without triggering parent React renders */
@@ -113,7 +112,6 @@ export const ElevationDrawer = memo(function ElevationDrawer({
   waypointCount,
   sport,
   unit,
-  onToggleUnit,
   expanded,
   onToggleExpanded,
   onHoverPoint,
@@ -452,24 +450,15 @@ export const ElevationDrawer = memo(function ElevationDrawer({
             <StatValue text={formatDistance(stats.dist, unit)} />
           </div>
           <div className="drawer-stat">
-            <dt>
-              <TrendingUp size={11} style={{ color: accentColor }} />
-              Gain
-            </dt>
+            <dt>Gain</dt>
             <StatValue text={formatElevation(stats.ascent, unit)} />
           </div>
           <div className="drawer-stat drawer-stat-loss">
-            <dt>
-              <TrendingDown size={11} />
-              Loss
-            </dt>
+            <dt>Loss</dt>
             <StatValue text={formatElevation(stats.descent, unit)} />
           </div>
           <div className="drawer-stat drawer-stat-time" title={`Estimated moving time across ${waypointCount} ${waypointCount === 1 ? 'point' : 'points'}`}>
-            <dt>
-              <Clock size={11} />
-              Time
-            </dt>
+            <dt>Time</dt>
             <StatValue text={`~${formatDuration(stats.estSec)}`} />
           </div>
         </dl>
@@ -497,36 +486,17 @@ export const ElevationDrawer = memo(function ElevationDrawer({
               <span className="hide-sm">Trim</span>
             </button>
           )}
-          <div className="segmented drawer-unit-toggle" role="group" aria-label="Distance unit">
-            {(['km', 'mi'] as const).map((u) => (
-              <button
-                key={u}
-                id={u === unit ? 'unit-toggle-btn' : undefined}
-                type="button"
-                className={`seg-item mono ${unit === u ? 'active' : ''}`}
-                aria-pressed={unit === u}
-                onClick={() => {
-                  if (unit !== u) onToggleUnit();
-                }}
-              >
-                {u}
-              </button>
-            ))}
-          </div>
-          {/* Nothing to chart before the second point: the panel stays shut until then. */}
-          {waypointCount >= 2 && (
-            <button
-              id="elevation-toggle-btn"
-              type="button"
-              className="hud-btn icon-only"
-              style={{ height: 28, width: 28 }}
-              onClick={onToggleExpanded}
-              title={expanded ? 'Collapse elevation profile' : 'Expand elevation profile'}
-              aria-expanded={expanded}
-            >
-              {expanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-            </button>
-          )}
+          <button
+            id="elevation-toggle-btn"
+            type="button"
+            className="hud-btn icon-only"
+            style={{ height: 28, width: 28 }}
+            onClick={onToggleExpanded}
+            title={expanded ? 'Collapse elevation profile' : 'Expand elevation profile'}
+            aria-expanded={expanded}
+          >
+            {expanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+          </button>
         </div>
       </div>
 
@@ -546,13 +516,6 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                 preserveAspectRatio="none"
                 style={{ width: '100%', height: '100%', display: 'block' }}
               >
-                <defs>
-                  <linearGradient id="eleFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={accentColor} stopOpacity="0.28" />
-                    <stop offset="100%" stopColor={accentColor} stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
-
                 {/* Faint distance gridlines under the profile */}
                 {ticks.map((t) => (
                   <line
@@ -581,7 +544,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                   />
                 ))}
 
-                <path d={svgData.areaPath} fill="url(#eleFill)" />
+                <path d={svgData.areaPath} fill={accentColor} fillOpacity="0.13" />
                 <path
                   d={svgData.linePath}
                   fill="none"
@@ -614,7 +577,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                 )}
               </svg>
 
-              <div className="elevation-axis mono" aria-hidden="true">
+              <div className="elevation-axis" aria-hidden="true">
                 <span className="axis-max">{formatElevation(svgData.maxEle, unit)}</span>
                 <span className="axis-min">{formatElevation(svgData.minEle, unit)}</span>
                 <span className="axis-end">{formatDistance(stats.dist, unit)}</span>
@@ -642,7 +605,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
 
               {hoveredPoint && !hoveredPoint.sample.pending && (
                 <div
-                  className="elevation-tooltip mono"
+                  className="elevation-tooltip"
                   style={{
                     left: `${Math.max(12, Math.min(88, hoverPercent))}%`,
                   }}
@@ -656,9 +619,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
                       unit
                     )}
                   </span>
-                  <span>·</span>
                   <span>{formatElevation(hoveredPoint.sample.elevationMeters, unit)}</span>
-                  <span>·</span>
                   <span>
                     {hoveredPoint.sample.gradePercent >= 0 ? '+' : ''}
                     {hoveredPoint.sample.gradePercent.toFixed(1)}%
@@ -710,7 +671,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
 
       {trimActive && trim && stations && (
         <div className="trim-bar" role="group" aria-label="Trim route">
-          <span className="trim-bar-range mono">
+          <span className="trim-bar-range">
             Keep {formatRange(trim.a, trim.b, unit)}
           </span>
           <button

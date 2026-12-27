@@ -266,6 +266,10 @@ a,
   z-index: 14 !important;
   transition: left 200ms var(--ease);
 }
+/* The opened map credits stay readable where the stats bar would cover them. */
+.maplibregl-ctrl-bottom-left:has(.maplibregl-compact-show) {
+  z-index: 21 !important;
+}
 
 /* Keep Liveblocks attribution on the map layer, behind modals (modal-backdrop is z-index 50) */
 #liveblocks-badge {
@@ -435,16 +439,6 @@ a,
   color: var(--ink-on-inverse);
 }
 
-.hud-btn.active-accent {
-  background: var(--accent);
-  color: #ffffff;
-}
-
-.hud-btn.active-accent:hover {
-  background: var(--accent-hover);
-  color: #ffffff;
-}
-
 .hud-btn.primary {
   background: var(--accent);
   color: #ffffff;
@@ -581,13 +575,6 @@ a,
   color: var(--ink-950);
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
-}
-
-.segmented .seg-item.active-accent {
-  background: var(--accent);
-  color: #ffffff;
-  font-weight: 600;
-  box-shadow: 0 1px 4px rgba(234, 88, 12, 0.35);
 }
 
 /* ---------- Collaborator Avatars & Sync Status ---------- */
@@ -743,8 +730,8 @@ a,
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);
-  /* Leaves room for the basemap pill (bottom right) so the two never overlap. */
-  width: min(760px, calc(100vw - 600px));
+  /* Leaves room for the map controls (bottom right) so the two never overlap. */
+  width: min(760px, calc(100vw - 140px));
   z-index: 20;
   background: var(--surface-glass-strong);
   backdrop-filter: blur(20px) saturate(180%);
@@ -779,7 +766,7 @@ a,
   flex-shrink: 0;
 }
 
-/* Four equal stat cells: small caps label above a large tabular value. */
+/* Four equal stat cells: a label above a large tabular value. */
 .drawer-stats {
   display: flex;
   gap: 4px 14px;
@@ -825,18 +812,13 @@ a,
   white-space: nowrap;
 }
 
-.drawer-stat dt svg {
-  flex-shrink: 0;
-}
-
 .drawer-stat-val {
   margin: 0;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 17px;
   font-weight: 600;
   line-height: 1.1;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.01em;
   color: var(--ink-950);
   white-space: nowrap;
   overflow: hidden;
@@ -859,12 +841,6 @@ a,
   margin-left: auto;
 }
 
-.drawer-unit-toggle .seg-item {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 11.5px;
-}
-
 .elevation-chart-wrap {
   position: relative;
   height: 84px;
@@ -876,6 +852,7 @@ a,
 
 .elevation-tooltip {
   position: absolute;
+  font-variant-numeric: tabular-nums;
   top: 6px;
   transform: translateX(-50%);
   pointer-events: none;
@@ -888,7 +865,7 @@ a,
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
   box-shadow: var(--shadow-float);
 }
 
@@ -929,7 +906,9 @@ a,
 .empty-hint {
   position: absolute;
   left: 50%;
-  bottom: 152px;
+  /* --drawer-clear is set by ElevationDrawer while there is a route: the distance from the
+     container's bottom to the drawer's top edge, whatever the drawer's current height. */
+  bottom: calc(var(--drawer-clear, 12px) + 10px);
   transform: translateX(-50%);
   z-index: 16;
   pointer-events: none;
@@ -949,10 +928,6 @@ a,
   overflow: hidden;
   text-overflow: ellipsis;
   transition: bottom 200ms var(--ease);
-}
-
-.empty-hint.drawer-collapsed {
-  bottom: 76px;
 }
 
 .kbd {
@@ -1650,34 +1625,10 @@ a,
   color: #ffffff;
 }
 
-.chaos-btn {
-  height: 28px;
-  padding: 0 9px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-600);
-}
-
-.chaos-btn.active {
-  background: linear-gradient(135deg, #f59e0b 0%, #ea580c 55%, #e11d48 100%);
-  color: #ffffff;
-  box-shadow: 0 2px 10px rgba(234, 88, 12, 0.35);
-}
-
-.chaos-btn.active:hover {
-  color: #ffffff;
-  filter: brightness(1.05);
-}
-
 /* ---------- Serendipity & Route Spicers Popover ---------- */
 
 .spice-btn {
   position: relative;
-  height: 28px;
-  padding: 0 9px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-600);
 }
 
 .spice-btn.open {
@@ -1735,11 +1686,6 @@ a,
 
 .spice-toggle-row:hover {
   background: var(--surface-hover);
-}
-
-.spice-toggle-row.on {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 .spice-toggle-copy {
@@ -2058,11 +2004,12 @@ a,
   justify-content: center;
 }
 
-/* Desktop: Spice and Vote open centred under their own button (VariantBar sets --pop-x). */
+/* Desktop: Spice and Vote open centred under their own button (VariantBar sets --pop-x, --pop-y). */
 @media (min-width: 901px) {
   .spice-popover.anchored {
     right: auto;
     left: var(--pop-x, 50%);
+    top: calc(var(--pop-y, 100%) + 8px);
     translate: -50% 0;
   }
 }
@@ -2207,23 +2154,10 @@ a,
   }
 }
 
-/* Below this width a centred drawer would run into the basemap pill, so it spans the
-   width and the right-hand map controls stack above it. */
-@media (max-width: 1180px) {
-  .elevation-drawer {
-    width: calc(100vw - 24px);
-    max-width: 760px;
-    bottom: 62px;
-  }
-  /* --drawer-clear is set by ElevationDrawer: the distance from the container's bottom to
-     the drawer's top edge, whatever the drawer's current height. */
-  .right-map-controls,
-  .right-map-controls.drawer-collapsed {
-    bottom: calc(var(--drawer-clear, 216px) + 10px);
-  }
-  .empty-hint,
-  .empty-hint.drawer-collapsed {
-    bottom: calc(var(--drawer-clear, 216px) + 10px + var(--hint-lift, 0px));
+/* The top bar's drawing tools drop their labels before they would push the title or Share. */
+@media (max-width: 1240px) {
+  .hide-tight {
+    display: none !important;
   }
 }
 
@@ -2372,22 +2306,16 @@ a,
   .left-tools {
     left: 10px;
     top: auto;
-    bottom: calc(var(--drawer-clear, 146px) + 10px);
+    bottom: calc(var(--drawer-clear, env(safe-area-inset-bottom)) + 10px);
     transform: none;
     transition: bottom 200ms var(--ease);
-  }
-  .left-tools.drawer-collapsed {
-    bottom: calc(var(--drawer-clear, 62px) + 10px);
   }
   .right-map-controls {
     right: 10px;
     top: auto;
-    bottom: calc(var(--drawer-clear, 146px) + 10px);
+    bottom: calc(var(--drawer-clear, env(safe-area-inset-bottom)) + 10px);
     transform: none;
     transition: bottom 200ms var(--ease);
-  }
-  .right-map-controls.drawer-collapsed {
-    bottom: calc(var(--drawer-clear, 62px) + 10px);
   }
   .left-tools .hud-stack,
   .right-map-controls .hud-stack {
@@ -2431,22 +2359,14 @@ a,
     justify-content: space-between;
   }
   .elevation-drawer.expanded .drawer-stat-loss {
-    display: block;
+    display: flex;
   }
   .elevation-drawer.expanded .drawer-actions {
     flex: 1 1 100%;
     justify-content: flex-end;
   }
-  /* Collapsed on a phone, the unit switch gives its room to the numbers; it shows again
-     when the drawer is expanded. */
-  .elevation-drawer.collapsed .drawer-unit-toggle {
-    display: none;
-  }
   .drawer-stat dt {
     font-size: 10.5px;
-  }
-  .drawer-stat dt svg {
-    display: none;
   }
   .drawer-stat-val {
     font-size: 14.5px;
@@ -2455,10 +2375,8 @@ a,
     font-size: 10.5px;
     margin-left: 2px;
   }
+  /* The bar above already shows which route is selected; the numbers need the room. */
   .drawer-variant-tag {
-    padding: 0 6px;
-  }
-  .drawer-variant-tag .variant-drawer-name {
     display: none;
   }
   .drawer-actions {
@@ -2466,10 +2384,9 @@ a,
   }
 
   /* Phone: the hint is the only first-run guidance, so keep it, sitting just above the stats bar. */
-  .empty-hint,
-  .empty-hint.drawer-collapsed {
+  .empty-hint {
     /* Above the undo / layers row, which sits just above the stats bar. */
-    bottom: calc(var(--drawer-clear, 62px) + 56px);
+    bottom: calc(var(--drawer-clear, env(safe-area-inset-bottom)) + 56px);
     white-space: normal;
     text-align: center;
     max-width: calc(100vw - 48px);
@@ -2497,7 +2414,7 @@ a,
 
   .toast {
     top: auto;
-    bottom: calc(var(--drawer-clear, 62px) + 50px);
+    bottom: calc(var(--drawer-clear, env(safe-area-inset-bottom)) + 50px);
     right: 50%;
     transform: translateX(50%);
     max-width: calc(100vw - 28px);
@@ -3332,10 +3249,10 @@ a,
     background: var(--surface-subtle);
     color: var(--ink-600);
   }
-  .hud-btn:hover:not(:disabled):not(.active):not(.active-accent):not(.primary),
+  .hud-btn:hover:not(:disabled):not(.active):not(.primary),
   .variant-chip:hover:not(.active),
   .checkbox-row:hover,
-  .spice-toggle-row:hover:not(.on),
+  .spice-toggle-row:hover,
   .spice-option-btn:hover {
     background: transparent;
   }
@@ -3709,19 +3626,7 @@ a,
 
 
 
-/* ---------- Heatmap (launcher, drawer, map cursor) ---------- */
-
-.heatmap-launcher {
-  position: absolute;
-  right: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 18;
-}
-
-.hud-btn.heatmap-launcher-on {
-  color: var(--accent);
-}
+/* ---------- Heatmap (drawer, map cursor) ---------- */
 
 .heatmap-placing-zone .maplibregl-canvas {
   cursor: crosshair !important;
@@ -4163,10 +4068,6 @@ a,
 }
 
 @media (max-width: 900px) {
-  .heatmap-launcher {
-    right: 10px;
-  }
-
   .heatmap-panel {
     top: auto;
     left: 0;
@@ -4771,14 +4672,21 @@ a,
   width: 100%;
 }
 
-/* An open map menu sits above the heatmap button, and the desktop overlays popover
-   would otherwise hide the zoom buttons under it. */
-body:has(.mobile-tool-popover) .heatmap-launcher,
-body:has(.mobile-tool-popover) #heatmap-open-btn {
-  visibility: hidden;
+/* Wide screens: the menus open beside their rail instead of above it. */
+@media (min-width: 901px) {
+  .mobile-tool-popover-left {
+    left: calc(100% + 8px);
+    bottom: auto;
+    top: 0;
+    min-width: 190px;
+  }
+  .mobile-tool-popover-right {
+    right: calc(100% + 8px);
+    bottom: 0;
+  }
 }
-.right-map-controls:has(.map-display-popover) .hud-stack {
-  visibility: hidden;
+.route-tools-slot {
+  display: contents;
 }
 
 .app-menu-route-title {
@@ -4852,8 +4760,7 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   border-color: var(--border-hairline);
 }
 .variant-action-btn,
-.spice-btn,
-.chaos-btn {
+.variant-bar .spice-btn {
   font-weight: 500;
   color: var(--ink-500);
   background: transparent;
@@ -5299,24 +5206,6 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   margin-left: auto;
 }
 
-/* Heatmap launcher: labelled on wide screens so it reads as a feature, not a stray icon. */
-.heatmap-launcher-btn {
-  gap: 6px;
-  padding: 0 11px 0 9px;
-  font-size: 13px;
-}
-@media (max-width: 900px) {
-  .heatmap-launcher-btn {
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    justify-content: center;
-  }
-  .heatmap-launcher-label {
-    display: none;
-  }
-}
-
 /* Sign-in (SignInForm): quiet text links under the code, the same at every width. */
 .signin-head-icon {
   color: var(--accent);
@@ -5537,9 +5426,8 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 /* iPad portrait and other wide touch layouts: the first-run hint sits in the same row as the
    undo and locate pills, the same height, so all three share one centre line. */
 @media (min-width: 600px) and (max-width: 900px) {
-  .empty-hint,
-  .empty-hint.drawer-collapsed {
-    bottom: calc(var(--drawer-clear, 62px) + 10px);
+  .empty-hint {
+    bottom: calc(var(--drawer-clear, env(safe-area-inset-bottom)) + 10px);
     box-sizing: border-box;
     height: 40px;
     padding-block: 0;
@@ -5806,11 +5694,6 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 }
 .upgrade-not-now:hover {
   color: var(--ink-950);
-}
-.export-options .spice-toggle-row,
-.export-options .spice-toggle-row.on {
-  background: transparent;
-  border-color: transparent;
 }
 .export-garmin-row .export-text-btn {
   align-self: center;

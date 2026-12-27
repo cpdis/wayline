@@ -282,6 +282,7 @@ function RouteStudioWorkspace({
   // Only someone who can edit has anything to unlock; a view-only role keeps its own badge.
   const viewFirstActive = viewing && canEditRoom;
   const [basemap, setBasemap] = useState<BasemapId>('outdoors');
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const [unit, setUnit] = useState<DistanceUnit>(() => loadDistanceUnit());
   const [distanceMarkers, setDistanceMarkers] = useState(() => loadDistanceMarkersEnabled());
   const handleToggleDistanceMarkers = useCallback(() => {
@@ -931,12 +932,9 @@ function RouteStudioWorkspace({
     }
   }, [showToast]);
 
-  const handleToggleUnit = useCallback(() => {
-    setUnit((prev) => {
-      const next: DistanceUnit = prev === 'km' ? 'mi' : 'km';
-      saveDistanceUnit(next);
-      return next;
-    });
+  const handleChangeUnit = useCallback((next: DistanceUnit) => {
+    setUnit(next);
+    saveDistanceUnit(next);
   }, []);
 
   const handleToggleDrawer = useCallback(() => {
@@ -1269,10 +1267,12 @@ function RouteStudioWorkspace({
         menuOpen={menuOpen}
         onToggleMenu={handleToggleMenu}
         hasWaypoints={waypoints.length >= 2}
+        toolsSlotRef={setToolsSlot}
         isRouting={isRouting}
       />
 
       <VariantBar
+        toolsSlot={toolsSlot}
         segmentsByVariantId={segmentsByVariantId}
         unit={unit}
         apiKeys={apiKeys}
@@ -1335,7 +1335,7 @@ function RouteStudioWorkspace({
 
       {/* Helpful floating empty hint before first points are placed */}
       {waypoints.length === 0 && role === 'edit' && !meta.routeLocked && !loopOpen && (
-        <div className={`empty-hint ${drawerOpen ? '' : 'drawer-collapsed'}`}>
+        <div className="empty-hint">
           <span>
             {activeVariant
               ? `${tapVerb} the map to draw "${activeVariant.name}"`
@@ -1349,9 +1349,6 @@ function RouteStudioWorkspace({
       <FloatingTools
         basemap={basemap}
         onChangeBasemap={setBasemap}
-        apiKeys={apiKeys}
-        isDark={theme.isDark}
-        drawerExpanded={drawerOpen}
         isLocating={liveLocation.locating}
         liveLocationMode={liveLocation.mode}
         onZoomIn={handleZoomIn}
@@ -1362,7 +1359,6 @@ function RouteStudioWorkspace({
         distanceMarkers={distanceMarkers}
         onToggleDistanceMarkers={handleToggleDistanceMarkers}
         onOpenLoopGenerator={showLoopGenerator ? handleToggleLoopGenerator : undefined}
-        loopGeneratorOpen={loopOpen}
         onOpenHistory={historyAvailable ? handleToggleHistory : undefined}
         historyOpen={historyOpen}
       />
@@ -1394,21 +1390,23 @@ function RouteStudioWorkspace({
         hasRoute={waypoints.length >= 2}
       />
 
-      <ElevationDrawer
-        segments={activeSegments}
-        comparisonSeries={comparisonSeries}
-        accentColor={activeColor}
-        activeLabel={variants.length > 0 ? (activeVariant ? activeVariant.name : 'Main') : undefined}
-        waypointCount={waypoints.length}
-        sport={meta.sport}
-        unit={unit}
-        onToggleUnit={handleToggleUnit}
-        expanded={drawerOpen}
-        onToggleExpanded={handleToggleDrawer}
-        onHoverPoint={handleHoverPoint}
-        onKeepSection={canEditRoom && !meta.routeLocked ? keepRouteSection : undefined}
-        trimPoints={waypoints}
-      />
+      {/* Nothing to measure before the second point. */}
+      {waypoints.length >= 2 && (
+        <ElevationDrawer
+          segments={activeSegments}
+          comparisonSeries={comparisonSeries}
+          accentColor={activeColor}
+          activeLabel={variants.length > 0 ? (activeVariant ? activeVariant.name : 'Main') : undefined}
+          waypointCount={waypoints.length}
+          sport={meta.sport}
+          unit={unit}
+          expanded={drawerOpen}
+          onToggleExpanded={handleToggleDrawer}
+          onHoverPoint={handleHoverPoint}
+          onKeepSection={canEditRoom && !meta.routeLocked ? keepRouteSection : undefined}
+          trimPoints={waypoints}
+        />
+      )}
 
       {/* Contextual onboarding coachmarks: view-first Edit, top-left Routes, top-right GPX/Garmin */}
       {!anyModalOpen && activeHint === 'edit' && viewFirstActive && (
@@ -1463,6 +1461,8 @@ function RouteStudioWorkspace({
               themePreference={theme.preference}
               systemTheme={theme.systemTheme}
               onChangeTheme={theme.setPreference}
+              unit={unit}
+              onChangeUnit={handleChangeUnit}
               onSaveProfile={handleSaveProfileWithToast}
               nameOnly={setupNameOnly}
               userEmail={savedRoutes.user?.email ?? null}

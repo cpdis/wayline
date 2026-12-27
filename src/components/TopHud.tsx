@@ -35,6 +35,8 @@ interface TopHudProps {
   menuOpen: boolean;
   onToggleMenu: () => void;
   hasWaypoints: boolean;
+  /** Receives the element where VariantBar puts Alternative and Spice. */
+  toolsSlotRef: (el: HTMLElement | null) => void;
   isRouting: boolean;
 }
 
@@ -50,6 +52,7 @@ export const TopHud = memo(function TopHud({
   menuOpen,
   onToggleMenu,
   hasWaypoints,
+  toolsSlotRef,
   isRouting,
 }: TopHudProps) {
   const { meta, transportMode, connectionState, role } = useRoomDocument();
@@ -182,7 +185,7 @@ export const TopHud = memo(function TopHud({
               id="mode-trail-btn"
               type="button"
               className={`seg-item ${
-                activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active-accent' : ''
+                activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active' : ''
               }`}
               onClick={() => handleModeClick('trail')}
               title="Follows trails, paths and quiet streets"
@@ -193,7 +196,7 @@ export const TopHud = memo(function TopHud({
               id="mode-direct-btn"
               type="button"
               className={`seg-item ${
-                activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active-accent' : ''
+                activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active' : ''
               }`}
               onClick={() => handleModeClick('direct')}
               title="Shortest way along roads"
@@ -204,7 +207,7 @@ export const TopHud = memo(function TopHud({
               id="mode-manual-btn"
               type="button"
               className={`seg-item ${
-                activeTool === 'draw' && meta.defaultMode === 'manual' ? 'active-accent' : ''
+                activeTool === 'draw' && meta.defaultMode === 'manual' ? 'active' : ''
               }`}
               onClick={() => handleModeClick('manual')}
               title="Straight lines between points"
@@ -231,10 +234,13 @@ export const TopHud = memo(function TopHud({
             className={`hud-btn ${activeTool === 'comment' ? 'active' : ''}`}
             onClick={() => onChangeTool(activeTool === 'comment' ? 'draw' : 'comment')}
             title="Add a comment to the map (C)"
+            aria-label="Comment"
           >
             <MessageSquarePlus size={15} />
-            <span className="hide-sm">Comment</span>
+            <span className="hide-tight">Comment</span>
           </button>
+
+          <span ref={toolsSlotRef} className="route-tools-slot" />
 
           {isRouting && (
             <div

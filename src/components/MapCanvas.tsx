@@ -1210,6 +1210,8 @@ export const MapCanvas = memo(
         }
         // Pro overlay features (water/toilets/cafes) handle their own clicks in MapProLayers.
         if (isProOverlayHit(map, e.point)) return;
+        // The loop generator or import dialog is waiting for this tap to pick a start.
+        if (map.getContainer().classList.contains('loop-picking')) return;
         // Placing a heatmap privacy zone takes the click instead of the active tool.
         if (heatmapLayersRef.current?.consumeClick(e.lngLat)) return;
 
@@ -2133,7 +2135,7 @@ export const MapCanvas = memo(
                       key={m}
                       type="button"
                       className={`seg-item ${
-                        selectedWpMenu.modeFromPrev === m ? 'active-accent' : ''
+                        selectedWpMenu.modeFromPrev === m ? 'active' : ''
                       }`}
                       style={{ flex: 1, justifyContent: 'center', padding: '0 6px' }}
                       onClick={() => {

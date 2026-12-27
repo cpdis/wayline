@@ -2,7 +2,6 @@
 export const OPEN_MENU_SELECTOR = [
   '.spice-popover',
   '.mobile-tool-popover',
-  '.map-display-popover',
   '.route-row-menu',
   '.app-menu-sheet',
   '.comment-more-menu',

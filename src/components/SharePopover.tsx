@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Eye, Link2, Loader2, Lock, RefreshCw, UserPlus } from 'lucide-react';
 import { openUpgrade, useBilling } from '../lib/entitlements';
-import { useRoomActions, useRoomDocument, type RoomAccessOutcome } from '../sync/RoomContext';
+import {
+  selectSlowOthers,
+  slowPeersEqual,
+  usePresence,
+  useRoomActions,
+  useRoomDocument,
+  type RoomAccessOutcome,
+} from '../sync/RoomContext';
 
 interface ShareControlProps {
   /** The existing share flow (publishes the preview, native share sheet on touch, else clipboard). */
@@ -32,8 +39,11 @@ export function ViewOnlyBadge({ className = '' }: { className?: string }) {
  * the room link for everyone, and the lock, view link and co-edit invite for the room's Pro owner.
  */
 export function ShareControl({ onCopyShareLink, onNotify, onShared }: ShareControlProps) {
-  const { accessControl, role, locked, isOwner } = useRoomDocument();
-  const { lockRoom, unlockRoom, getViewLink, getEditInviteLink } = useRoomActions();
+  const { accessControl, role, locked, isOwner, meta } = useRoomDocument();
+  const { lockRoom, unlockRoom, getViewLink, getEditInviteLink, setChaosMode } = useRoomActions();
+  const others = usePresence(selectSlowOthers, slowPeersEqual);
+  // Chaos needs company, so it shows once someone else is here (or while it is on).
+  const showChaos = role === 'edit' && (meta.chaosMode || others.length > 0);
   const { signedIn, isPro, billingAvailable } = useBilling();
 
   const [open, setOpen] = useState(false);
@@ -64,8 +74,9 @@ export function ShareControl({ onCopyShareLink, onNotify, onShared }: ShareContr
   // Locking is Pro. Where this host has no billing it could only lead to an upgrade prompt that
   // cannot open, so the popover is skipped (one click copies the link, as on Liveblocks) unless
   // the room is locked or owned: an owner can always unlock, and guests see why they cannot edit.
-  const withPopover = accessControl && (billingAvailable || locked || isOwner);
-  const showViewLink = canManage && !lockedBySomeoneElse && !locked;
+  const showAccess = accessControl && (billingAvailable || locked || isOwner);
+  const withPopover = showAccess || showChaos;
+  const showViewLink = showAccess && canManage && !lockedBySomeoneElse && !locked;
 
   // Keyed by the action that fetched it, which changes with the room, so a link never outlives its room.
   const [fetchedViewLink, setFetchedViewLink] = useState<{ from: typeof getViewLink; link: string } | null>(null);
@@ -165,6 +176,8 @@ export function ShareControl({ onCopyShareLink, onNotify, onShared }: ShareContr
       {button}
       {open && (
         <div className="spice-popover collab-popover" role="menu" aria-label="Share this route">
+          {showAccess && (
+          <>
           <div className="spice-section-head">
             <span>Who can edit</span>
           </div>
@@ -218,6 +231,8 @@ export function ShareControl({ onCopyShareLink, onNotify, onShared }: ShareContr
           )}
 
           <div className="spice-divider" />
+          </>
+          )}
 
           <button
             id="collab-copy-link-btn"
@@ -253,7 +268,7 @@ export function ShareControl({ onCopyShareLink, onNotify, onShared }: ShareContr
             </button>
           )}
 
-          {canManage && isOwner && locked && (
+          {showAccess && canManage && isOwner && locked && (
             <>
               <button
                 id="collab-copy-invite-btn"
@@ -282,6 +297,28 @@ export function ShareControl({ onCopyShareLink, onNotify, onShared }: ShareContr
                 <span className="spice-option-copy">
                   <span className="spice-option-title">Reset edit invite</span>
                   <span className="spice-option-sub">The old invite stops working</span>
+                </span>
+              </button>
+            </>
+          )}
+
+          {showChaos && (
+            <>
+              <div className="spice-divider" />
+              <button
+                id="chaos-mode-btn"
+                type="button"
+                role="switch"
+                aria-checked={meta.chaosMode}
+                className={`spice-toggle-row ${meta.chaosMode ? 'on' : ''}`}
+                onClick={() => setChaosMode(!meta.chaosMode)}
+              >
+                <div className="spice-toggle-copy">
+                  <div className="spice-toggle-title">Chaos</div>
+                  <div className="spice-toggle-sub">Everyone draws on Main together</div>
+                </div>
+                <span className={`spice-switch ${meta.chaosMode ? 'on' : ''}`} aria-hidden="true">
+                  <span className="spice-switch-thumb" />
                 </span>
               </button>
             </>
