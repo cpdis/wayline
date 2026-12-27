@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, FolderOpen, Lock, MapPin, Plus, Trash2, Upload, Users, Watch, X } from 'lucide-react';
+import { StravaMark } from './BrandMarks';
+import { AlertTriangle, FolderOpen, Lock, Plus, Trash2, Upload, X } from 'lucide-react';
 import {
   MAX_PRIVACY_ZONES,
   MAX_ZONE_RADIUS_M,
   MIN_ZONE_RADIUS_M,
 } from '../../shared/heatmap/privacy';
-import { MAX_TRACKS_PER_USER, type HeatmapSport } from '../../shared/heatmap/track';
+import { type HeatmapSport } from '../../shared/heatmap/track';
 import { openUpgrade, type BillingState } from '../lib/entitlements';
 import { HEATMAP_FILE_ACCEPT, sourcesFromDrop, sourcesFromFileList } from '../lib/heatmap/dropFiles';
 import type { ImportSource } from '../lib/heatmap/importPipeline';
@@ -126,8 +127,8 @@ function ImportStatus({ state }: { state: ImportState }) {
       </div>
       {(p.bySport.run > 0 || p.bySport.bike > 0 || p.bySport.other > 0) && (
         <div className="field-hint">
-          {n(p.bySport.run)} runs · {n(p.bySport.bike)} rides · {n(p.bySport.other)} other
-          {skipped.length > 0 && ` · skipped: ${skipped.join(', ')}`}
+          {n(p.bySport.run)} runs, {n(p.bySport.bike)} rides, {n(p.bySport.other)} other
+          {skipped.length > 0 && `. Skipped: ${skipped.join(', ')}`}
         </div>
       )}
       {p.tracks === 0 && skipped.length > 0 && <div className="field-hint">Skipped: {skipped.join(', ')}</div>}
@@ -184,9 +185,7 @@ function StravaSection() {
   const count = strava.activities.length;
   return (
     <div className="heatmap-section" id="heatmap-strava">
-      <div className="heatmap-section-title">
-        <Activity size={13} /> Strava
-      </div>
+      <div className="heatmap-section-title">Strava</div>
       {strava.connected ? (
         <>
           <div className="heatmap-toggle-row">
@@ -201,14 +200,10 @@ function StravaSection() {
                       : `${n(count)} activities`
                     : strava.loadState === 'error'
                       ? 'Could not load your Strava runs'
-                      : 'Show where you have run, straight from Strava'}
+                      : 'Only you can see these'}
               </div>
             </div>
             <Switch id="strava-toggle" label="Show my Strava runs" checked={strava.show} onChange={setShowStrava} />
-          </div>
-          <div className="field-hint">
-            Fetched from Strava when you turn this on and kept on this device for up to 6 days. Wayline does not
-            store your Strava activities, and only you can see this layer.
           </div>
           <div className="heatmap-row-actions">
             {strava.show && (
@@ -240,20 +235,17 @@ function StravaSection() {
         </>
       ) : (
         <>
-          <div className="field-hint">
-            See every run you have recorded on Strava on the map you plan on, to find new routes near the ones you know.
-            Free, and only you can see it.
-          </div>
+          <div className="field-hint">Shows your Strava activities on the map. Only you can see them.</div>
           {strava.full ? (
             <div className="heatmap-note" id="strava-full">
               <span>
-                All Strava places are taken for now. Strava limits new apps to a handful of accounts until it approves
-                them for more; Wayline will open it to everyone once that happens.
+                Strava limits how many accounts can connect, and every place is taken for now.
               </span>
             </div>
           ) : (
           <div className="heatmap-row-actions">
             <button type="button" className="hud-btn strava-connect" id="strava-connect" disabled={strava.busy} onClick={() => void connectStrava()}>
+              <StravaMark />
               {strava.busy ? 'Opening Strava…' : 'Connect with Strava'}
             </button>
           </div>
@@ -275,7 +267,7 @@ function StravaSection() {
 }
 
 /**
- * The Heatmap drawer: layers and filters, import, privacy zones, crew sharing, optional Garmin
+ * The Heatmap drawer: layers and filters, import, privacy zones, group sharing, optional Garmin
  * sync and deletion. A side panel on desktop and a bottom sheet on phones, so the map stays
  * visible for placing privacy zones.
  */
@@ -382,10 +374,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
       <div className="heatmap-panel-body">
         {!signedIn ? (
           <div className="info-box">
-            <strong>Everywhere you have run and ridden, on the map you plan on.</strong>
-            <div style={{ marginTop: 6 }}>
-              Sign in to build your heatmap from a Garmin or Strava export. Heatmaps are part of Wayline Pro.
-            </div>
+            <div>Sign in to see your Garmin or Strava history on the map. Heatmaps are part of Wayline Pro.</div>
             <div className="heatmap-row-actions">
               <button type="button" className="hud-btn primary" onClick={onRequestSignIn}>
                 Sign in
@@ -394,7 +383,8 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
           </div>
         ) : (
           <>
-            {/* Layers and filters */}
+            {/* Layers and filters: only once there is something to show */}
+            {!emptyState && (
             <div className="heatmap-section">
               <div className="heatmap-toggle-row">
                 <div>
@@ -404,15 +394,10 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                       ? 'Loading…'
                       : heatmap.loadState === 'error'
                         ? 'Could not load your heatmap. Check your connection.'
-                        : counts.total === 0
-                          ? 'Nothing imported yet'
-                          : `${n(counts.total)} activities · ${n(Math.round(counts.distanceMeters / 1000))} km`}
+                        : `${n(counts.total)} activities, ${n(Math.round(counts.distanceMeters / 1000))} km`}
                   </div>
                 </div>
-                {/* Nothing to switch on before the first import: keep the empty state to the import step. */}
-                {!emptyState && (
-                  <Switch id="heatmap-toggle-personal" label="Show my heatmap" checked={heatmap.showPersonal} onChange={setShowPersonal} />
-                )}
+                <Switch id="heatmap-toggle-personal" label="Show my heatmap" checked={heatmap.showPersonal} onChange={setShowPersonal} />
               </div>
 
               {counts.total > 0 && (
@@ -447,20 +432,18 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                 </>
               )}
             </div>
+            )}
 
             {/* Import */}
             <div className="heatmap-section">
-              <div className="heatmap-section-title">Import your history</div>
+              <div className="heatmap-section-title">Import activities</div>
               {heatmap.importState ? (
                 <ImportStatus state={heatmap.importState} />
               ) : (
                 <>
                   <div className={`heatmap-drop ${dragging ? 'dragging' : ''}`} id="heatmap-drop">
                     <Upload size={18} />
-                    <div>
-                      <strong>Drop a Garmin or Strava export ZIP here</strong>
-                      <div className="field-hint">or a folder, or any number of .gpx, .fit and .tcx files</div>
-                    </div>
+                    <strong>Drop a Garmin or Strava export</strong>
                   </div>
                   <div className="heatmap-row-actions start">
                     {isPro ? (
@@ -481,9 +464,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                     )}
                   </div>
                   <div className="field-hint">
-                    Your files are read in this browser and never uploaded. Wayline keeps only a simplified line, the
-                    sport and the date of each activity, with your privacy zones cut out first. No heart rate or pace.
-                    Up to {n(MAX_TRACKS_PER_USER)} activities.
+                    Your files stay on this device. Wayline saves only a simplified line, the sport and the date.
                     {!isPro && hasData && ' Your plan has ended: you can still view and delete what you imported.'}
                   </div>
                 </>
@@ -519,18 +500,15 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
 
             {/* Privacy zones */}
             <div className="heatmap-section">
-              <div className="heatmap-section-title">
-                <MapPin size={13} /> Privacy zones
-              </div>
+              <div className="heatmap-section-title">Privacy zones</div>
               <div className="field-hint">
-                Anything inside a zone is removed from your tracks before they leave this browser. Add your home and
-                anywhere else you often start from.
+                Parts of a track inside a zone are never saved.
               </div>
               {heatmap.draftZones.map((zone, index) => (
                 <div className="heatmap-zone" key={`${zone.lat},${zone.lng},${index}`}>
                   <div className="heatmap-zone-head">
                     <span>
-                      Zone {index + 1} · {zone.radiusM} m
+                      Zone {index + 1}, {zone.radiusM} m
                     </span>
                     <button
                       type="button"
@@ -567,7 +545,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                 </button>
               </div>
               <label className="heatmap-inline-field">
-                <span>Also trim the start and end of every activity</span>
+                <span>Trim the start and end</span>
                 <select
                   id="heatmap-trim-ends"
                   value={heatmap.draftTrimEndsM}
@@ -608,20 +586,18 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
             {/* Crew */}
             {crew.roomId && (!emptyState || heatmap.sharing.on) && (
               <div className="heatmap-section">
-                <div className="heatmap-section-title">
-                  <Users size={13} /> Crew heatmap
-                </div>
+                <div className="heatmap-section-title">Group heatmap</div>
                 <div className="heatmap-toggle-row">
                   <div>
-                    <div className="heatmap-toggle-title">Share my heatmap in this room</div>
+                    <div className="heatmap-toggle-title">Share my heatmap on this route</div>
                     <div className="field-hint">
-                      Your tracks are shared with people in this room who share theirs too. They are shown without
-                      names or dates, but they are not anonymous.
+                      People here who share theirs will see your tracks. Names and dates are hidden, but they may
+                      recognise you.
                     </div>
                   </div>
                   <Switch
                     id="heatmap-toggle-share"
-                    label="Share my heatmap in this room"
+                    label="Share my heatmap on this route"
                     checked={heatmap.sharing.on}
                     disabled={heatmap.sharing.busy || (!isPro && !heatmap.sharing.on)}
                     onChange={(on) => (on && !isPro ? openUpgrade('heatmaps') : void setSharingInRoom(on))}
@@ -629,16 +605,16 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                 </div>
                 <div className="heatmap-toggle-row">
                   <div>
-                    <div className="heatmap-toggle-title">Show the crew heatmap</div>
+                    <div className="heatmap-toggle-title">Show the group heatmap</div>
                     <div className="field-hint" id="heatmap-crew-status">
                       {!isPro
-                        ? 'Seeing the crew heatmap needs Wayline Pro.'
+                        ? 'Seeing the group heatmap needs Wayline Pro.'
                         : !heatmap.sharing.on
-                          ? 'Share yours in this room to see everyone else’s.'
+                          ? 'Share yours to see everyone else’s.'
                           : crew.status === 'loading'
                             ? 'Loading…'
                             : crew.status === 'error'
-                              ? 'Could not load the crew heatmap.'
+                              ? 'Could not load the group heatmap.'
                               : crew.status === 'ready'
                                 ? `${n(crew.tracks.length)} tracks from ${n(crew.contributors)} ${crew.contributors === 1 ? 'person' : 'people'}${crew.truncated ? ' (most recent shown)' : ''}`
                                 : 'Dashed lines on the map.'}
@@ -646,7 +622,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
                   </div>
                   <Switch
                     id="heatmap-toggle-crew"
-                    label="Show the crew heatmap"
+                    label="Show the group heatmap"
                     checked={heatmap.showCrew && heatmap.sharing.on && isPro}
                     disabled={!isPro || !heatmap.sharing.on}
                     onChange={setShowCrew}
@@ -670,16 +646,14 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
             {/* Garmin auto-sync: rendered only where the server has the feature switched on */}
             {heatmap.garmin.available && (
               <div className="heatmap-section" id="heatmap-garmin-sync">
-                <div className="heatmap-section-title">
-                  <Watch size={13} /> Garmin auto-sync
-                </div>
+                <div className="heatmap-section-title">Garmin</div>
                 <div className="heatmap-toggle-row">
                   <div>
                     <div className="heatmap-toggle-title">Add new Garmin activities automatically</div>
                     <div className="field-hint">
                       {heatmap.garmin.connected
-                        ? 'When Garmin tells Wayline about a new run or ride, Wayline fetches it, cuts out your privacy zones on the server and keeps only the simplified line.'
-                        : 'Connect Garmin to your Wayline account first (Export, Send to Garmin).'}
+                        ? 'Your privacy zones are cut out first, and only a simplified line is kept.'
+                        : 'Connect Garmin in Export first.'}
                     </div>
                   </div>
                   <Switch
@@ -711,7 +685,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
               {confirmDelete ? (
                 <>
                   <div className="field-hint">
-                    This permanently deletes all {n(counts.total)} stored tracks, your privacy zones and every room
+                    This permanently deletes all {n(counts.total)} stored tracks, your privacy zones and every
                     share from Wayline, and the copy cached on this device. It cannot be undone.
                   </div>
                   <div className="heatmap-row-actions">
@@ -752,7 +726,7 @@ export function HeatmapPanel({ billing, onRequestSignIn }: HeatmapPanelProps) {
             <Upload size={20} style={{ color: 'var(--accent)' }} />
             <div>
               <div style={{ fontWeight: 650, color: 'var(--ink-950)' }}>Drop to add to your heatmap</div>
-              <div className="field-hint">ZIP exports, folders, GPX, FIT and TCX. Read in your browser.</div>
+              <div className="field-hint">ZIP exports, folders, GPX, FIT and TCX</div>
             </div>
           </div>
         </div>

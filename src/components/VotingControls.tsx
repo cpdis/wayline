@@ -40,8 +40,8 @@ export function VotingControls({ onNotify }: { onNotify?: (message: string) => v
     }
     notify(
       next
-        ? 'Voting is on: everyone in the room can 👍 the options they like.'
-        : 'Voting is off. The votes are kept in case you turn it back on.'
+        ? 'Voting is on. Everyone here can vote.'
+        : 'Voting is off. Votes are kept.'
     );
   };
 
@@ -71,10 +71,10 @@ export function VotingControls({ onNotify }: { onNotify?: (message: string) => v
       >
         <div className="spice-toggle-copy">
           <div className="spice-toggle-title">
-            Voting mode
+            Voting
             {!canManage && <span className="pro-badge">Pro</span>}
           </div>
-          <div className="spice-toggle-sub">Everyone in the room can 👍 the route options</div>
+          <div className="spice-toggle-sub">Everyone on this route can vote</div>
         </div>
         {busy === 'voting' ? (
           <Loader2 size={15} className="spin-icon" />
@@ -98,7 +98,6 @@ export function VotingControls({ onNotify }: { onNotify?: (message: string) => v
             </span>
             <span className="spice-option-copy">
               <span className="spice-option-title">Clear votes</span>
-              <span className="spice-option-sub">Everyone starts again from zero</span>
             </span>
           </button>
         </div>

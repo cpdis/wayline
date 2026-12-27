@@ -45,19 +45,7 @@ import {
 import { isProOverlayHit, MapProLayers } from './MapProLayers';
 import { HeatmapLayers } from './heatmapLayer';
 import { StravaLayers } from './stravaLayer';
-
-
-/** Menus and popovers that float over the map and close on a tap outside them. */
-const OPEN_MENU_SELECTOR = [
-  '.spice-popover',
-  '.mobile-tool-popover',
-  '.map-display-popover',
-  '.route-row-menu',
-  '.app-menu-sheet',
-  '.comment-more-menu',
-  // The waypoint menu; not the place popover, which stays open until its close button.
-  '.wp-menu:not(.poi-popover)',
-].join(', ');
+import { isMenuOpen } from '../lib/openMenu';
 
 export interface MapCanvasHandle {
   zoomIn: () => void;
@@ -110,6 +98,8 @@ interface MapCanvasProps {
    * Taps and drags can't change the route; a tap that would have added a point says why.
    */
   viewFirst?: boolean;
+  /** See CommentPopover's onBeforePost. */
+  onBeforeComment?: () => boolean;
 }
 
 /**
@@ -467,6 +457,7 @@ export const MapCanvas = memo(
       distanceMarkerUnit = null,
       unit = 'km',
       viewFirst = false,
+      onBeforeComment,
     },
     ref
   ) {
@@ -1203,7 +1194,7 @@ export const MapCanvas = memo(
       map.getCanvasContainer().addEventListener(
         'pointerdown',
         () => {
-          if (document.querySelector(OPEN_MENU_SELECTOR)) {
+          if (isMenuOpen()) {
             suppressNextMapClickUntilRef.current = performance.now() + 1500;
           }
         },
@@ -2114,6 +2105,7 @@ export const MapCanvas = memo(
             onToggleResolve={toggleResolveComment}
             onDelete={deleteComment}
             readOnly={!canEdit}
+            onBeforePost={onBeforeComment}
           />
         )}
 

@@ -638,23 +638,13 @@ a,
   flex-shrink: 0;
 }
 
-.sync-dot.connected {
-  background: var(--success);
-}
-
 .sync-dot.local,
 .sync-dot.connecting {
   background: var(--warning);
-  animation: pulseDot 1.2s ease-in-out infinite;
 }
 
 .sync-dot.offline {
   background: var(--danger);
-}
-
-@keyframes pulseDot {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
 }
 
 /* ---------- Follow Banner & Routing Indicator ---------- */
@@ -828,11 +818,9 @@ a,
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--ink-500);
   white-space: nowrap;
 }
@@ -1815,17 +1803,13 @@ a,
   align-items: center;
   justify-content: space-between;
   padding: 2px 9px 6px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-500);
 }
 
 .spice-section-hint {
   font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
   color: var(--ink-400);
 }
 
@@ -1959,10 +1943,8 @@ a,
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   vertical-align: 1px;
 }
 
@@ -3547,16 +3529,19 @@ a,
   gap: 8px;
 }
 
+/* Facts side by side: space keeps them apart, no separator characters. */
+.spaced-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
 /* ---------- Route Import Dialog & Drop Target ---------- */
 
 .import-file-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 11px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--border-hairline);
-  background: var(--ink-50);
+  gap: 4px;
 }
 
 .import-file-name {
@@ -3579,49 +3564,53 @@ a,
 .import-modes {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.import-mode-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  padding: 11px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--border-hairline);
-  background: var(--surface-solid);
-  color: var(--ink-600);
-  text-align: left;
-  font-family: inherit;
-  cursor: pointer;
-  transition: border-color 120ms var(--ease), background 120ms var(--ease);
-}
-
-.import-mode-option svg {
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-.import-mode-option:hover {
-  border-color: var(--border-strong);
-}
-
-.import-mode-option.selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.import-mode-text {
-  display: flex;
-  flex-direction: column;
   gap: 2px;
 }
 
-.import-mode-text strong {
-  font-size: 13px;
+.import-option {
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+}
+
+.import-option.selected {
+  background: var(--ink-50);
+}
+
+.import-option .layer-radio-row {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Info icon and its tooltip (InfoTip) */
+.info-tip-btn {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink-500);
+  cursor: help;
+}
+
+.info-tip-btn:hover,
+.info-tip-btn[aria-describedby] {
   color: var(--ink-950);
+}
+
+.info-tip {
+  position: fixed;
+  z-index: 90;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-inverse);
+  color: var(--ink-on-inverse);
+  font-size: 12.5px;
+  line-height: 1.4;
+  pointer-events: none;
 }
 
 .import-connect {
@@ -4730,10 +4719,8 @@ a,
 .mobile-tool-popover .mobile-more-label {
   width: 100%;
   padding: 6px 8px 2px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-500);
 }
 .mobile-tool-popover .mobile-more-label:first-child {
@@ -4914,10 +4901,8 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 }
 .pro-feature-group-head {
   margin-bottom: 4px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-500);
 }
 .pro-feature-group ul {
@@ -5024,10 +5009,8 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 
 .import-group-head {
   margin-bottom: -6px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-500);
 }
 
@@ -5053,10 +5036,8 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 }
 .legal-toc-title {
   margin-bottom: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-500);
 }
 .legal-toc ol {
@@ -5094,10 +5075,8 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
 }
 .legal-summary-title {
   margin-bottom: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-500);
 }
 .legal-summary ul {
@@ -5406,10 +5385,8 @@ body:has(.mobile-tool-popover) #heatmap-open-btn {
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
   background: var(--ink-100, #f1f5f9);
   color: var(--ink-600);
 }

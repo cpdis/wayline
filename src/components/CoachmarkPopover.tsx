@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { isMenuOpen } from '../lib/openMenu';
 
 interface CoachmarkPopoverProps {
   targetId: string;
@@ -86,7 +87,14 @@ export function CoachmarkPopover({
     };
     window.addEventListener('keydown', onKeyDown);
 
+    // A menu that opens takes over from the tip, which would otherwise cover part of it.
+    const menuObserver = new MutationObserver(() => {
+      if (isMenuOpen()) onDismiss();
+    });
+    menuObserver.observe(document.body, { childList: true, subtree: true });
+
     return () => {
+      menuObserver.disconnect();
       window.removeEventListener('resize', positionPopover);
       window.visualViewport?.removeEventListener('resize', positionPopover);
       window.removeEventListener('keydown', onKeyDown);

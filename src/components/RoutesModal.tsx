@@ -14,7 +14,6 @@ import {
   Pin,
   Plus,
   RefreshCw,
-  Route,
   Search,
   Tags,
   Trash2,
@@ -35,6 +34,7 @@ import {
 } from '../lib/savedRoutes';
 import { formatDistance, formatElevation } from '../lib/geo';
 import { formatRelativeTime } from '../lib/relativeTime';
+import { displayTitle } from '../lib/routeTitle';
 import { openUpgrade, useBilling } from '../lib/entitlements';
 import { TRACK_FILE_ACCEPT } from './TrackFileDrop';
 import { SignInForm } from './SignInForm';
@@ -154,9 +154,15 @@ export function RoutesModal({
     f.kind === 'folder' ? `folder:${f.name.toLowerCase()}` : f.kind;
   const activeFolderKey = folderFilterKey(filter.folder);
 
+  // This dialog closes first, so two are never open at once.
+  const openLibraryUpgrade = () => {
+    onClose();
+    openUpgrade('route-library');
+  };
+
   const startEditing = (r: SavedRouteSummary) => {
     if (!isPro) {
-      openUpgrade('route-library');
+      openLibraryUpgrade();
       return;
     }
     setEditingRoomId(r.roomId);
@@ -167,13 +173,13 @@ export function RoutesModal({
   const saveEditing = (r: SavedRouteSummary) => {
     onSetRouteLibrary(r.roomId, { folder: folderDraft, tags: parseTagInput(tagsDraft) });
     setEditingRoomId(null);
-    onNotify(`Updated "${r.title}"`);
+    onNotify(`Updated "${displayTitle(r.title)}"`);
   };
 
   const handleDuplicate = (roomId: string) => {
     if (!onDuplicateRoute) return;
     if (DUPLICATE_IS_PRO && !isPro) {
-      openUpgrade('route-library');
+      openLibraryUpgrade();
       return;
     }
     onDuplicateRoute(roomId);
@@ -184,9 +190,9 @@ export function RoutesModal({
     const shareUrl = `${window.location.origin}/r/${roomId}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
-      onNotify('Route link copied to clipboard');
+      onNotify('Link copied');
     } catch {
-      onNotify(`Route link: ${shareUrl}`);
+      onNotify(`Link: ${shareUrl}`);
     }
   };
 
@@ -202,7 +208,6 @@ export function RoutesModal({
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Route size={17} style={{ color: 'var(--accent)' }} />
             <h2>My routes</h2>
             {routes.length > 0 && (
               <span className="status-pill muted mono routes-count">{routes.length}</span>
@@ -271,7 +276,7 @@ export function RoutesModal({
               {authLoading ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
                   <div className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
-                  <span style={{ color: 'var(--ink-500)' }}>Checking cloud sync…</span>
+                  <span style={{ color: 'var(--ink-500)' }}>Checking your account…</span>
                 </div>
               ) : user ? null : (
                 <SignInForm
@@ -304,9 +309,9 @@ export function RoutesModal({
                       type="button"
                       className="hud-btn primary"
                       style={{ height: 28, fontSize: 12 }}
-                      onClick={() => openUpgrade('route-library')}
+                      onClick={openLibraryUpgrade}
                     >
-                      Upgrade for unlimited
+                      Upgrade to Pro
                     </button>
                   )}
                   {user && (
@@ -332,8 +337,7 @@ export function RoutesModal({
                 No saved routes yet
               </div>
               <div className="field-hint">
-                {pointVerb()} two points on the map to start planning — Wayline automatically saves your
-                routes here so you can work on them over time.
+                {pointVerb()} two points on the map. Your routes are saved here automatically.
               </div>
             </div>
           ) : (
@@ -462,7 +466,7 @@ export function RoutesModal({
 
                           <div className="saved-route-info">
                             <div className="saved-route-title-row">
-                              <span className="saved-route-title">{r.title}</span>
+                              <span className="saved-route-title">{displayTitle(r.title)}</span>
                               {isCurrent && <span className="status-pill ok">Current</span>}
                               {r.pinned && (
                                 <Pin
@@ -472,16 +476,10 @@ export function RoutesModal({
                                 />
                               )}
                             </div>
-                            <div className="saved-route-meta mono">
+                            <div className="saved-route-meta spaced-row">
                               <span>{formatDistance(r.distanceMeters, unit)}</span>
-                              <span>·</span>
                               <span>↗ {formatElevation(r.ascentMeters, unit)}</span>
-                              {r.updatedAt && (
-                                <>
-                                  <span>·</span>
-                                  <span>{formatRelativeTime(r.updatedAt)}</span>
-                                </>
-                              )}
+                              {r.updatedAt && <span>{formatRelativeTime(r.updatedAt)}</span>}
                             </div>
                             {(r.folder || r.tags.length > 0 || (r.cloudRejected && user)) && (
                               <div className="saved-route-meta">
@@ -541,7 +539,7 @@ export function RoutesModal({
                                 setMenuRoomId(r.roomId);
                               }}
                               title="More actions"
-                              aria-label={`More actions for ${r.title}`}
+                              aria-label={`More actions for ${displayTitle(r.title)}`}
                               aria-haspopup="menu"
                               aria-expanded={menuRoomId === r.roomId}
                             >
@@ -565,7 +563,7 @@ export function RoutesModal({
                                   >
                                     <Tags size={14} />
                                     <span>Folder &amp; tags</span>
-                                    {!isPro && <span className="pro-badge">PRO</span>}
+                                    {!isPro && <span className="pro-badge">Pro</span>}
                                   </button>
                                 )}
                                 {showDuplicate && (
@@ -580,7 +578,7 @@ export function RoutesModal({
                                   >
                                     <Copy size={14} />
                                     <span>Duplicate</span>
-                                    {DUPLICATE_IS_PRO && !isPro && <span className="pro-badge">PRO</span>}
+                                    {DUPLICATE_IS_PRO && !isPro && <span className="pro-badge">Pro</span>}
                                   </button>
                                 )}
                                 <button
@@ -607,7 +605,7 @@ export function RoutesModal({
                                     setMenuRoomId(null);
                                     setConfirmRemoveId(null);
                                     onRemoveRoute(r.roomId);
-                                    onNotify(`Removed "${r.title}" from saved list`);
+                                    onNotify(`Removed "${displayTitle(r.title)}"`);
                                   }}
                                 >
                                   <Trash2 size={14} />
@@ -676,12 +674,6 @@ export function RoutesModal({
                   })}
                 </div>
               )}
-              {routes.length <= 3 && !filtersActive && (
-                <div className="field-hint routes-few-hint">
-                  Every route you plan is saved here automatically.
-                  {onImportFile ? ' Drop a GPX file on the map to import one.' : ''}
-                </div>
-              )}
             </>
           )}
         </div>
@@ -696,7 +688,6 @@ export function RoutesModal({
                         height: 8,
                         borderRadius: 999,
                         backgroundColor: 'var(--success)',
-                        boxShadow: '0 0 0 3px var(--success-soft)',
                         flexShrink: 0,
                       }}
                     />
@@ -744,7 +735,7 @@ export function RoutesModal({
                       style={{ height: 28, padding: '0 8px', fontSize: 12 }}
                       onClick={() => {
                         void onSignOut();
-                        onNotify('Signed out — routes remain saved on this device');
+                        onNotify('Signed out. Your routes stay on this device.');
                       }}
                     >
                       <LogOut size={13} />

@@ -434,14 +434,14 @@ export const FloatingTools = memo(function FloatingTools({
               liveLocationMode === 'off'
                 ? 'Show my location'
                 : liveLocationMode === 'free'
-                  ? 'Center on my location'
+                  ? 'Centre on my location'
                   : 'Hide my location'
             }
             title={
               liveLocationMode === 'off'
                 ? 'Show my location'
                 : liveLocationMode === 'free'
-                  ? 'Center on my location'
+                  ? 'Centre on my location'
                   : 'Hide my location'
             }
           >

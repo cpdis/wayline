@@ -436,7 +436,7 @@ export const ElevationDrawer = memo(function ElevationDrawer({
     <section
       ref={sectionRef}
       className={`elevation-drawer ${expanded ? 'expanded' : 'collapsed'}`}
-      aria-label="Course stats and elevation profile"
+      aria-label="Route stats and elevation profile"
     >
       <div className="elevation-header">
         {activeLabel && (

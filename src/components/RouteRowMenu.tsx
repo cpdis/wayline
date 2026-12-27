@@ -127,7 +127,7 @@ export function RouteRowMenu({ roomId, title, onRemove, onNotify, onDuplicate, d
                 setPos(null);
                 setConfirm(false);
                 onRemove(roomId);
-                onNotify(`Removed "${title}" from saved list`);
+                onNotify(`Removed "${title}"`);
               }}
             >
               <Trash2 size={14} />

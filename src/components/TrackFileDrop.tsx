@@ -71,7 +71,7 @@ export function TrackDropOverlay() {
         <Upload size={20} style={{ color: 'var(--accent)' }} />
         <div>
           <div style={{ fontWeight: 650, color: 'var(--ink-950)' }}>Drop to import</div>
-          <div className="field-hint">GPX, TCX or FIT — read in your browser, never uploaded</div>
+          <div className="field-hint">GPX, TCX or FIT</div>
         </div>
       </div>
     </div>

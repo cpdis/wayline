@@ -146,7 +146,7 @@ const KNOWN_CODES = new Set<string>([
 
 function errorFor(status: number, body: { error?: unknown; code?: unknown } | null): RoomAccessError {
   const message = typeof body?.error === 'string' ? body.error : 'Something went wrong. Please try again.';
-  if (status === 401) return new RoomAccessError('sign_in_required', 'Sign in to manage this room.');
+  if (status === 401) return new RoomAccessError('sign_in_required', 'Sign in to manage this route.');
   if (status === 429) return new RoomAccessError('rate_limited', message);
   const code = typeof body?.code === 'string' && KNOWN_CODES.has(body.code) ? body.code : 'unavailable';
   return new RoomAccessError(code as RoomAccessErrorCode, message);
@@ -245,7 +245,7 @@ interface OwnerActionResponse extends RoomAccessView {
 
 async function requireToken(deps: RoomAccessDeps): Promise<string> {
   const token = await deps.getAccessToken().catch(() => null);
-  if (!token) throw new RoomAccessError('sign_in_required', 'Sign in to manage this room.');
+  if (!token) throw new RoomAccessError('sign_in_required', 'Sign in to manage this route.');
   return token;
 }
 

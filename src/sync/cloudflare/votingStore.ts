@@ -104,7 +104,7 @@ export function createVotingStore(options: { timeoutMs?: number } = {}): VotingS
       supported = true;
       server = message;
       if (!message.enabled) {
-        settleAll(fail('unsupported', 'Voting is not turned on for this room.'));
+        settleAll(fail('unsupported', 'Voting is not turned on for this route.'));
       } else {
         const mine = new Set(message.mine);
         for (const [variantId, vote] of [...pending]) {
@@ -128,7 +128,7 @@ export function createVotingStore(options: { timeoutMs?: number } = {}): VotingS
     },
     cast: (variantId, on, send) => {
       if (!supported || !server.enabled) {
-        return Promise.resolve(fail('unsupported', 'Voting is not turned on for this room.'));
+        return Promise.resolve(fail('unsupported', 'Voting is not turned on for this route.'));
       }
       if (!send(variantId, on)) {
         return Promise.resolve(fail('network', 'You are offline. Your vote was not recorded.'));

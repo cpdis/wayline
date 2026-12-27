@@ -5,10 +5,7 @@ import {
   Download,
   Footprints,
   MessageSquarePlus,
-  Minus,
   MousePointer2,
-  Navigation,
-  Sparkles,
 } from 'lucide-react';
 import type { ActiveTool, RoutingMode } from '../types/route';
 import {
@@ -20,6 +17,7 @@ import {
 } from '../sync/RoomContext';
 import { ShareControl, ViewOnlyBadge } from './SharePopover';
 import { APP_MENU_SHEET_ID } from './AppMenuSheet';
+import { displayTitle, storedTitle } from '../lib/routeTitle';
 import { AvatarFace } from './AvatarFace';
 
 interface TopHudProps {
@@ -28,13 +26,14 @@ interface TopHudProps {
   followingId: string | number | null;
   onToggleFollow: (connectionId: string | number) => void;
   onCopyShareLink: () => void;
+  /** Called once any share link has been copied. */
+  onShared?: () => void;
   /** Toast for share actions (link copied, room locked, …). */
   onNotify?: (message: string) => void;
   onOpenExport: () => void;
   /** Side menu: saved routes, settings, subscription. */
   menuOpen: boolean;
   onToggleMenu: () => void;
-  isCloudSynced: boolean;
   hasWaypoints: boolean;
   isRouting: boolean;
 }
@@ -45,11 +44,11 @@ export const TopHud = memo(function TopHud({
   followingId,
   onToggleFollow,
   onCopyShareLink,
+  onShared,
   onNotify,
   onOpenExport,
   menuOpen,
   onToggleMenu,
-  isCloudSynced,
   hasWaypoints,
   isRouting,
 }: TopHudProps) {
@@ -60,16 +59,16 @@ export const TopHud = memo(function TopHud({
   const { setTitle, setSport, setDefaultMode } = useRoomActions();
   const collaborators = usePresence(selectSlowCollaborators, slowPeersEqual);
 
-  const [draftTitle, setDraftTitle] = useState(meta.title);
+  const [draftTitle, setDraftTitle] = useState(() => displayTitle(meta.title));
 
   useEffect(() => {
-    setDraftTitle(meta.title);
+    setDraftTitle(displayTitle(meta.title));
   }, [meta.title]);
 
   const commitTitle = () => {
-    const trimmed = draftTitle.trim() || 'Untitled Course';
-    setDraftTitle(trimmed);
-    if (trimmed !== meta.title) setTitle(trimmed);
+    const next = storedTitle(draftTitle);
+    setDraftTitle(displayTitle(next));
+    if (next !== meta.title) setTitle(next);
   };
 
   const handleModeClick = (mode: RoutingMode) => {
@@ -94,7 +93,7 @@ export const TopHud = memo(function TopHud({
       ? connectionState === 'connected'
         ? 'Connected'
         : 'Reconnecting…'
-      : 'Local mode';
+      : 'On this device only';
 
   return (
     <header className={`top-hud ${menuOpen ? 'menu-open' : ''}`}>
@@ -105,7 +104,7 @@ export const TopHud = memo(function TopHud({
           type="button"
           className="app-menu-btn"
           onClick={onToggleMenu}
-          title={`Menu: my routes, settings · ${syncLabel}${isCloudSynced ? ' · Routes synced' : ''}`}
+          title={dotClass === 'connected' || dotClass === 'local' ? 'Menu' : `Menu (${syncLabel})`}
           aria-label="Menu: my routes and settings"
           aria-haspopup="dialog"
           aria-expanded={menuOpen}
@@ -120,9 +119,8 @@ export const TopHud = memo(function TopHud({
               className="brand-mark-img"
               aria-hidden="true"
             />
-            {/* Connection status lives on the logo: green when live, pulsing amber while
-                connecting, red when offline. Local-only rooms show no dot. */}
-            {dotClass !== 'local' && (
+            {/* Connection problems only: amber while reconnecting, red when offline. */}
+            {dotClass !== 'local' && dotClass !== 'connected' && (
               <span className={`brand-sync-pip sync-dot ${dotClass}`} aria-hidden="true" />
             )}
           </span>
@@ -144,8 +142,8 @@ export const TopHud = memo(function TopHud({
               (e.target as HTMLInputElement).blur();
             }
           }}
-          aria-label="Course name"
-          placeholder="Course name"
+          aria-label="Route name"
+          placeholder="Route name"
         />
 
         <div className="hud-divider hide-xs" />
@@ -157,7 +155,7 @@ export const TopHud = memo(function TopHud({
             className={`seg-item ${meta.sport === 'run' ? 'active' : ''}`}
             onClick={() => setSport('run')}
             disabled={!canEdit}
-            title="Running course"
+            title="Running route"
           >
             <Footprints size={14} />
             <span className="hide-sm">Run</span>
@@ -168,7 +166,7 @@ export const TopHud = memo(function TopHud({
             className={`seg-item ${meta.sport === 'bike' ? 'active' : ''}`}
             onClick={() => setSport('bike')}
             disabled={!canEdit}
-            title="Cycling course"
+            title="Cycling route"
           >
             <Bike size={14} />
             <span className="hide-sm">Bike</span>
@@ -187,9 +185,8 @@ export const TopHud = memo(function TopHud({
                 activeTool === 'draw' && meta.defaultMode === 'trail' ? 'active-accent' : ''
               }`}
               onClick={() => handleModeClick('trail')}
-              title="Trail & Popular-Style: prioritizes trails, greenways & quiet streets"
+              title="Follows trails, paths and quiet streets"
             >
-              <Sparkles size={13.5} />
               <span>Trail</span>
             </button>
             <button
@@ -199,9 +196,8 @@ export const TopHud = memo(function TopHud({
                 activeTool === 'draw' && meta.defaultMode === 'direct' ? 'active-accent' : ''
               }`}
               onClick={() => handleModeClick('direct')}
-              title="Direct / Road: shortest path staying cleanly on roads & avoiding crosswalk zigzags"
+              title="Shortest way along roads"
             >
-              <Navigation size={13.5} />
               <span>Direct</span>
             </button>
             <button
@@ -211,9 +207,8 @@ export const TopHud = memo(function TopHud({
                 activeTool === 'draw' && meta.defaultMode === 'manual' ? 'active-accent' : ''
               }`}
               onClick={() => handleModeClick('manual')}
-              title="Manual: straight off-trail segments"
+              title="Straight lines between points"
             >
-              <Minus size={13.5} />
               <span>Manual</span>
             </button>
           </div>
@@ -225,7 +220,7 @@ export const TopHud = memo(function TopHud({
             type="button"
             className={`hud-btn icon-only ${activeTool === 'select' ? 'active' : ''}`}
             onClick={() => onChangeTool(activeTool === 'select' ? 'draw' : 'select')}
-            title="Pan / Inspect mode (V)"
+            title="Move the map without adding points (V)"
           >
             <MousePointer2 size={15} />
           </button>
@@ -235,7 +230,7 @@ export const TopHud = memo(function TopHud({
             type="button"
             className={`hud-btn ${activeTool === 'comment' ? 'active' : ''}`}
             onClick={() => onChangeTool(activeTool === 'comment' ? 'draw' : 'comment')}
-            title="Drop a comment pin on the map (C)"
+            title="Add a comment to the map (C)"
           >
             <MessageSquarePlus size={15} />
             <span className="hide-sm">Comment</span>
@@ -262,7 +257,7 @@ export const TopHud = memo(function TopHud({
 
       {/* Right: Collaborators, Share, Export, Settings */}
       <div className="hud-pill hud-right">
-        <div className="avatar-stack" title="Click a friend's avatar to follow their view">
+        <div className="avatar-stack" title="People on this route">
           {collaborators.map((c) => {
             const isFollowing = !c.isSelf && followingId === c.connectionId;
             return (
@@ -282,7 +277,7 @@ export const TopHud = memo(function TopHud({
                   className={`avatar-chip ${isFollowing ? 'following' : ''}`}
                   style={{ backgroundColor: c.color }}
                   onClick={() => onToggleFollow(c.connectionId)}
-                  title={isFollowing ? `Following ${c.name} — click to stop` : `Follow ${c.name}'s viewport`}
+                  title={isFollowing ? `Stop following ${c.name}` : `Follow ${c.name}`}
                 >
                   <AvatarFace name={c.name} avatar={c.avatar} />
                 </button>
@@ -295,7 +290,7 @@ export const TopHud = memo(function TopHud({
           {syncLabel}
         </span>
 
-        <ShareControl onCopyShareLink={onCopyShareLink} onNotify={onNotify} />
+        <ShareControl onCopyShareLink={onCopyShareLink} onNotify={onNotify} onShared={onShared} />
 
         <button
           id="export-gpx-btn"
@@ -303,10 +298,10 @@ export const TopHud = memo(function TopHud({
           className="hud-btn primary"
           onClick={onOpenExport}
           disabled={!hasWaypoints}
-          title="Export GPX for Garmin / Strava"
+          title="Export route"
         >
           <Download size={14.5} />
-          <span className="hide-xs">GPX</span>
+          <span className="hide-xs">Export</span>
         </button>
       </div>
     </header>

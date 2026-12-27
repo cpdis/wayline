@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
  * Shown while a room connects. No room id (it means nothing to people); after a few seconds it
  * says the wait is long and offers a retry or a fresh route.
  */
-export function RoomLoadingScreen({ title = 'Opening the room…' }: { title?: string }) {
+export function RoomLoadingScreen({ title = 'Opening the route…' }: { title?: string }) {
   // After a few seconds, say so and offer a way out instead of an endless spinner.
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -24,7 +24,7 @@ export function RoomLoadingScreen({ title = 'Opening the room…' }: { title?: s
           <div className="spinner" />
           <div>
             <div className="loading-title">{title}</div>
-            <div className="loading-sub">{slow ? 'This is taking longer than usual.' : 'Loading your route…'}</div>
+            {slow && <div className="loading-sub">This is taking longer than usual.</div>}
           </div>
         </div>
         {slow && (
