@@ -18,6 +18,7 @@ import type {
   ApiKeysConfig,
   BasemapId,
   DistanceUnit,
+  FlatSpeeds,
   RouteSegment,
   UserProfile,
 } from './types/route';
@@ -27,12 +28,14 @@ import {
   loadApiKeys,
   loadDistanceMarkersEnabled,
   loadDistanceUnit,
+  loadFlatSpeeds,
   loadOnboardingState,
   loadUserProfile,
   type OnboardingState,
   resolveRoomIdFromUrl,
   saveDistanceMarkersEnabled,
   saveDistanceUnit,
+  saveFlatSpeeds,
   saveOnboardingState,
   saveUserProfile,
 } from './lib/config';
@@ -284,6 +287,7 @@ function RouteStudioWorkspace({
   const [basemap, setBasemap] = useState<BasemapId>('outdoors');
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const [unit, setUnit] = useState<DistanceUnit>(() => loadDistanceUnit());
+  const [flatSpeeds, setFlatSpeeds] = useState<FlatSpeeds>(() => loadFlatSpeeds());
   const [distanceMarkers, setDistanceMarkers] = useState(() => loadDistanceMarkersEnabled());
   const handleToggleDistanceMarkers = useCallback(() => {
     setDistanceMarkers((prev) => {
@@ -937,6 +941,11 @@ function RouteStudioWorkspace({
     saveDistanceUnit(next);
   }, []);
 
+  const handleChangeFlatSpeeds = useCallback((next: FlatSpeeds) => {
+    setFlatSpeeds(next);
+    saveFlatSpeeds(next);
+  }, []);
+
   const handleToggleDrawer = useCallback(() => {
     setDrawerExpanded((v) => !v);
   }, []);
@@ -1397,9 +1406,9 @@ function RouteStudioWorkspace({
           comparisonSeries={comparisonSeries}
           accentColor={activeColor}
           activeLabel={variants.length > 0 ? (activeVariant ? activeVariant.name : 'Main') : undefined}
-          waypointCount={waypoints.length}
           sport={meta.sport}
           unit={unit}
+          flatSpeeds={flatSpeeds}
           expanded={drawerOpen}
           onToggleExpanded={handleToggleDrawer}
           onHoverPoint={handleHoverPoint}
@@ -1463,6 +1472,8 @@ function RouteStudioWorkspace({
               onChangeTheme={theme.setPreference}
               unit={unit}
               onChangeUnit={handleChangeUnit}
+              flatSpeeds={flatSpeeds}
+              onChangeFlatSpeeds={handleChangeFlatSpeeds}
               onSaveProfile={handleSaveProfileWithToast}
               nameOnly={setupNameOnly}
               userEmail={savedRoutes.user?.email ?? null}

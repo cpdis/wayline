@@ -4,6 +4,12 @@ export type ActiveTool = 'draw' | 'select' | 'comment';
 export type BasemapId = 'outdoors' | 'topo' | 'satellite';
 export type DistanceUnit = 'km' | 'mi';
 
+/** The flat-ground speeds behind the estimated time. */
+export interface FlatSpeeds {
+  runSecondsPerKm: number;
+  rideKmh: number;
+}
+
 export type Waypoint = {
   id: string;
   lng: number;

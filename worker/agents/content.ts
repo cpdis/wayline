@@ -106,7 +106,7 @@ public, needs no key, and speaks Streamable HTTP (stateless, JSON responses) at
   \`activity\` of \`run\` (default), \`walk\` or \`ride\`. Optional \`style\`: \`trail\` (default; prefers
   paths, greenways and quiet roads) or \`direct\` (shortest). Optional \`include_gpx\` returns a GPX 1.1
   track with elevation. Returns distance (km and miles), ascent and descent in metres, and an
-  estimated moving time (about 5:30 per km running on the flat, 24 km/h riding, slower when
+  estimated moving time (about 5:00 per km running on the flat, 24 km/h riding, slower when
   climbing; walking is estimated at 6 km/h).
 
 ## How to use it well

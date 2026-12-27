@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { estimateMovingTimeSeconds } from './geo';
 import type { MapComment } from '../types/route';
 import { computePacePlan } from './paceCalculator';
 import {
   computePaceCard,
   condenseSplits,
   DEFAULT_PACE_INPUTS,
+  formatRideSpeedInput,
+  formatRunPaceInput,
+  parseRideSpeed,
+  parseRunPace,
   formatDurationInput,
   layoutPaceCard,
   parseDuration,
@@ -180,5 +185,33 @@ describe('layoutPaceCard', () => {
     const t = texts(layoutPaceCard({ title: 'Ride', plan, stops: [] }).items);
     expect(t.some((s) => s.includes('simple speed model'))).toBe(true);
     expect(t.some((s) => s.includes('Minetti'))).toBe(false);
+  });
+});
+
+describe('flat speed settings', () => {
+  it('reads and shows run pace in the chosen unit', () => {
+    expect(parseRunPace('5:00', 'km')).toBe(300);
+    const perKm = parseRunPace('8:00', 'mi');
+    expect(perKm).toBeCloseTo(298.26, 1);
+    expect(formatRunPaceInput(perKm as number, 'mi')).toBe('8:00');
+    expect(formatRunPaceInput(330, 'mi')).toBe('8:51');
+    expect(parseRunPace('0:30', 'km')).toBeNull();
+    expect(parseRunPace('', 'km')).toBeNull();
+  });
+
+  it('reads and shows ride speed in the chosen unit', () => {
+    expect(parseRideSpeed('30', 'km')).toBe(30);
+    const kmh = parseRideSpeed('18.5', 'mi');
+    expect(formatRideSpeedInput(kmh as number, 'mi')).toBe('18.5');
+    expect(formatRideSpeedInput(24, 'mi')).toBe('14.9');
+    expect(parseRideSpeed('fast', 'km')).toBeNull();
+  });
+
+  it('keeps the default estimate and scales flat and climbing time together', () => {
+    expect(estimateMovingTimeSeconds(10_000, 100, 'run')).toBe(3090);
+    expect(estimateMovingTimeSeconds(24_000, 600, 'bike')).toBe(7200);
+    const speeds = { runSecondsPerKm: 600, rideKmh: 48 };
+    expect(estimateMovingTimeSeconds(10_000, 100, 'run', speeds)).toBe(6180);
+    expect(estimateMovingTimeSeconds(24_000, 600, 'bike', speeds)).toBe(3600);
   });
 });

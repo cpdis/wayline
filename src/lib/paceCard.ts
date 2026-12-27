@@ -116,6 +116,27 @@ export function parseSpeed(text: string): number | null {
   return v >= 3 && v <= 120 ? v : null;
 }
 
+/** Flat run pace as typed (`m:ss` per unit) → seconds per km; null outside 2:00–30:00 per unit. */
+export function parseRunPace(text: string, unit: DistanceUnit): number | null {
+  const seconds = parseDuration(text);
+  if (!seconds || seconds < 120 || seconds > 30 * 60) return null;
+  return (seconds * METERS_PER_KM) / unitMeters(unit);
+}
+
+export function formatRunPaceInput(secondsPerKm: number, unit: DistanceUnit): string {
+  return formatClockDuration((secondsPerKm * unitMeters(unit)) / METERS_PER_KM);
+}
+
+/** Flat ride speed as typed (km/h or mph) → km/h; null when out of range. */
+export function parseRideSpeed(text: string, unit: DistanceUnit): number | null {
+  const speed = parseSpeed(text);
+  return speed === null ? null : (speed * unitMeters(unit)) / METERS_PER_KM;
+}
+
+export function formatRideSpeedInput(kmh: number, unit: DistanceUnit): string {
+  return String(Math.round(((kmh * METERS_PER_KM) / unitMeters(unit)) * 10) / 10);
+}
+
 export type PaceTargetResult =
   | { ok: true; target: { kind: 'pace'; seconds: number; per: DistanceUnit } | { kind: 'finish'; seconds: number } }
   | { ok: false; field: 'pace' | 'speed' | 'finish'; message: string };
