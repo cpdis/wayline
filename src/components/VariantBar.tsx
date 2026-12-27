@@ -566,8 +566,7 @@ export const VariantBar = memo(function VariantBar({
             <button
               id="delete-variant-btn"
               type="button"
-              className="hud-btn icon-only danger"
-              style={{ height: 28, width: 28 }}
+              className="hud-btn icon-only danger variant-delete-btn"
               onClick={handleDelete}
               title={`Delete ${activeVariant.name}`}
             >
