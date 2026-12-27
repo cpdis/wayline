@@ -3,7 +3,7 @@
  * selection, and the layout of the shareable PNG. Pure apart from localStorage; the canvas
  * drawing itself (PaceCardModal) only replays the layout produced here.
  */
-import type { DistanceUnit, MapComment, Sport } from '../types/route';
+import type { DistanceUnit, FlatSpeeds, MapComment, Sport } from '../types/route';
 import { formatDistance, formatElevation } from './geo';
 import {
   computePacePlan,
@@ -39,35 +39,63 @@ export interface PaceCardInputs {
 
 export const DEFAULT_PACE_INPUTS: PaceCardInputs = {
   mode: 'pace',
-  paceText: '5:30',
-  speedText: '25',
+  paceText: '5:00',
+  speedText: '24',
   finishText: '1:00:00',
   startText: '',
 };
 
 const STORAGE_PREFIX = 'wayline:pace_card_v1:';
 
-export function loadPaceInputs(roomId: string): PaceCardInputs {
+/** What a card starts from when the runner has not typed a pace or speed for this route. */
+export type PaceStart = Pick<PaceCardInputs, 'paceText' | 'speedText'>;
+
+/** The run pace and ride speed from Settings, as the card's fields show them. */
+export function paceStartFrom(speeds: FlatSpeeds, unit: DistanceUnit): PaceStart {
+  return {
+    paceText: formatRunPaceInput(speeds.runSecondsPerKm, unit),
+    speedText: formatRideSpeedInput(speeds.rideKmh, unit),
+  };
+}
+
+/**
+ * Cards saved before the pace setting existed always stored both fields, typed or not, so the old
+ * starting values there mean "not typed".
+ */
+const UNVERSIONED_START: PaceStart = { paceText: '5:30', speedText: '25' };
+
+export function loadPaceInputs(roomId: string, start: PaceStart): PaceCardInputs {
+  const fresh = { ...DEFAULT_PACE_INPUTS, ...start };
   try {
     const raw = localStorage.getItem(STORAGE_PREFIX + roomId);
-    if (!raw) return DEFAULT_PACE_INPUTS;
-    const p = JSON.parse(raw) as Partial<Record<keyof PaceCardInputs, unknown>>;
+    if (!raw) return fresh;
+    const p = JSON.parse(raw) as Partial<Record<keyof PaceCardInputs | 'v', unknown>>;
     const str = (v: unknown, d: string) => (typeof v === 'string' && v.length <= 16 ? v : d);
+    const typed = (key: keyof PaceStart) =>
+      p.v === undefined && p[key] === UNVERSIONED_START[key] ? start[key] : str(p[key], start[key]);
     return {
       mode: p.mode === 'finish' ? 'finish' : 'pace',
-      paceText: str(p.paceText, DEFAULT_PACE_INPUTS.paceText),
-      speedText: str(p.speedText, DEFAULT_PACE_INPUTS.speedText),
+      paceText: typed('paceText'),
+      speedText: typed('speedText'),
       finishText: str(p.finishText, DEFAULT_PACE_INPUTS.finishText),
       startText: str(p.startText, DEFAULT_PACE_INPUTS.startText),
     };
   } catch {
-    return DEFAULT_PACE_INPUTS;
+    return fresh;
   }
 }
 
-export function savePaceInputs(roomId: string, inputs: PaceCardInputs): void {
+/** Leaves out a pace or speed that still matches `start`, so the card keeps following Settings. */
+export function savePaceInputs(roomId: string, inputs: PaceCardInputs, start: PaceStart): void {
+  const { paceText, speedText, ...rest } = inputs;
+  const stored = {
+    v: 2,
+    ...rest,
+    ...(paceText === start.paceText ? {} : { paceText }),
+    ...(speedText === start.speedText ? {} : { speedText }),
+  };
   try {
-    localStorage.setItem(STORAGE_PREFIX + roomId, JSON.stringify(inputs));
+    localStorage.setItem(STORAGE_PREFIX + roomId, JSON.stringify(stored));
   } catch {
     // Storage blocked or full: the card still works for this session.
   }

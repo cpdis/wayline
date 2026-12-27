@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Copy, Download, X } from 'lucide-react';
 import type { DistanceUnit, RouteSegment, Sport } from '../types/route';
 import { useRoomDocument } from '../sync/RoomContext';
+import { loadFlatSpeeds } from '../lib/config';
 import { formatDistance } from '../lib/geo';
 import { flattenSegmentCoords } from '../lib/routeProfile';
 import { formatClockDuration, formatPace, formatPaceSummary } from '../lib/paceCalculator';
@@ -12,6 +13,7 @@ import {
   layoutPaceCard,
   loadPaceInputs,
   paceModelLabel,
+  paceStartFrom,
   savePaceInputs,
   type PaceCardInputs,
   type PaceCardLayout,
@@ -95,12 +97,13 @@ function safeFileName(title: string): string {
 
 export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCardModalProps) {
   const { roomId, comments } = useRoomDocument();
-  const [inputs, setInputs] = useState<PaceCardInputs>(() => loadPaceInputs(roomId));
+  const [start] = useState(() => paceStartFrom(loadFlatSpeeds(), unit));
+  const [inputs, setInputs] = useState<PaceCardInputs>(() => loadPaceInputs(roomId, start));
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    savePaceInputs(roomId, inputs);
-  }, [roomId, inputs]);
+    savePaceInputs(roomId, inputs, start);
+  }, [roomId, inputs, start]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -238,7 +241,7 @@ export function PaceCardModal({ segments, sport, unit, title, onClose }: PaceCar
                       id="pace-pace-input"
                       className="text-input mono"
                       inputMode="numeric"
-                      placeholder="5:30"
+                      placeholder="5:00"
                       value={inputs.paceText}
                       aria-invalid={invalid === 'pace'}
                       onChange={(e) => set({ paceText: formatDurationInput(e.target.value) })}

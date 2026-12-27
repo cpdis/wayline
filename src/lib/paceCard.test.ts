@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { estimateMovingTimeSeconds } from './geo';
 import type { MapComment } from '../types/route';
 import { computePacePlan } from './paceCalculator';
@@ -8,6 +8,8 @@ import {
   DEFAULT_PACE_INPUTS,
   formatRideSpeedInput,
   formatRunPaceInput,
+  loadPaceInputs,
+  paceStartFrom,
   parseRideSpeed,
   parseRunPace,
   formatDurationInput,
@@ -15,6 +17,7 @@ import {
   parseDuration,
   parseStartTime,
   resolvePaceTarget,
+  savePaceInputs,
   selectEtaStops,
   type CardItem,
 } from './paceCard';
@@ -213,5 +216,38 @@ describe('flat speed settings', () => {
     const speeds = { runSecondsPerKm: 600, rideKmh: 48 };
     expect(estimateMovingTimeSeconds(10_000, 100, 'run', speeds)).toBe(6180);
     expect(estimateMovingTimeSeconds(24_000, 600, 'bike', speeds)).toBe(3600);
+  });
+});
+
+describe('where the pace card starts', () => {
+  const KEY = 'wayline:pace_card_v1:room';
+  let store: Map<string, string>;
+  beforeEach(() => {
+    store = new Map();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const start = paceStartFrom({ runSecondsPerKm: 270, rideKmh: 28 }, 'km');
+
+  it('uses the pace and speed from Settings', () => {
+    expect(start).toEqual({ paceText: '4:30', speedText: '28' });
+    expect(loadPaceInputs('room', start)).toMatchObject(start);
+  });
+
+  it('follows a later change in Settings until a pace is typed for the route', () => {
+    savePaceInputs('room', loadPaceInputs('room', start), start);
+    const later = { paceText: '6:00', speedText: '20' };
+    expect(loadPaceInputs('room', later)).toMatchObject(later);
+    savePaceInputs('room', { ...loadPaceInputs('room', later), paceText: '5:30' }, later);
+    expect(loadPaceInputs('room', start)).toMatchObject({ paceText: '5:30', speedText: '28' });
+  });
+
+  it('treats the old starting values in earlier saved cards as not typed', () => {
+    store.set(KEY, JSON.stringify({ mode: 'finish', paceText: '5:30', speedText: '31', finishText: '45:00', startText: '' }));
+    expect(loadPaceInputs('room', start)).toMatchObject({ mode: 'finish', paceText: '4:30', speedText: '31', finishText: '45:00' });
   });
 });
