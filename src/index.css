@@ -1560,6 +1560,11 @@ a,
   transition: background 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease);
 }
 
+.variant-delete-btn {
+  width: 28px;
+  height: 28px;
+}
+
 .vote-pill:hover {
   background: var(--surface-hover);
   color: var(--ink-950);
@@ -1920,7 +1925,7 @@ a,
   gap: 5px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--ink-900);
+  color: var(--ink-950);
   background: var(--accent-soft);
   border-radius: 8px;
   flex-shrink: 0;
@@ -1950,8 +1955,8 @@ a,
 
 .view-first-chip.done,
 .view-first-chip.done:hover {
-  background: var(--ink-900);
-  color: var(--surface-solid);
+  background: var(--surface-inverse);
+  color: var(--ink-on-inverse);
 }
 
 /* A tap on the map was ignored: a soft ring points at Edit. */
@@ -2166,6 +2171,7 @@ a,
     --safari-top-bleed: 64px;
     --safari-bottom-bleed: 140px;
     --safari-scroll-offset: 64px;
+    --top-row-h: 48px;
   }
 
   /* Allow iOS 26 Safari Liquid Glass to composite live map pixels behind both status bar & bottom toolbar */
@@ -2236,57 +2242,85 @@ a,
     left: 10px;
     right: 10px;
     grid-template-rows: auto;
-    gap: 6px;
+    gap: 8px;
   }
-  .top-hud .hud-pill {
-    padding: 3px;
-    gap: 2px;
-    border-radius: 12px;
+  /* Both top rows are the same height, with the same size of button inside. */
+  .top-hud .hud-pill,
+  .variant-bar {
+    box-sizing: border-box;
+    height: var(--top-row-h);
+    padding: 4px;
+    gap: 4px;
+    border-radius: 14px;
+  }
+  .top-hud .hud-btn,
+  .variant-bar .hud-btn,
+  .variant-bar .variant-chip {
+    height: 38px;
+    font-size: 14px;
+    border-radius: 10px;
   }
   .top-hud .hud-btn {
-    height: 30px;
-    padding: 0 7px;
-    font-size: 12px;
+    min-width: 38px;
+    padding: 0 8px;
+    justify-content: center;
   }
-  .top-hud .hud-btn.icon-only {
-    width: 30px;
+  .top-hud .hud-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+  .variant-bar .hud-btn {
+    min-width: 38px;
+    padding: 0 11px;
+    justify-content: center;
+  }
+  .variant-bar .hud-btn.icon-only {
+    width: 38px;
     padding: 0;
   }
-  .top-hud .hud-btn.primary {
-    padding: 0 9px;
+  .variant-bar .vote-pill {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 13px;
   }
-  .top-hud .segmented .seg-item {
-    height: 26px;
-    padding: 0 8px;
-    font-size: 12px;
+  .variant-bar .hud-btn svg {
+    width: 16px;
+    height: 16px;
   }
   .hud-left {
     overflow: hidden;
   }
   .title-input {
-    height: 30px;
+    height: 38px;
     padding: 0 6px;
-    font-size: 13px;
+    font-size: 14px;
+  }
+  .top-hud .app-menu-btn + .title-input {
+    margin-left: -12px;
+  }
+  .app-menu-btn {
+    height: 38px;
+  }
+  .app-menu-btn .brand-mark {
+    width: 34px;
+    height: 34px;
   }
   .avatar-chip {
-    width: 26px;
-    height: 26px;
-    font-size: 10.5px;
+    width: 32px;
+    height: 32px;
+    font-size: 12px;
   }
 
   /* Compact second toolbar stays one row and scrolls sideways when alternatives
      don't fit, so adding one never pushes a tool onto a second row. */
   .variant-bar-wrap {
-    top: calc(max(10px, env(safe-area-inset-top)) + 44px);
+    top: calc(max(10px, env(safe-area-inset-top)) + var(--top-row-h) + 12px);
     max-width: calc(100vw - 20px);
   }
   .variant-bar {
     flex-wrap: nowrap;
     overflow-x: auto;
     justify-content: flex-start;
-    padding: 4px;
-    gap: 4px;
-    border-radius: 14px;
     touch-action: pan-x;
   }
   .variant-bar > * {
@@ -2296,10 +2330,10 @@ a,
     display: none;
   }
   .variant-bar .variant-chip {
-    padding: 0 9px;
+    padding: 0 12px;
   }
   .status-banner-wrap {
-    top: calc(max(10px, env(safe-area-inset-top)) + 124px);
+    top: calc(max(10px, env(safe-area-inset-top)) + 2 * var(--top-row-h) + 24px);
   }
 
   /* Tuck side rails into two minimal horizontal bottom corner pills cleanly above the summary drawer */
@@ -2961,7 +2995,7 @@ a,
 
 .saved-route-actions .hud-btn.icon-only:hover,
 .saved-route-actions .route-more-btn.open {
-  color: var(--ink-900);
+  color: var(--ink-950);
   background: var(--ink-50);
 }
 
@@ -2993,7 +3027,7 @@ a,
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--ink-900);
+  color: var(--ink-950);
   font: inherit;
   font-size: 13.5px;
   text-align: left;
@@ -3242,7 +3276,7 @@ a,
     background: var(--surface-subtle);
     color: var(--ink-600);
   }
-  .hud-btn:hover:not(:disabled):not(.active):not(.primary),
+  .hud-btn:hover:not(:disabled):not(.active):not(.primary):not(.view-first-chip),
   .variant-chip:hover:not(.active),
   .checkbox-row:hover,
   .spice-toggle-row:hover,
