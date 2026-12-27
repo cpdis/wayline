@@ -9,7 +9,6 @@ import {
   FileUp,
   Folder,
   Link2,
-  LogOut,
   MoreHorizontal,
   Pin,
   Plus,
@@ -69,7 +68,6 @@ interface RoutesModalProps {
   onDuplicateRoute?: (roomId: string) => void;
   onSendMagicLink: (email: string) => Promise<{ error: string | null }>;
   onVerifyEmailCode: (email: string, code: string) => Promise<{ error: string | null }>;
-  onSignOut: () => Promise<void>;
   onRefreshCloud: () => Promise<void>;
   onNotify: (message: string) => void;
 }
@@ -94,7 +92,6 @@ export function RoutesModal({
   onDuplicateRoute,
   onSendMagicLink,
   onVerifyEmailCode,
-  onSignOut,
   onRefreshCloud,
   onNotify,
 }: RoutesModalProps) {
@@ -300,7 +297,9 @@ export function RoutesModal({
                   {unsyncedCount === 1 ? '1 route is' : `${unsyncedCount} routes are`} saved on this
                   device only.{' '}
                   {isPro
-                    ? 'Refresh to try syncing again.'
+                    ? unsyncedCount === 1
+                      ? 'It could not be synced.'
+                      : 'They could not be synced.'
                     : `Free accounts sync up to ${savedRouteLimit ?? 10} routes across devices.`}
                 </div>
                 <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
@@ -321,7 +320,7 @@ export function RoutesModal({
                       style={{ height: 28, fontSize: 12 }}
                       onClick={() => void onRefreshCloud()}
                     >
-                      <RefreshCw size={12.5} />
+                      <RefreshCw size={12.5} className={syncing ? 'spin-icon' : ''} />
                       <span>Retry sync</span>
                     </button>
                   )}
@@ -677,74 +676,6 @@ export function RoutesModal({
             </>
           )}
         </div>
-        {/* Signed in: who and how synced, one quiet line under the list. */}
-        {isCloudEnabled && user && !authLoading && (
-          <div className="modal-footer routes-account-footer">
-                <div className="sync-signed-in-row">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <span
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 999,
-                        backgroundColor: 'var(--success)',
-                        flexShrink: 0,
-                      }}
-                    />
-                    <div style={{ minWidth: 0 }}>
-                      <div className="sync-email-row">
-                      <div
-                        style={{
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          color: 'var(--ink-950)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {user.email}
-                      </div>
-                      {billingAvailable && (
-                        <span className={`plan-chip ${isPro ? 'pro' : ''}`}>{isPro ? 'Pro' : 'Free'}</span>
-                      )}
-                      </div>
-                      <div className="field-hint">
-                        {syncing
-                          ? 'Syncing routes…'
-                          : !isPro && billingAvailable && savedRouteLimit !== null
-                            ? `${Math.min(routes.length - unsyncedCount, savedRouteLimit)} of ${savedRouteLimit} routes synced`
-                            : 'Routes synced across your devices'}
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="hud-btn icon-only"
-                      style={{ width: 28, height: 28 }}
-                      onClick={() => void onRefreshCloud()}
-                      title="Refresh synced routes"
-                    >
-                      <RefreshCw size={13.5} className={syncing ? 'spin-icon' : ''} />
-                    </button>
-                    <button
-                      id="sign-out-btn"
-                      type="button"
-                      className="hud-btn"
-                      style={{ height: 28, padding: '0 8px', fontSize: 12 }}
-                      onClick={() => {
-                        void onSignOut();
-                        onNotify('Signed out. Your routes stay on this device.');
-                      }}
-                    >
-                      <LogOut size={13} />
-                      <span>Sign out</span>
-                    </button>
-                  </div>
-                </div>
-          </div>
-        )}
       </div>
     </div>
   );

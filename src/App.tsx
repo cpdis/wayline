@@ -1506,7 +1506,6 @@ function RouteStudioWorkspace({
               onDuplicateRoute={handleDuplicateRoute}
               onSendMagicLink={savedRoutes.sendMagicLink}
               onVerifyEmailCode={savedRoutes.verifyEmailCode}
-              onSignOut={savedRoutes.signOut}
               onRefreshCloud={savedRoutes.refreshCloud}
               onNotify={showToast}
             />

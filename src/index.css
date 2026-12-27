@@ -2858,13 +2858,6 @@ a,
   border: 1px solid var(--border-hairline);
 }
 
-.sync-signed-in-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 .saved-routes-list {
   display: flex;
   flex-direction: column;
@@ -5264,26 +5257,6 @@ a,
 }
 
 /* Plan next to the signed-in email in My routes. */
-.sync-email-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.plan-chip {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  background: var(--ink-100, #f1f5f9);
-  color: var(--ink-600);
-}
-.plan-chip.pro {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 /* Library: folder chips and the sport / distance dropdowns share one row where there's room. */
 @media (min-width: 601px) {
   .library-filter-bar {
@@ -5453,14 +5426,6 @@ a,
   flex: none;
 }
 
-/* My routes: the account sits in the footer, under the list. */
-.routes-account-footer {
-  justify-content: stretch;
-  padding-block: 10px;
-}
-.routes-account-footer .sync-signed-in-row {
-  width: 100%;
-}
 .routes-few-hint {
   text-align: center;
   padding: 10px 12px 2px;
