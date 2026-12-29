@@ -65,6 +65,7 @@
 
 .visits-table th:first-child {
   padding-left: 0;
+  white-space: nowrap;
   text-align: left;
 }
 
