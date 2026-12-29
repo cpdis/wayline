@@ -2,15 +2,21 @@
  * The visit counter (supabase/migrations/*_visit_counts.sql).
  *
  *   POST /api/count  { step, ref?, roomId? }  adds one to today's total for that code and step.
- *   GET  /api/visits?days=30                  the totals, for the accounts in OWNER_USER_IDS only.
+ *   GET  /api/visits?days=30                  the totals, for the owner only.
  *
- * Nothing about the caller is stored or logged: no cookie, id, address or room. Everyone but the
- * owner gets the same 404 from the second endpoint, signed in or not.
+ * Nothing about the caller is stored or logged: no cookie, id, address or room.
+ *
+ * The owner is an account in OWNER_USER_IDS that also sends OWNER_PAGE_KEY, the last part of the
+ * page's address. Both live only in Worker secrets, so neither the repository nor the browser code
+ * names the address. For anyone else the second endpoint does not exist: this handler steps aside
+ * and they get the answer any unknown /api path gives.
  */
 import { readTextCapped } from '../../api/_body';
 import { isValidRoomId } from '../../shared/roomId';
 import {
   isVisitStep,
+  OWNER_KEY_HEADER,
+  OWNER_KEY_PATTERN,
   VISIT_RANGES,
   visitSource,
   type VisitCountRow,
@@ -20,8 +26,9 @@ import {
 import type { Env } from '../env';
 import { getAuthedUser, isUuid } from '../lib/auth';
 import { BOT_USER_AGENT_RE } from '../lib/crawler';
-import { guardApiRequest } from '../lib/guard';
+import { checkRateLimit, guardApiRequest, isAllowedOrigin } from '../lib/guard';
 import { adminRest, adminRpc } from '../lib/supabaseAdmin';
+import { timingSafeEqualStrings } from '../room/access';
 import { resolveRoomRef } from '../room/viewLinks';
 
 const MAX_BODY_BYTES = 500;
@@ -111,12 +118,14 @@ async function handleCount(request: Request, env: Env, deps: VisitsDeps): Promis
   return done;
 }
 
-async function handleRead(request: Request, env: Env, deps: VisitsDeps, url: URL): Promise<Response> {
-  if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
-  const denied = await guardApiRequest(request, 'visits', 60);
-  if (denied) return denied;
+async function handleRead(request: Request, env: Env, deps: VisitsDeps, url: URL): Promise<Response | null> {
+  const expected = (env.OWNER_PAGE_KEY ?? '').trim();
+  const key = request.headers.get(OWNER_KEY_HEADER) ?? '';
+  if (request.method !== 'GET' || !OWNER_KEY_PATTERN.test(expected) || !OWNER_KEY_PATTERN.test(key)) return null;
+  if (!isAllowedOrigin(request) || !(await checkRateLimit(request, 'visits', 60)).allowed) return null;
+  if (!(await timingSafeEqualStrings(key, expected))) return null;
   const userId = await deps.getUserId(request, env);
-  if (!userId || !isOwner(env, userId)) return json({ error: 'Not found' }, 404);
+  if (!userId || !isOwner(env, userId)) return null;
 
   const asked = Number(url.searchParams.get('days'));
   const days = VISIT_RANGES.find((d) => d === asked) ?? 30;

@@ -72,6 +72,8 @@ STRAVA_ALLOWED_USER_IDS=
 # Only the list set: nobody else sees the feature. Neither set: everyone may connect.
 STRAVA_MAX_ATHLETES=
 
-# Visit counter (worker/visits). Comma-separated Wayline user ids that may open /visits; empty: nobody.
-# Counting itself needs only SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
+# Visit counter (worker/visits). Counting needs only SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
+# The numbers are at /<OWNER_PAGE_KEY>, 20 to 64 of a-z and 0-9 (`openssl rand -hex 16`), and open
+# only for the signed-in Wayline user ids in OWNER_USER_IDS (comma-separated). Either empty: no page.
+OWNER_PAGE_KEY=
 OWNER_USER_IDS=

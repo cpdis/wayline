@@ -4,7 +4,8 @@ import { handleVisitsRequest, type VisitsDeps } from './routes';
 
 const OWNER = '3f0c9a52-7d1e-4b7a-9d55-0c1f6f1f2a10';
 const OTHER = '9b2d6c1e-0a4f-4e0b-8a3c-5d7e9f1a2b3c';
-const env = { OWNER_USER_IDS: ` ${OWNER.toUpperCase()} , not-an-id` } as Env;
+const KEY = 'k3y0123456789abcdef0123';
+const env = { OWNER_USER_IDS: ` ${OWNER.toUpperCase()} , not-an-id`, OWNER_PAGE_KEY: KEY } as Env;
 
 let ip = 0;
 const headers = (extra: Record<string, string> = {}) => ({
@@ -18,7 +19,8 @@ const count = (body: unknown, extra: Record<string, string> = {}) =>
     headers: headers(extra),
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
-const visits = (query = '') => new Request(`https://wayline.run/api/visits${query}`, { headers: headers() });
+const visits = (query = '', key = KEY, init: RequestInit = {}) =>
+  new Request(`https://wayline.run/api/visits${query}`, { headers: headers({ 'X-Page-Key': key }), ...init });
 
 const deps = (patch: Partial<VisitsDeps> = {}) => ({
   getUserId: vi.fn<VisitsDeps['getUserId']>(async () => OWNER),
@@ -100,16 +102,22 @@ describe('GET /api/visits', () => {
     expect(d.read).toHaveBeenCalledWith(env, '2026-12-22');
   });
 
-  it('does not exist for anyone else, or when no owner is set', async () => {
-    const cases: [Env, string | null][] = [
-      [env, OTHER],
-      [env, null],
-      [{} as Env, OWNER],
-      [{ OWNER_USER_IDS: 'not-an-id' } as Env, 'not-an-id'],
+  it('does not exist for anyone else, or when the owner or the address is not set', async () => {
+    const cases: [Env, string | null, Request][] = [
+      [env, OTHER, visits()],
+      [env, null, visits()],
+      [env, OWNER, visits('', 'k3y0123456789abcdef0124')],
+      [env, OWNER, visits('', '')],
+      [env, OWNER, visits('', KEY, { method: 'POST' })],
+      [{ OWNER_USER_IDS: OWNER } as Env, OWNER, visits()],
+      [{ OWNER_USER_IDS: OWNER, OWNER_PAGE_KEY: 'short' } as Env, OWNER, visits('', 'short')],
+      [{ OWNER_PAGE_KEY: KEY } as Env, OWNER, visits()],
+      [{ OWNER_PAGE_KEY: KEY, OWNER_USER_IDS: 'not-an-id' } as Env, 'not-an-id', visits()],
     ];
-    for (const [e, id] of cases) {
+    for (const [e, id, request] of cases) {
       const d = deps({ getUserId: async () => id });
-      expect((await handleVisitsRequest(visits(), e, d))?.status).toBe(404);
+      // Null: the router answers as for any unknown /api path.
+      expect(await handleVisitsRequest(request, e, d)).toBeNull();
       expect(d.read).not.toHaveBeenCalled();
     }
   });

@@ -83,6 +83,8 @@ import {
   shouldOpenViewFirst,
 } from './lib/viewFirst';
 import { type Arrival, countFirstRoute, countSecondPerson, countVisit } from './lib/visitCounter';
+import { loadVisits, ownerKeyFromUrl } from './lib/ownerVisits';
+import type { VisitCounts } from '../shared/visits';
 import { LocalRoomShell } from './sync/LocalAdapter';
 import { TopHud } from './components/TopHud';
 import { AppMenuSheet } from './components/AppMenuSheet';
@@ -1612,13 +1614,43 @@ function arrivalFromUrl(): Arrival {
   return { sharedRoute: Boolean(linked) && !known(linked!), signInReturn: searchParams.has('code') };
 }
 
+/**
+ * An address made of one long key may be the owner's page; only the server knows (worker/visits).
+ * For everyone else such an address opens the app, like any other unknown one.
+ */
 export default function App() {
+  const [ownerKey, setOwnerKey] = useState(() => ownerKeyFromUrl());
+  const leave = useCallback(() => setOwnerKey(null), []);
+  return ownerKey ? <OwnerGate ownerKey={ownerKey} onLeave={leave} /> : <WaylineApp />;
+}
+
+function OwnerGate({ ownerKey, onLeave }: { ownerKey: string; onLeave: () => void }) {
+  useTheme();
+  const [first, setFirst] = useState<VisitCounts | 'failed' | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadVisits(ownerKey, 30).then((result) => {
+      if (!live) return;
+      if (result === 'missing' || result === 'offline') onLeave();
+      else setFirst(result);
+    });
+    return () => {
+      live = false;
+    };
+  }, [ownerKey, onLeave]);
+  if (first === null) return <RoomLoadingScreen />;
+  return (
+    <Suspense fallback={<RoomLoadingScreen />}>
+      <VisitsPage ownerKey={ownerKey} first={first} onMissing={onLeave} />
+    </Suspense>
+  );
+}
+
+function WaylineApp() {
   const legalPath =
     typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') : '';
   const isTermsRoute = legalPath === '/terms';
-  const isVisitsRoute = legalPath === '/visits';
-  // Pages without a map.
-  const isPrivacyRoute = legalPath === '/privacy' || isTermsRoute || isVisitsRoute;
+  const isPrivacyRoute = legalPath === '/privacy' || isTermsRoute;
   // Read before the address changes: which kind of arrival this is (lib/visitCounter.ts).
   const [arrival] = useState(() => arrivalFromUrl());
   useEffect(() => {
@@ -1746,9 +1778,7 @@ export default function App() {
 
   if (isPrivacyRoute) {
     return (
-      <Suspense fallback={null}>
-        {isVisitsRoute ? <VisitsPage savedRoutes={savedRoutes} /> : isTermsRoute ? <TermsPage /> : <PrivacyPage />}
-      </Suspense>
+      <Suspense fallback={null}>{isTermsRoute ? <TermsPage /> : <PrivacyPage />}</Suspense>
     );
   }
 

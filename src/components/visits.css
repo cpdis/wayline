@@ -1,4 +1,4 @@
-/* The owner's numbers at /visits (VisitsPage.tsx), on the same page frame as /privacy. */
+/* The owner's numbers (VisitsPage.tsx), on the same page frame as /privacy. */
 .visits-page h1 {
   margin: 0;
   font-size: 22px;
@@ -22,10 +22,6 @@
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--ink-500);
-}
-
-.visits-signin {
-  max-width: 360px;
 }
 
 .visits-controls {

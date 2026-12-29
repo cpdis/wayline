@@ -1,16 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { VISIT_RANGES, VISIT_STEPS, type VisitCounts, type VisitStep } from '../../shared/visits';
-import { getAccessToken } from '../lib/entitlements';
-import type { useSavedRoutes } from '../lib/savedRoutes';
+import { loadVisits } from '../lib/ownerVisits';
 import { stopCountingThisBrowser } from '../lib/visitCounter';
 import { axisTop, summariseVisits, type DayRow } from '../lib/visitSummary';
-import { SignInForm } from './SignInForm';
 import './visits.css';
-
-type Load =
-  | { state: 'loading' | 'missing' | 'failed'; data: VisitCounts | null }
-  | { state: 'ready'; data: VisitCounts };
 
 const STEP_LABELS: Record<VisitStep, string> = {
   visit: 'Visits',
@@ -23,97 +17,40 @@ const number = new Intl.NumberFormat('en-AU');
 const dayFormat = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const dayLabel = (day: string) => dayFormat.format(new Date(`${day}T00:00:00Z`));
 
-/** The owner's numbers at /visits (worker/visits). Anyone else is told there is no such page. */
-export function VisitsPage({ savedRoutes }: { savedRoutes: ReturnType<typeof useSavedRoutes> }) {
-  const { user, authLoading, sendMagicLink, verifyEmailCode } = savedRoutes;
-  const userId = user?.id ?? null;
+/** The owner's numbers. App.tsx shows this only once the server has answered with them. */
+export function VisitsPage({
+  ownerKey,
+  first,
+  onMissing,
+}: {
+  ownerKey: string;
+  first: VisitCounts | 'failed';
+  /** The server no longer knows this address for this account. */
+  onMissing: () => void;
+}) {
   const [days, setDays] = useState<number>(30);
-  const [attempt, setAttempt] = useState(0);
-  const [load, setLoad] = useState<Load>({ state: 'loading', data: null });
+  const [data, setData] = useState<VisitCounts | null>(first === 'failed' ? null : first);
+  const [state, setState] = useState<'ready' | 'loading' | 'failed'>(first === 'failed' ? 'failed' : 'ready');
+  const latest = useRef(0);
 
   useEffect(() => {
-    if (!userId) return;
-    let live = true;
-    void (async () => {
-      setLoad((prev) => ({ state: 'loading', data: prev.data }));
-      try {
-        const token = await getAccessToken();
-        const res = await fetch(`/api/visits?days=${days}`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          cache: 'no-store',
-        });
-        if (!live) return;
-        if (res.status === 404) {
-          setLoad({ state: 'missing', data: null });
-          return;
-        }
-        if (!res.ok) throw new Error(String(res.status));
-        const data = (await res.json()) as VisitCounts;
-        if (!live) return;
-        stopCountingThisBrowser();
-        setLoad({ state: 'ready', data });
-      } catch {
-        if (live) setLoad((prev) => ({ state: 'failed', data: prev.data }));
-      }
-    })();
-    return () => {
-      live = false;
-    };
-    // `attempt` is the Refresh button.
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [userId, days, attempt]);
+    stopCountingThisBrowser();
+  }, []);
 
-  let body = null;
-  if (!authLoading && !userId) {
-    body = (
-      <div className="visits-signin">
-        <SignInForm
-          title="Sign in"
-          onSendMagicLink={sendMagicLink}
-          onVerifyEmailCode={verifyEmailCode}
-          onNotify={() => undefined}
-        />
-      </div>
-    );
-  } else if (load.state === 'missing') {
-    body = <p>This page does not exist.</p>;
-  } else if (userId) {
-    body = (
-      <>
-        <div className="visits-controls">
-          <div className="segmented" role="group" aria-label="Period">
-            {VISIT_RANGES.map((range) => (
-              <button
-                key={range}
-                type="button"
-                className={`seg-item ${range === days ? 'active' : ''}`}
-                aria-pressed={range === days}
-                onClick={() => setDays(range)}
-              >
-                {range} days
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="hud-btn"
-            disabled={load.state === 'loading'}
-            onClick={() => setAttempt((n) => n + 1)}
-          >
-            Refresh
-          </button>
-        </div>
-        {load.state === 'failed' && <p role="alert">Could not load the numbers. Try Refresh.</p>}
-        {load.data && (
-          <div className={load.state === 'loading' ? 'visits-stale' : undefined}>
-            <Numbers data={load.data} />
-          </div>
-        )}
-      </>
-    );
-  }
+  const load = async (range: number) => {
+    const request = ++latest.current;
+    setDays(range);
+    setState('loading');
+    const result = await loadVisits(ownerKey, range);
+    if (request !== latest.current) return;
+    if (result === 'missing') onMissing();
+    else if (result === 'failed' || result === 'offline') setState('failed');
+    else {
+      setData(result);
+      setState('ready');
+    }
+  };
 
-  const showTitle = load.state !== 'missing';
   return (
     <div className="privacy-page visits-page">
       <div className="privacy-container">
@@ -124,8 +61,36 @@ export function VisitsPage({ savedRoutes }: { savedRoutes: ReturnType<typeof use
           </a>
         </header>
         <main className="privacy-card">
-          {showTitle && <h1>Visits</h1>}
-          {body}
+          <h1>Visits</h1>
+          <div className="visits-controls">
+            <div className="segmented" role="group" aria-label="Period">
+              {VISIT_RANGES.map((range) => (
+                <button
+                  key={range}
+                  type="button"
+                  className={`seg-item ${range === days ? 'active' : ''}`}
+                  aria-pressed={range === days}
+                  onClick={() => void load(range)}
+                >
+                  {range} days
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="hud-btn"
+              disabled={state === 'loading'}
+              onClick={() => void load(days)}
+            >
+              Refresh
+            </button>
+          </div>
+          {state === 'failed' && <p role="alert">Could not load the numbers. Try Refresh.</p>}
+          {data && (
+            <div className={state === 'loading' ? 'visits-stale' : undefined}>
+              <Numbers data={data} />
+            </div>
+          )}
         </main>
       </div>
     </div>

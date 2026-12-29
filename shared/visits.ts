@@ -44,3 +44,7 @@ export interface VisitCounts {
 }
 
 export const VISIT_RANGES = [7, 30, 90] as const;
+
+/** The last part of the owner page's address (OWNER_PAGE_KEY). Long enough that nobody guesses it. */
+export const OWNER_KEY_PATTERN = /^[a-z0-9]{20,64}$/;
+export const OWNER_KEY_HEADER = 'X-Page-Key';

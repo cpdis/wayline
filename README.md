@@ -42,7 +42,7 @@ Wayline is moving from Vercel + Liveblocks to a single Cloudflare Worker (static
 |---|---|
 | `STADIA_API_KEY` | `/api/route`, `/api/elevation` (falls back to public Valhalla, at most one call a second across the site) |
 | `GEOAPIFY_API_KEY` | `/api/geocode`, address search when importing a file (Geoapify free plan; unset: search is unavailable) |
-| `OWNER_USER_IDS` | Comma-separated Wayline user ids that may open the visit numbers at `/visits` (unset: nobody). Counting needs only the Supabase keys |
+| `OWNER_PAGE_KEY`, `OWNER_USER_IDS` | The visit numbers are at `/<OWNER_PAGE_KEY>` (20 to 64 of a-z and 0-9), only for these signed-in user ids; anyone else gets the app, as at any unknown address. Counting needs only the Supabase keys |
 | `MAPBOX_TOKEN` | `/api/og` map background |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | `/api/preview`, `/api/og`, room-meta link previews |
 | `GARMIN_CLIENT_ID`, `GARMIN_CLIENT_SECRET` | `/api/garmin/*` |

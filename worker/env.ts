@@ -23,7 +23,9 @@ export interface Env {
   GEOAPIFY_API_KEY?: string;
   LIVEBLOCKS_SECRET_KEY?: string;
   MAPBOX_TOKEN?: string;
-  /** Comma-separated Wayline user ids that may open /visits (worker/visits). Empty: nobody. */
+  /** The owner page is at /<this>: 20 to 64 of a-z and 0-9 (worker/visits). Empty: no such page. */
+  OWNER_PAGE_KEY?: string;
+  /** Comma-separated Wayline user ids that may open the owner page. Empty: nobody. */
   OWNER_USER_IDS?: string;
   POLAR_ACCESS_TOKEN?: string;
   POLAR_ACTIVE_PRODUCT_ID?: string;
