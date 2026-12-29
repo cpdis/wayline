@@ -1,0 +1,180 @@
+/* The owner's numbers at /visits (VisitsPage.tsx), on the same page frame as /privacy. */
+.visits-page h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.visits-page h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.visits-page p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-600);
+}
+
+.visits-page .visits-note {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-500);
+}
+
+.visits-signin {
+  max-width: 360px;
+}
+
+.visits-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.visits-numbers {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+/* A reload keeps the last numbers in place. */
+.visits-stale {
+  opacity: 0.5;
+}
+
+.visits-scroll {
+  overflow-x: auto;
+}
+
+.visits-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.visits-table th,
+.visits-table td {
+  padding: 8px 0 8px 14px;
+  text-align: right;
+  font-weight: 400;
+}
+
+.visits-table th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.visits-table thead th {
+  font-size: 12.5px;
+  color: var(--ink-500);
+  vertical-align: bottom;
+}
+
+.visits-table tfoot th,
+.visits-table tfoot td {
+  border-top: 1px solid var(--border-hairline);
+  font-weight: 650;
+}
+
+.visits-page summary {
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.visits-page details .visits-scroll {
+  margin-top: 8px;
+}
+
+.visits-chart {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-500);
+}
+
+.visits-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+}
+
+.visits-axis span {
+  line-height: 0;
+}
+
+.visits-plot {
+  flex: 1;
+  min-width: 0;
+}
+
+.visits-bars {
+  position: relative;
+  display: flex;
+  border-bottom: 1px solid var(--ink-200);
+  background: linear-gradient(var(--ink-200), var(--ink-200)) 0 0 / 100% 1px no-repeat,
+    linear-gradient(var(--ink-200), var(--ink-200)) 0 50% / 100% 1px no-repeat;
+}
+
+/* The whole column is the target; the bar is only as tall as its value. */
+.visits-slot {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 1px;
+  border: none;
+  background: transparent;
+}
+
+.visits-slot span {
+  width: 100%;
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  /* One step for both themes: the dark accent is too light for a filled bar. */
+  background: #ea580c;
+}
+
+.visits-slot.active {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.visits-tip {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  margin: 0 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-hud);
+  color: var(--ink-600);
+  line-height: 1.6;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.visits-tip strong {
+  color: var(--ink-950);
+}
+
+.visits-days {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+/* The code alone identifies a Reel; its name would wrap each row on a phone. */
+@media (max-width: 600px) {
+  .visits-name {
+    display: none;
+  }
+}

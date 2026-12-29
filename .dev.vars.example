@@ -71,3 +71,7 @@ STRAVA_ALLOWED_USER_IDS=
 # connected. Set it to the Strava app's athlete capacity (10 after the self-service upgrade).
 # Only the list set: nobody else sees the feature. Neither set: everyone may connect.
 STRAVA_MAX_ATHLETES=
+
+# Visit counter (worker/visits). Comma-separated Wayline user ids that may open /visits; empty: nobody.
+# Counting itself needs only SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
+OWNER_USER_IDS=

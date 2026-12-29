@@ -171,6 +171,8 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
         // Only on the `gate:fossgis` object (worker/lib/fossgisGate.ts). In memory: it is evicted
         // only when idle, long after the last turn has passed.
         return Response.json({ waitMs: this.fossgisTurns.take(Date.now()) }, { headers: NO_STORE });
+      case '/second-person':
+        return this.handleSecondPerson(request);
       case '/history':
         return this.handleHistory(request);
       default:
@@ -199,6 +201,16 @@ export class RouteRoomDO extends DurableObject<RoomEnv> {
       console.error('Could not mint a view link', err);
       return Response.json({ error: 'Could not create a view link' }, { status: 503, headers: NO_STORE });
     }
+  }
+
+  /**
+   * POST /second-person: `first` is true once in the room's life, so the visit counter adds one
+   * per route however many people open it (worker/visits). Only the fact is kept, not who.
+   */
+  private handleSecondPerson(request: Request): Response {
+    if (request.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405 });
+    if (!this.isInitialized()) return Response.json({ error: 'Room not found' }, { status: 404, headers: NO_STORE });
+    return Response.json({ first: this.getAccess().claimSecondPerson() }, { headers: NO_STORE });
   }
 
   private viewMint: Promise<string> | null = null;

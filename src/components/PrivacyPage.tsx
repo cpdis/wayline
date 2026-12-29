@@ -31,7 +31,7 @@ export function PrivacyPage() {
             <ShieldCheck size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div>
               <h1>Privacy Policy</h1>
-              <p className="privacy-updated">Last updated: December 26, 2026 · wayline.run</p>
+              <p className="privacy-updated">Last updated: December 28, 2026 · wayline.run</p>
             </div>
           </div>
 
@@ -45,8 +45,9 @@ export function PrivacyPage() {
             <p>
               Wayline is a collaborative running and cycling route planner. We are committed to
               collecting the minimum data necessary to plan routes together and export courses to
-              your GPS watch or bike computer. Wayline has no advertising, no analytics or
-              tracking scripts, and does not sell personal information.
+              your GPS watch or bike computer. Wayline has no advertising, no cross-site
+              tracking and no tracking cookies, counts visits only as daily totals, and does not
+              sell personal information.
             </p>
             <p style={{ marginTop: 8 }}>
               Wayline is run by an independent developer based in Western Australia. Contact:{' '}
@@ -112,6 +113,12 @@ export function PrivacyPage() {
                 technical request details (such as IP address, time and the page or API
                 requested). We use them to keep the service running, limit abuse and fix faults.
                 They are kept for a short period and are not used to profile you.
+              </li>
+              <li>
+                <strong>Visit totals:</strong> Wayline counts visits, first routes, routes joined by
+                a second person and new accounts as daily totals, split by the campaign code in the
+                link you followed (such as <em>?ref=1a</em>), with no cookies and nothing that
+                identifies you; your browser keeps the code and a note of what was already counted.
               </li>
               <li>
                 <strong>Email:</strong> If you email us, we keep the message so we can answer it.

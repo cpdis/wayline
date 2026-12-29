@@ -19,6 +19,7 @@ import { configureWorkerPlatform } from './lib/platform';
 import { handlePoisRequest, productionDeps } from './pois/handler';
 import { handlePreviewWrite } from './room/preview';
 import { isViewIdShape, resolveRoomRef, resolveViewId } from './room/viewLinks';
+import { handleVisitsRequest } from './visits/routes';
 
 type Handler = (request: Request) => Promise<Response>;
 interface EndpointModule {
@@ -135,6 +136,10 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
     // /api/me/entitlements and /api/billing/* (worker/billing/routes.ts)
     const billing = await handleBillingRequest(request, env);
     if (billing) return billing;
+
+    // /api/count and /api/visits (worker/visits/routes.ts): the visit counter.
+    const visits = await handleVisitsRequest(request, env);
+    if (visits) return visits;
 
     if (pathname.replace(/\/+$/, '') === '/api/preview') {
       // api/preview.ts plus a check that the caller can edit the room (worker/room/preview.ts).
