@@ -3,6 +3,7 @@ import { ROUTE_SHAPE_MAX_LENGTH } from './routeShape';
 import type { User } from '@supabase/supabase-js';
 import type { Sport } from '../types/route';
 import { isSupabaseConfigured, supabase } from './supabase';
+import { countNewAccount } from './visitCounter';
 
 export interface SavedRouteSummary {
   roomId: string;
@@ -309,6 +310,18 @@ function saveTombstones(tombstones: TombstoneMap, userId: string | null): void {
     localStorage.setItem(tombstonesStorageKey(userId), JSON.stringify(tombstones));
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+/** Whether any list kept on this device, signed in or not, holds the route. */
+export function isSavedOnThisDevice(roomId: string): boolean {
+  try {
+    const userIds = Object.keys(localStorage)
+      .filter((key) => key.startsWith(STORAGE_USER_ROUTES_PREFIX))
+      .map((key) => key.slice(STORAGE_USER_ROUTES_PREFIX.length));
+    return [null, ...userIds].some((id) => loadLocalSavedRoutes(id).some((r) => r.roomId === roomId));
+  } catch {
+    return false;
   }
 }
 
@@ -819,6 +832,7 @@ export function useSavedRoutes() {
           routesRef.current = cached;
           setRoutes(cached);
         }
+        countNewAccount(nextUser);
         void syncWithCloud(nextUser);
       } else if (prevUserId !== null) {
         // Signed out: isolate previous user's cloud routes from anonymous storage

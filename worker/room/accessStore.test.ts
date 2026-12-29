@@ -34,6 +34,12 @@ describe('digests', () => {
 });
 
 describe('RoomAccessStore', () => {
+  it('claims the second person once, across restarts', () => {
+    const storage = new MemoryRoomStorage();
+    expect(open(storage).store.claimSecondPerson()).toBe(true);
+    expect(open(storage).store.claimSecondPerson()).toBe(false);
+  });
+
   it('a room nobody touched is open', () => {
     expect(open().store.read()).toEqual(OPEN_ROOM);
   });

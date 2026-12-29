@@ -20,6 +20,8 @@ export const META_EDIT_TOKEN_HASH = 'edit_token_hash';
 export const META_EDIT_TOKEN_GEN = 'edit_token_gen';
 /** JSON array of verified user ids that have edited the room on this server (capped). */
 export const META_VERIFIED_EDITORS = 'verified_editors';
+/** Set once a second person has been counted (worker/visits). */
+export const META_SECOND_PERSON = 'second_person_counted';
 const MAX_VERIFIED_EDITORS = 20;
 
 const HEX_SHA256 = /^[0-9a-f]{64}$/;
@@ -67,6 +69,13 @@ export class RoomAccessStore {
   recordCreatorSecret(hash: string): boolean {
     if (!HEX_SHA256.test(hash) || this.meta.getMeta(META_CREATOR_HASH)) return false;
     this.meta.setMeta(META_CREATOR_HASH, hash);
+    return true;
+  }
+
+  /** True the first time only. */
+  claimSecondPerson(): boolean {
+    if (this.meta.getMeta(META_SECOND_PERSON)) return false;
+    this.meta.setMeta(META_SECOND_PERSON, '1');
     return true;
   }
 

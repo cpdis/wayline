@@ -42,7 +42,12 @@ import {
 import { RouteEngine, type RoutingFailure, type VariantInput } from './lib/routeEngine';
 import { getBasemapChromeColor } from './lib/mapStyles';
 import { setBrowserChromeColor, useTheme } from './lib/theme';
-import { setLastOpenedRoomId, useSavedRoutes } from './lib/savedRoutes';
+import {
+  getLastOpenedRoomId,
+  isSavedOnThisDevice,
+  setLastOpenedRoomId,
+  useSavedRoutes,
+} from './lib/savedRoutes';
 import { queueRoomSeed } from './lib/roomSeed';
 import { RoomSeedApplier } from './components/RoomSeedApplier';
 import { TrackDropOverlay, useTrackFileDrop } from './components/TrackFileDrop';
@@ -77,6 +82,9 @@ import {
   setEditedThisLoad,
   shouldOpenViewFirst,
 } from './lib/viewFirst';
+import { type Arrival, countFirstRoute, countSecondPerson, countVisit } from './lib/visitCounter';
+import { loadVisits, ownerKeyFromUrl } from './lib/ownerVisits';
+import type { VisitCounts } from '../shared/visits';
 import { LocalRoomShell } from './sync/LocalAdapter';
 import { TopHud } from './components/TopHud';
 import { AppMenuSheet } from './components/AppMenuSheet';
@@ -140,6 +148,10 @@ const LiveblocksRoomShell =
     : lazyWithReload(() =>
         import('./sync/LiveblocksAdapter').then((m) => ({ default: m.LiveblocksRoomShell }))
       );
+
+const VisitsPage = lazyWithReload(() =>
+  import('./components/VisitsPage').then((m) => ({ default: m.VisitsPage }))
+);
 
 const EMPTY_SEGMENTS: RouteSegment[] = [];
 
@@ -280,6 +292,23 @@ function RouteStudioWorkspace({
       editedThisLoad: Boolean(roomId && hasEditedThisLoad(roomId)),
     })
   );
+  // The visit counter (lib/visitCounter.ts): how this route looked when it opened here.
+  const [openedAs] = useState(() => ({
+    empty: mainWaypoints.length < 2 && variants.length === 0,
+    joined:
+      mainWaypoints.length > 0 &&
+      !isOwner &&
+      !loadRoomAccess(roomId).creatorSecret &&
+      !savedRoutes.routes.some((r) => r.roomId === roomId),
+  }));
+  useEffect(() => {
+    if (openedAs.joined) countSecondPerson(roomId);
+  }, [openedAs, roomId]);
+  const hasDrawnRoute = mainWaypoints.length >= 2;
+  useEffect(() => {
+    // Only in a route this browser started: a friend's points are the friend's.
+    if (openedAs.empty && hasDrawnRoute && loadRoomAccess(roomId).creatorSecret) countFirstRoute();
+  }, [openedAs, hasDrawnRoute, roomId]);
   const [viewing, setViewing] = useState(viewFirstApplies);
   const [editNudge, setEditNudge] = useState(false);
   // Only someone who can edit has anything to unlock; a view-only role keeps its own badge.
@@ -1577,11 +1606,56 @@ function RouteStudioWorkspace({
   );
 }
 
+function arrivalFromUrl(): Arrival {
+  const { pathname, searchParams } = new URL(window.location.href);
+  const linked = /^\/r\/([a-zA-Z0-9_-]{6,40})$/.exec(pathname)?.[1] ?? searchParams.get('room');
+  const known = (id: string) =>
+    getLastOpenedRoomId() === id || Boolean(loadRoomAccess(id).creatorSecret) || isSavedOnThisDevice(id);
+  return { sharedRoute: Boolean(linked) && !known(linked!), signInReturn: searchParams.has('code') };
+}
+
+/**
+ * An address made of one long key may be the owner's page; only the server knows (worker/visits).
+ * For everyone else such an address opens the app, like any other unknown one.
+ */
 export default function App() {
+  const [ownerKey, setOwnerKey] = useState(() => ownerKeyFromUrl());
+  const leave = useCallback(() => setOwnerKey(null), []);
+  return ownerKey ? <OwnerGate ownerKey={ownerKey} onLeave={leave} /> : <WaylineApp />;
+}
+
+function OwnerGate({ ownerKey, onLeave }: { ownerKey: string; onLeave: () => void }) {
+  useTheme();
+  const [first, setFirst] = useState<VisitCounts | 'failed' | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadVisits(ownerKey, 30).then((result) => {
+      if (!live) return;
+      if (result === 'missing' || result === 'offline') onLeave();
+      else setFirst(result);
+    });
+    return () => {
+      live = false;
+    };
+  }, [ownerKey, onLeave]);
+  if (first === null) return <RoomLoadingScreen />;
+  return (
+    <Suspense fallback={<RoomLoadingScreen />}>
+      <VisitsPage ownerKey={ownerKey} first={first} onMissing={onLeave} />
+    </Suspense>
+  );
+}
+
+function WaylineApp() {
   const legalPath =
     typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') : '';
   const isTermsRoute = legalPath === '/terms';
   const isPrivacyRoute = legalPath === '/privacy' || isTermsRoute;
+  // Read before the address changes: which kind of arrival this is (lib/visitCounter.ts).
+  const [arrival] = useState(() => arrivalFromUrl());
+  useEffect(() => {
+    if (!isPrivacyRoute) countVisit(arrival);
+  }, [arrival, isPrivacyRoute]);
   const [roomId, setRoomId] = useState<string>(() =>
     isPrivacyRoute ? '' : resolveRoomIdFromUrl()
   );
@@ -1617,6 +1691,9 @@ export default function App() {
     if (!nextRoomId) return;
     const url = new URL(window.location.origin);
     url.pathname = `/r/${nextRoomId}`;
+    // A campaign code stays in the address, so links shared from the next route carry it too.
+    const ref = new URL(window.location.href).searchParams.get('ref');
+    if (ref) url.searchParams.set('ref', ref);
     window.history.pushState({}, '', url.toString());
     setRoomId(nextRoomId);
   }, []);
